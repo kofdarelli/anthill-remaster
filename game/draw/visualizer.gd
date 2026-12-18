@@ -342,8 +342,9 @@ func build(world: GameWorld, level: LevelData, at_frame: int) -> Dictionary:
 		_quads(q, screen2)
 	_begin(screen2, "AbstractMenu::Draw (Toolbar)")
 	q = []
-	if not tut.has_flag("HideToolbar"):
-		_toolbar(sim, q)
+	# a hidden toolbar (HideToolbar) still draws its text fields, in colour 0 (oracle, frame 300: the 12 labels'
+	# glyphs at their places, transparent) and none of its sprites
+	_toolbar(sim, q, tut.has_flag("HideToolbar"))
 	_sprite("ui_top", "iphone", Transform2D(0.0, Vector2(240, 160)), frame, q)
 	_quads(q, screen2)
 	return {"level": level.name, "frame": frame, "screen": [480, 320], "pixels": [960, 640],
@@ -399,7 +400,7 @@ func _flag_targets(tut: Tutorial, name: String) -> Array:
 ## button's count of ants in the hive and food price. A field's lines are centred in its box (the `bounds` shape);
 ## the titles ("wave", "Food:") end at the box's right edge, the values start at its left, the counts are centred
 ## (as the oracle's glyphs sit at frame 1500).
-func _toolbar(sim: Simulator, out: Array) -> void:
+func _toolbar(sim: Simulator, out: Array, hidden := false) -> void:
 	var f := ingame.label_frame("ui", "iphone")
 	var ctl := {}
 	for k in ["worker", "soldier", "spitter", "bomber"]:
@@ -408,7 +409,8 @@ func _toolbar(sim: Simulator, out: Array) -> void:
 		ctl[t] = true
 	var root := Transform2D(0.0, Vector2(240, 160))
 	var start := out.size()
-	SpriteDraw.flatten(ingame, "ui", f, root, Color.WHITE, frame, out, ctl)
+	if not hidden:
+		SpriteDraw.flatten(ingame, "ui", f, root, Color.WHITE, frame, out, ctl)
 	# the wave bar ($sym_465, 119 wide): cut to the current wave's elapsed share (spawn clock - its start) / its
 	# length (oracle: 56.987 at frame 5000, 116.509 at 10400, 0 while the spawn system is frozen)
 	var waves: Array = sim.spawns.waves
@@ -433,6 +435,7 @@ func _toolbar(sim: Simulator, out: Array) -> void:
 	_find_boxes("ui", f, root, boxes)
 	var small := BmFont.get_font("white_small")
 	var bold := BmFont.get_font("white_small_bold")
+	var label_start := out.size()
 	# LabelMenuItem order as the oracle draws them: each button's count and price (a locked kind's in colour 0),
 	# then the food value and title, then the wave value and title
 	for k in ["worker", "soldier", "spitter", "bomber"]:
@@ -447,6 +450,9 @@ func _toolbar(sim: Simulator, out: Array) -> void:
 	if not sim.tutorial.menu_shown:  # the score shows where the tutorial panel is not (oracle: frame 10400)
 		_label(out, boxes, "label_score", BmFont.get_font("white_menu_medium"), str(sim.score), 0)
 		_label(out, boxes, "label_score_title", small, _text.get("game_ui_score", "Score:"), 2)
+	if hidden:
+		for i in range(label_start, out.size()):
+			out[i][4] = Color(0, 0, 0, 0)
 
 
 ## align: 0 left, 1 centred, 2 right; bottom: the line sits on the box's bottom (the prices) instead of centred.
