@@ -133,10 +133,12 @@ score). Ported for it, each step checked on the frame where it first mattered:
   worker_group touching a creep cancels its push (CalculatePush gives it ratio 0); creeps made or
   killed in this update are not found by lookups.
 
-## Level 0 from the touches (in progress)
+## Level 0 from the touches
 
-Goal: `tools/play_compare.sh level0 100000 touches` gives MATCH, the recorded touches going through the
-port's own input layer. Layers, in the original's frame order (touches are handed to `System::Input*`
+**`tools/play_compare.sh level0 100000 touches --cam` gives MATCH on all 10,680 frames with no command fed**:
+the recorded touches go through the port's own input layer (InputHandler, World::Input, toolbar, tutorial
+menu, Simulator::Input with the trail menu, the delete button and the trail drawing), and the simulation,
+tutorial, camera and the oracle's drawing calls are equal on every frame. Layers, in the original's frame order (touches are handed to `System::Input*`
 between frames; the next `System::Update` runs `World::Input(gi)` before `World::Update`, then
 `InputHandler::PostUpdate`):
 
@@ -146,14 +148,14 @@ between frames; the next `System::Update` runs `World::Input(gi)` before `World:
 | InputHandler (tap, hold, slide, pan, pinch) | `game/sim/input_handler.gd` | camera matches to frame 788 |
 | Camera (SetTranslation clamps, fling, pinch zoom, focus glide, matrix and inverse) | `game/sim/camera.gd` | matches to frame 788 |
 | World::Input ("scrolled", "zoomed", Freeze* flags) | `game/sim/world.gd` | tutorial matches with these signals made by the port |
-| Simulator::Input / TrailSimulator::Input (drawing, edge scroll, selecting) | - | next (decoded below): frame 789 is the first frame the drawing finger takes the input |
-| trail menu, toolbar buy buttons, selected-trail delete button | - | still fed as commands |
+| Simulator::Input / TrailSimulator::Input (drawing, edge scroll, selecting) | `game/sim/trail_sim.gd` (`input`, `active_trail_input`, `release_trail`), `Simulator.input` | drawing calls (ActiveTrailInput, AddSubdividedPoints, AddPoint, ResumeDraw, ReleaseDraw, CreateTrailMenu) equal to the oracle's, float for float, to frame 824 |
+| trail menu, delete button (Button), toolbar and tutorial next button (ButtonMenuItem), tutorial panel | `game/sim/ui_buttons.gd`, `Simulator.create_trail_menu` / `_interface_input`, `GameWorld._user_interface_input` / `_tutorial_input` | match on all frames; hit areas from `data/ui.json` (below) |
 
 Check with the oracle's input log (`replay_play.py level0 --input` writes `build/oracle/level0.replay_in.jsonl`
 with the camera floats +0x00..+0x7c as `cam`, the GameInput bytes as `gi` when TrailSimulator::Input runs,
 and the drawing calls ActiveTrailInput / AddPoint / AddSubdividedPoints / ReleaseDraw / ResumeDraw /
 RemovePoint / ReleaseTrail / CreateTrailMenu / SetFocusTarget): `tools/play_compare.sh level0 100000 touches --cam`.
-In touches mode the replay still takes the not-yet-ported layers' results from the oracle log as commands.
+In touches mode the replay feeds no commands (`FEED_IN_TOUCHES` in `tests/replay_play.gd`).
 
 Findings:
 
@@ -182,9 +184,27 @@ Findings:
 - All float literals must be the float32 values (0.7 is 0.699999988...): a double 0.7 made the fling
   velocity 1 ulp off.
 
-### Next layer: trail drawing (decoded, not ported yet)
+### Trail drawing (ported)
 
-Read from the decompile and checked against the oracle's `--input` log; this is what the port needs next.
+Read from the decompile and checked against the oracle's `--input` log. `tools/play_compare.sh level0 100000
+touches --cam` also compares, per frame, the drawing calls the oracle logs (names and float32 arguments) with the
+port's events of the same names. In touches mode the replay no longer feeds CancelBuildTrail, SelectTrail,
+ClearSelectedTrail and "trail_menu_shown", and ConstructTrail takes the port's own build trail (its points plus
+its end point). Notes from porting it:
+
+- Address note: the Ghidra listing (`build/decompiled/game.*`) is 0x10000 above the emulator's addresses
+  (`tools/disasm.py`, `emu.Emu`): ShouldDisableMainTrail is 0x39f6ec in Ghidra, 0x38f6ec in the emulator. String
+  literals: `E.r32(lit - 0x10000) + base - 0x10000`. ShouldDisableMainTrail = HasFlag("FreezeSimulatorInput")
+  or HasFlag("DisableNewTrail"); TrailMenuResult("cancel") signals "trail_menu_cancelled" and cancels the build
+  trail, a kind signals "trail_menu_done" and ConstructTrail(kind).
+- The BuildTrail constructor's AddPoint (the hive) is in the oracle's log on the StartTrail frame.
+- TrailSimulator::Update, after the build trail's retract: ShouldDisableMainTrail -> ClearBuildTrail; else a
+  build trail that was once long (+0xa1) but is short again (+0xa0) and released (state 1) is cancelled. Then
+  DisplaySelectedTrailInterface (the delete button, a new interface entity whenever the selected trail has none).
+- PostUpdate sets the build trail's +0x2c to GetInvCamZoom() = 1 / Camera+0x30 every frame, also right after
+  StartTrail.
+- CancelBuildTrail: retract (RemoveTrailInterface, +0x30) when the spline's last length is >= 0.01, else
+  ClearBuildTrail; ResumeDraw and ClearBuildTrail also remove the trail menu (RemoveTrailInterface, Trail+0x84).
 
 - Frame order: `Simulator::Input(gi)` = CustomGameInput (down / up / tap / hold positions through
   `camera.to_world`, i.e. the previous frame's matrix); unless all waves are done, the interfaces at
@@ -225,14 +245,50 @@ Read from the decompile and checked against the oracle's `--input` log; this is 
   that ConstructTrail makes uses points + [end point] (the oracle's TrailDump "input").
 - Oracle check: `ActiveTrailInput`, `AddSubdividedPoints`, `AddPoint`, `ResumeDraw`, `ReleaseDraw`,
   `CreateTrailMenu` events of `build/oracle/level0.replay_in.jsonl` (no RemovePoint happens in level 0).
-- After that: the trail menu (TrailMenu buttons, ButtonSetting layout, TrailMenuResult -> ConstructTrail,
-  "trail_menu_done"), the toolbar buy buttons (Toolbar::Input 195555, OnBuyAnt 194312; taps at (287, 291)
-  buy a worker), DisplaySelectedTrailInterface's delete button (-> CancelCreepTrail), and the tutorial
-  menu's next button (TutorialMenu::Input 143363; the replay still detects a tap at (473, 52)).
+### Buttons and menus (ported)
+
+`replay_play.py level0 5200 --input --ui --out build/oracle/level0.replay_ui.jsonl` logs every Button::Input and
+ButtonMenuItem::Input call while a finger is down, lifts or taps (object, name, the GameInput, the polygon)
+and the TutorialMenu's animation and label area; `tools/oracle/export_ui.py` turns it into `data/ui.json`
+(git-ignored, like the other exports). The polygons come from the sprite scene through the sprite system,
+which the port does not have yet; this is the one place the port takes layout from the original's objects.
+
+- World::Input asks UserInterface::Input, then TutorialSystem::Input, **before** the FreezeAllInput check
+  (the next button works under FreezeAllInput); either one consuming skips the pinch, the simulator and the
+  pan.
+- Button::Input (world points, CustomGameInput): a finger that just came down (or a pressed button) on the
+  polygon presses it and is consumed (a disabled button consumes without pressing); while pressed every
+  input is consumed; lifted on the polygon it fires. ButtonMenuItem::Input (screen points): hidden
+  (+0x44 = 0) or disabled (+0x50) items take nothing; it also fires on a tap on it without a press.
+  Polygon::Intersects: even-odd rule, points at pos + scale x point (rotation 0 in all of these).
+- Trail menu (Simulator::CreateTrailMenu at the trail's end point: the TrailMenu and four Buttons, five
+  entity ids): TrailMenu::Input asks soldier, cancel, spitter, worker in that order. Each polygon sits at the
+  menu's point + (0, -1), (0, 1), (1, 0), (-1, 0) (not scaled) with scale 1 / camera zoom (2 at zoom 0.5,
+  frames 1529 and 1605); the points are ring wedges of radius ~13..60. Their last bits differ slightly
+  between menus (the original rotates the sprite's polygon per instance); the port uses the first menu's.
+  A kind the toolbar has disabled gives a disabled button. Firing -> TrailMenuResult(name).
+- Delete button: TrailSimulator::Update ends with DisplaySelectedTrailInterface: the selected trail's button
+  (one entity) at (hold.x, hold.y + (1 / zoom) x -36) (constant read from the library), made when the trail
+  has none; ClearSelectedTrail destroys it, so holding (SelectTrail every frame) makes a new one each frame
+  (frames 1069-1081). Firing -> CancelCreepTrail(trail).
+- Toolbar: screen squares 50 wide at y 270.975..320.975 (worker x 267, soldier 317, spitter 367, bomber 417),
+  firing -> Toolbar::OnBuyAnt -> TryBuyAnt. Taken as observed: no input while HideToolbar; a kind is disabled
+  until enabled (worker from the start, others by EnableUnitType).
+- Tutorial menu (TutorialMenu::Input): only while its animation is 0 (idle). The intro takes 21 updates after
+  TutorialMenu::Enable (enabled in update 115, idle at the input of frame 136; again 4789 / 4810); Disable
+  stops input at once. Its next button (button_close, x 421..551, y 40..70) is visible while next_enabled();
+  then the label background area (3.05e-05, 0, 515, 72) takes a tap in it, or a finger down that just came
+  down in it (or was captured, +0xa8). In level 0 it was the same rect on every touch, so the port uses it as
+  a constant; it comes from the message's sprite and may differ elsewhere. This is what swallowed the tap at
+  frame 1406 (244, 52), which reaches neither the trail menu nor the trail simulator.
+
+What each divergence was on the way: frame 825 (the menu tap restarted drawing: no menu buttons yet), 1069
+(the oracle logs SelectTrail with the trail id). The intro length was found from the oracle's animation log.
 
 ## Not ported yet
 
-The rest of the input layer (trail drawing, trail menu, toolbar, selected-trail buttons: fed as commands,
-see above); the spitter and its projectiles; the
+The sprite system (the buttons' polygons and the tutorial panel's area come from `data/ui.json`, see above),
+obstacle pushes in ActiveTrailInput (level 0's only polygon is the world rim; a warning is printed if reached),
+the pause button and the other menus; the spitter and its projectiles; the
 remaining bug machines; healing resources, milk larvae, upgrades, DisbandGroup; the won and lost menus
 (the simulation side of both is ported: the freeze after the hive's destruction, the wavesDone freeze).
