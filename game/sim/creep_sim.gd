@@ -136,9 +136,12 @@ const RANDOMLY := ["RandomDirector", "RandomTurnLeft", "RandomTurnRight"]
 
 
 func _input(c: Dictionary, ev: String) -> void:
+	var s: String = c.state
 	_input_inner(c, ev)
 	if c.state in WOBBLY:
 		c.wob = c.state  # the MoveWobbly sub-machine's own state
+	elif ev == "movebeat" and not s in WOBBLY and c.has("wob"):
+		c.wob = "WobblyDirector"  # it takes its movebeat while the creep is elsewhere
 
 
 func _input_inner(c: Dictionary, ev: String) -> void:
