@@ -1,0 +1,50 @@
+## The port's draw list for chosen frames of a replayed level, in the oracle's format (tools/oracle/draw_frames.py),
+## to paint (tools/render_draws.py) and compare (tools/compare_draws.py) with the original's.
+##   godot --headless --audio-driver Dummy --path game -s res://tests/draw_frames.gd -- level0 300,1500,5000,10400
+##   -> build/port/draws/level0_<frame>.json
+## The level runs from the recorded touches (build/oracle/<level>.play.jsonl), as replay_play.gd's touches mode does;
+## the Visualizer runs every frame (its sprite clocks), only the chosen frames are written.
+extends SceneTree
+
+const ReplayPlay := preload("res://tests/replay_play.gd")
+
+
+func _init() -> void:
+	var args := OS.get_cmdline_user_args()
+	var level_name: String = args[0] if args.size() > 0 else "level0"
+	var want := {}
+	for s in (args[1] if args.size() > 1 else "300,1500,5000,10400").split(","):
+		want[int(s)] = true
+	var last: int = want.keys().max()
+	var game := GameData.load_all()
+	var level := LevelData.load_level(level_name, game)
+	var root := ProjectSettings.globalize_path("res://").path_join("..").simplify_path()
+	var touches: Dictionary = ReplayPlay.read_touches(root.path_join("build/oracle/%s.play.jsonl" % level_name))
+	var rng := Randomizer.new()
+	var rs: Dictionary = level.geo.rand_level_ctor
+	rng.set_state(int(rs.z), int(rs.w))
+	var sim := Simulator.new(level, rng)
+	sim.load_level()
+	var world := GameWorld.new(sim)
+	sim.make_interfaces = true
+	world.enable_ui()
+	sim.update()
+	var vis := Visualizer.new()
+	var out_dir := root.path_join("build/port/draws")
+	DirAccess.make_dir_recursive_absolute(out_dir)
+	for i in last + 1:
+		for t in touches.get(i, []):
+			world.touch(t[0], t[1])
+		sim.events.clear()
+		world.input()
+		sim.update()
+		world.input_handler.post_update(Simulator.DT)
+		var d := vis.build(world, level, i)
+		if want.has(i):
+			var cam: GameCamera = world.camera
+			d.camera = cam.snapshot()
+			var f := FileAccess.open(out_dir.path_join("%s_%d.json" % [level_name, i]), FileAccess.WRITE)
+			f.store_string(JSON.stringify(d))
+			f.close()
+			print("frame %d: %d ops" % [i, d.ops.size()])
+	quit(0)

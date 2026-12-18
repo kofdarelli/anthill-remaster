@@ -1,0 +1,319 @@
+## The picture of a running level, made from the port's state as a draw list in the oracle's format
+## (tools/oracle/draw_frames.py: "fill", "static", "begin", "quad", "prect" ops), so the same tools paint and compare
+## both (tools/render_draws.py, tools/compare_draws.py) and the Painter draws it in the Godot window.
+##
+## Order, as the oracle's World::Draw shows it:
+##   ground fill (Level::DrawBackdrop: the level's BackdropTexture tiled, TextureFill)
+##   static batch 1: the level symbol's "ground" layer (levels.bin)
+##   world batch: the hive; creep trails (Visualizer::DrawCreepTrailsInternal: a dot every 10 units, colour 0.7);
+##                resources, creeps (their sprites at the entity's position and angle)
+##   static batch 2: the parallax layers (parallaxN: depth N, drawn in perspective: screen = centre +
+##                (p - camera centre) x 161 / (161 / zoom - N), the view the oracle hands StaticBatch::Render)
+##   build trail dots (white), health bars, interfaces (trail menu, delete button: scale 1 / zoom)
+##   tutorial menu (menu_popup: character close-up, magnifier, typed message), toolbar (ui), top ui (pause)
+## Animation playheads are the port's own (not yet compared with the original's SpriteSimulator).
+class_name Visualizer
+extends RefCounted
+
+const CENTRE := Vector2(239.5, 160.0)  # the camera rect (-1, -1, 481, 322)'s centre
+const FOCAL := 161.0                   # 322 / 2: the parallax projection (oracle: view z = -161 / zoom)
+const DOT_STEP := 10.0
+
+var ingame: SceneFile
+var levels: SceneFile
+var statics := {}  # "ground" / "parallax" -> [entries in the oracle's StaticBatch format]
+var ops: Array = []
+var frame := 0
+var _batch := 0
+var _born := {}  # entity id -> frame first drawn (its sprite's clock)
+var _text := {}
+
+
+func _init() -> void:
+	ingame = SceneFile.open("Sprites/ingame.bin")
+	levels = SceneFile.open("Levels/levels.bin")
+	_text = Simulator.load_text("en")
+
+
+static func m16(t: Transform2D, z := 0.0) -> Array:
+	return [t.x.x, t.x.y, 0.0, 0.0, t.y.x, t.y.y, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, t.origin.x, t.origin.y, z, 1.0]
+
+
+static func c32(c: Color) -> int:
+	var a := clampi(roundi(c.a * 255), 0, 255)
+	var r := clampi(roundi(c.r * c.a * 255), 0, 255)
+	var g := clampi(roundi(c.g * c.a * 255), 0, 255)
+	var b := clampi(roundi(c.b * c.a * 255), 0, 255)
+	return r | (g << 8) | (b << 16) | (a << 24)
+
+
+## The level's static batches, built once (StaticBatch::Draw while the level loads).
+func build_statics(level_sprite: String) -> void:
+	statics = {"ground": [], "parallax": []}
+	var d: Dictionary = levels.defs.get(level_sprite, {})
+	for inst in d.get("instances", []):
+		var quads := []
+		SpriteDraw.flatten(levels, inst.def, 0, Transform2D(inst.rot, Vector2(inst.sx, inst.sy), 0.0, Vector2(inst.x, inst.y)), Color.WHITE, 0, quads)
+		var name: String = inst.name
+		var depth := float(name.trim_prefix("parallax")) if name.begins_with("parallax") else 1.0
+		for q in quads:
+			var e := ["m", q[0], m16(q[3]), [q[1].position.x, q[1].position.y, q[1].size.x, q[1].size.y], c32(q[4]),
+				[q[2].x, q[2].y], 4, depth]
+			statics["parallax" if name.begins_with("parallax") else "ground"].append(e)
+
+
+func _begin(view: Array, who: String) -> void:
+	_batch += 1
+	ops.append(["begin", _batch, 1, view, who])
+
+
+func _quads(quads: Array, view2: Array, flags := 0) -> void:
+	for q in quads:
+		ops.append(["quad", _batch, q[0], c32(q[4]), [q[1].position.x, q[1].position.y, q[1].size.x, q[1].size.y],
+			[q[2].x, q[2].y], flags, m16(q[3]), view2])
+
+
+func _sprite(def: String, label: String, xf: Transform2D, age: int, out: Array, color := Color.WHITE) -> void:
+	var r := SpriteDraw.label_range(ingame, def, label) if label != "" else Vector2i(0, 0)
+	SpriteDraw.flatten(ingame, def, r.x, xf, color, age, out)
+
+
+func _age(id: int) -> int:
+	if not _born.has(id):
+		_born[id] = frame
+	return frame - int(_born[id])
+
+
+func _dots(sp: Spline2D, upto: float, tex: String, color: Color, out: Array) -> void:
+	var l := 0.0
+	var fr := Rect2(0, 0, 4, 4)
+	while l + DOT_STEP < upto:  # oracle: 14 dots on a 141.6 long trail, 13 on a 13x long one
+		var p := sp.get_point(l)
+		out.append([tex, fr, Vector2.ZERO, Transform2D(0.0, p - Vector2(2, 2)), color])
+		l += DOT_STEP
+
+
+## The draw list of one frame of `world` (GameWorld) with its Simulator, camera and tutorial.
+func build(world: GameWorld, level: LevelData, at_frame: int) -> Dictionary:
+	frame = at_frame
+	ops = []
+	_batch = 0
+	var sim: Simulator = world.sim
+	var cam: GameCamera = world.camera
+	var z: float = cam.m_zoom
+	var t: Vector2 = cam.m_t
+	var view := m16(Transform2D(Vector2(z, 0), Vector2(0, z), t))
+	var view2 := m16(Transform2D(Vector2(2 * z, 0), Vector2(0, 2 * z), 2 * t))
+	var screen2 := m16(Transform2D(Vector2(2, 0), Vector2(0, 2), Vector2.ZERO))
+	var backdrop := level.xml.value("BackdropTexture", "Backdrops/dirt01.png")
+	ops.append(["fill", backdrop, 0, 0, [-1.0, -1.0, 481.0, 322.0], 0.0, 0xFFFFFFFF, view])
+	if statics.is_empty():
+		build_statics(level.xml.value("Sprite", "level1"))
+	ops.append(["static", "ground", 1, view])
+	# world: hive, creep trails, resources, creeps
+	_begin(view, "World::Draw")
+	var q := []
+	if not sim.hive.is_empty():
+		_sprite("anthill", "idle", Transform2D(0.0, sim.hive.pos), _age(sim.hive.id), q)
+	_quads(q, view2)
+	_begin(view, "Visualizer::DrawCreepTrailsInternal")
+	q = []
+	for tr in sim.trail_sim.creep_trails:
+		if tr.get("main") is Spline2D:
+			_dots(tr.main, tr.main.total_length(), "Textures/path_dot_%s[4444].png" % tr.kind, Color(1, 1, 1, 0.70588), q)
+	_quads(q, view2)
+	_begin(view, "World::Draw")
+	q = []
+	for r in sim.resources:
+		var rd: Dictionary = sim.game.resources.get(r.kind, {})
+		var spr := String(rd.get("Sprite", ""))
+		if spr != "" and r.get("alive", true):
+			_sprite(spr, "idle", Transform2D(r.rot, r.pos), _age(r.id), q)
+	for c in sim.creeps:
+		var d: Dictionary = c.def
+		var spr := String(d.get("Sprite", ""))
+		var list: Variant = d.get("Sprites", null)
+		if list is Array and (list as Array).size() > 0:
+			spr = String(list[int(c.get("sprite", 0)) % (list as Array).size()])
+		if spr == "":
+			continue
+		var st := String(c.get("state", ""))
+		var label := "attack" if st.contains("Attack") else "walk"
+		_sprite(spr, label, Transform2D(c.rot, c.pos), _age(c.id), q)
+	_quads(q, view2)
+	# parallax layers
+	var centre := (CENTRE - t) / z
+	ops.append(["static", "parallax", 1, [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -centre.x, -centre.y, -FOCAL / z, 1.0]])
+	# build trail, interfaces
+	_begin(view, "Visualizer::DrawBuildTrails")
+	q = []
+	var ts: TrailSim = sim.trail_sim
+	if ts.build_trail != 0:
+		var len := ts.bt_spline.total_length() if ts.bt_spline.table.size() > 0 else 0.0
+		if len > 0.0:
+			_dots(ts.bt_spline, len, "Textures/path_dot[4444].png", Color.WHITE, q)
+		# the end marker ($sym_356 of the [8888] sheet) centred on the end, 1 / zoom big (the oracle's is 0.96 of
+		# that at frame 1500: a pulse, not ported)
+		var fr := Atlas.frame("$sym_356")
+		var s := 1.0 / z
+		q.append([fr[0], fr[1], Vector2.ZERO, Transform2D(0.0, Vector2(s, s), 0.0, ts.end_point() - fr[1].size * s / 2), Color.WHITE])
+	_quads(q, view2)
+	_begin(view, "Visualizer::DrawInterfaces")
+	q = []
+	var tut: Tutorial = sim.tutorial
+	for itf in sim.interfaces:
+		var s := 1.0 / z
+		var xf := Transform2D(0.0, Vector2(s, s), 0.0, itf.pos)
+		if itf.kind == "trail_menu":
+			var ctl := {}
+			for k in ["worker", "soldier", "spitter"]:
+				ctl["button_" + k] = "idle" if sim.unit_enabled(k) else "inactive"
+				ctl["button_%s/label_arrow" % k] = k in _flag_targets(tut, "BlinkTrailMenu")
+			ctl["button_cancel"] = "idle"
+			SpriteDraw.flatten(ingame, "trailmenu", 0, xf, Color.WHITE, _age(itf.id), q, ctl)
+		elif itf.kind == "delete":
+			SpriteDraw.flatten(ingame, "button_delete", 0, xf, Color.WHITE, _age(itf.id), q)
+	_quads(q, view2, 4)
+	# menus (screen units)
+	if tut.menu_shown and tut.steps.has(tut.step):
+		_begin(screen2, "AbstractMenu::Draw (TutorialMenu)")
+		q = []
+		var root := Vector2(240.0 + 3.0517578125e-05, 160.0)
+		_tutorial_menu(tut, root, q)
+		_quads(q, screen2)
+	_begin(screen2, "AbstractMenu::Draw (Toolbar)")
+	q = []
+	if not tut.has_flag("HideToolbar"):
+		_toolbar(sim, q)
+	_sprite("ui_top", "iphone", Transform2D(0.0, Vector2(240, 160)), frame, q)
+	_quads(q, screen2)
+	return {"level": level.name, "frame": frame, "screen": [480, 320], "pixels": [960, 640],
+		"statics": statics, "ops": ops}
+
+
+## TutorialMenu: menu_popup's iphone layout at its root, only the current character's close-up, the button_close
+## moved to x = 481 - 32, and the message typed so far in the label_popup_text box.
+func _tutorial_menu(tut: Tutorial, root: Vector2, out: Array) -> void:
+	var st: Dictionary = tut.steps[tut.step]
+	var chars := ["worker", "soldier", "spitter", "bomber", "queen"]
+	var want: String = "label_character_" + (chars[tut.chr] if tut.chr < chars.size() else "")
+	var pop := "menu_popup"
+	var f := ingame.label_frame(pop, "iphone")
+	for inst in ingame.defs[pop].instances:
+		if f < inst.start or f > inst.end:
+			continue
+		var base := root + Vector2(inst.x, inst.y)
+		for i2 in ingame.defs[inst.def].instances:  # menu_popup_iphone -> idle
+			if i2.start != 0:
+				continue
+			for i3 in ingame.defs[i2.def].instances:  # -> content
+				var cpos: Vector2 = base + Vector2(i2.x + i3.x, i2.y + i3.y)
+				for item in ingame.defs[i3.def].instances:
+					var n: String = item.name
+					if n.begins_with("label_character_") and n != want:
+						continue
+					if n == "button_yes" or n == "button_no" or n == "label_popup_bg":
+						continue
+					if n == "button_close" and not tut.next_enabled():
+						continue
+					var p: Vector2 = cpos + Vector2(item.x, item.y)
+					if n == "button_close":
+						p.x = 481 - 32
+					if n == "label_popup_text":
+						var text := String(_text.get(st.key, "")).to_utf8_buffer().slice(0, tut.shown).get_string_from_utf8()
+						out.append_array(BmFont.get_font("white_small").layout(text, p, 363.0, Color.WHITE, 0, 65.0))
+						continue
+					SpriteDraw.flatten(ingame, item.def, 0, Transform2D(0.0, p), Color.WHITE, frame, out)
+
+
+## The `Target`s of a tutorial flag that is up (BlinkTrailMenu: a trail menu button; BlinkToolbar: an arrow).
+func _flag_targets(tut: Tutorial, name: String) -> Array:
+	var out := []
+	for w in tut.flags:
+		if w.name == name and w.data is Dictionary and w.data.has("Target"):
+			out.append(String(w.data.Target))
+	return out
+
+
+## The toolbar (menu "ui", iphone layout): each unit button idle, or disabled while its kind is locked, the arrow a
+## BlinkToolbar flag names; then its text fields (LabelMenuItem): the wave and food counters, and each enabled unit
+## button's count of ants in the hive and food price. A field's lines are centred in its box (the `bounds` shape);
+## the titles ("wave", "Food:") end at the box's right edge, the values start at its left, the counts are centred
+## (as the oracle's glyphs sit at frame 1500).
+func _toolbar(sim: Simulator, out: Array) -> void:
+	var f := ingame.label_frame("ui", "iphone")
+	var ctl := {}
+	for k in ["worker", "soldier", "spitter", "bomber"]:
+		ctl["button_" + k] = "idle" if sim.unit_enabled(k) else "disabled"
+	for t in _flag_targets(sim.tutorial, "BlinkToolbar"):
+		ctl[t] = true
+	var root := Transform2D(0.0, Vector2(240, 160))
+	var start := out.size()
+	SpriteDraw.flatten(ingame, "ui", f, root, Color.WHITE, frame, out, ctl)
+	# the wave bar ($sym_465, 119 wide): cut to the current wave's elapsed share (spawn clock - its start) / its
+	# length (oracle: 56.987 at frame 5000, 116.509 at 10400, 0 while the spawn system is frozen)
+	var waves: Array = sim.spawns.waves
+	var share := 0.0
+	if waves.size() > 0:
+		var wv: Dictionary = waves[mini(sim.spawns.wave_index, waves.size() - 1)]
+		if float(wv.length) > 0.0:
+			share = clampf((sim.spawns.time - float(wv.start)) / float(wv.length), 0.0, 1.0)
+	for i in range(start, out.size()):
+		var fr := Atlas.frame("$sym_465[4444]")
+		if out[i][1] == fr[1]:
+			out[i][1] = Rect2(fr[1].position, Vector2(fr[1].size.x * share, fr[1].size.y))
+			out[i][4] = Color8(160, 0, 0, 255)  # the oracle's colour for it (0xff0000a0)
+	var boxes := {}
+	_find_boxes("ui", f, root, boxes)
+	var small := BmFont.get_font("white_small")
+	var bold := BmFont.get_font("white_small_bold")
+	# LabelMenuItem order as the oracle draws them: each button's count and price (a locked kind's in colour 0),
+	# then the food value and title, then the wave value and title
+	for k in ["worker", "soldier", "spitter", "bomber"]:
+		var c := Color.WHITE if sim.unit_enabled(k) else Color(0, 0, 0, 0)
+		_label(out, boxes, "button_%s/label_%s_unitcount" % [k, k], small, str(sim.owned.get(k, 0)), 1, c)
+		_label(out, boxes, "button_%s/label_%s_cost" % [k, k], bold, str(int(GameData.num(sim.game.creeps[k], "Cost", 0.0))), 0, c, true)  # the "+" is in the button art
+	var n_waves: int = waves.size()
+	_label(out, boxes, "label_resources_text", bold, str(sim.food), 0)
+	_label(out, boxes, "label_resources", small, _text.get("game_ui_resources", "Food:"), 2)
+	_label(out, boxes, "label_wave", bold, "%d/%d" % [mini(sim.spawns.wave_index + 1, n_waves), n_waves], 0)
+	_label(out, boxes, "label_wave_text", small, _text.get("game_ui_wave", "wave"), 2)
+	if not sim.tutorial.menu_shown:  # the score shows where the tutorial panel is not (oracle: frame 10400)
+		_label(out, boxes, "label_score", BmFont.get_font("white_menu_medium"), str(sim.score), 0)
+		_label(out, boxes, "label_score_title", small, _text.get("game_ui_score", "Score:"), 2)
+
+
+## align: 0 left, 1 centred, 2 right; bottom: the line sits on the box's bottom (the prices) instead of centred.
+func _label(out: Array, boxes: Dictionary, key: String, font: BmFont, text: String, align: int, color := Color.WHITE, bottom := false) -> void:
+	for path in boxes:
+		if path == key or String(path).ends_with("/" + key):
+			var b: Rect2 = boxes[path]
+			var w := font.text_width(text) + 0.5
+			var x := b.position.x if align == 0 else (b.end.x - w if align == 2 else b.position.x + (b.size.x - w) / 2)
+			if bottom:
+				out.append_array(font.layout(text, Vector2(x, b.end.y - font.line_height / 2), 0.0, color))
+			else:
+				out.append_array(font.layout(text, Vector2(x, b.position.y), 0.0, color, 0, b.size.y))
+			return
+
+
+## The screen boxes of the label_* text fields under a sprite (their `bounds` shape through the transforms), by
+## instance path below the first two levels ("button_worker/label_worker_cost", "label_resources").
+func _find_boxes(def: String, frame_no: int, xf: Transform2D, boxes: Dictionary, path := "") -> void:
+	for inst in ingame.defs[def].instances:
+		if frame_no < inst.start or frame_no > inst.end:
+			continue
+		var t := xf * Transform2D(inst.rot, Vector2(inst.sx, inst.sy), 0.0, Vector2(inst.x, inst.y))
+		var p: String = inst.name if path == "" or path.begins_with("$") else path + "/" + inst.name
+		var child: Dictionary = ingame.defs.get(inst.def, {})
+		if child.is_empty():
+			continue
+		if String(inst.name).begins_with("label_"):
+			var pts := ingame.shape_points(inst.def, "bounds")
+			if pts.size() >= 3:
+				var r := Rect2(t * pts[0], Vector2.ZERO)
+				for q in pts:
+					r = r.expand(t * q)
+				boxes[p] = r
+			continue
+		_find_boxes(inst.def, 0, t, boxes, p)

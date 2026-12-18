@@ -1,0 +1,40 @@
+"""Side-by-side pictures: the original's frame (oracle draw list) on the left, the port's on the right.
+
+    python tools/side_by_side.py level0 300,1500,5000,10400
+        reads build/oracle/draws/<level>_<f>.json and build/port/draws/<level>_<f>.json,
+        paints both (render_draws.py) and writes build/shots/<level>_<f>_side.png
+
+Run with plain `python` (Pillow is in the user site, which -I hides).
+"""
+import json
+import sys
+from pathlib import Path
+
+from PIL import Image, ImageDraw
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import render_draws  # noqa: E402
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def main():
+    level = sys.argv[1] if len(sys.argv) > 1 else "level0"
+    frames = [int(f) for f in (sys.argv[2] if len(sys.argv) > 2 else "300,1500,5000,10400").split(",")]
+    out = ROOT / "build/shots"; out.mkdir(parents=True, exist_ok=True)
+    for f in frames:
+        pics = []
+        for who in ("oracle", "port"):
+            p = ROOT / f"build/{who}/draws/{level}_{f}.json"
+            pics.append(render_draws.render(json.loads(p.read_text())) if p.is_file() else Image.new("RGB", (960, 640)))
+        w, h = pics[0].size
+        canvas = Image.new("RGB", (w * 2 + 8, h + 28), (40, 40, 40))
+        canvas.paste(pics[0], (0, 28)); canvas.paste(pics[1], (w + 8, 28))
+        d = ImageDraw.Draw(canvas)
+        d.text((8, 8), f"original (oracle draw list)  {level} frame {f}", fill=(255, 255, 255))
+        d.text((w + 16, 8), f"port (Visualizer)  {level} frame {f}", fill=(255, 255, 255))
+        p = out / f"{level}_{f}_side.png"; canvas.save(p); print(p)
+
+
+if __name__ == "__main__":
+    main()

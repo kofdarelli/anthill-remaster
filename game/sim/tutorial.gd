@@ -54,12 +54,13 @@ func load(node: XmlNode, text: Dictionary) -> void:
 	if node == null:
 		return
 	for s in node.all("TutorialStep"):
-		var st := {"text": 0, "char": NONE, "flags": [], "transitions": []}
+		var st := {"text": 0, "char": NONE, "flags": [], "transitions": [], "key": ""}
 		var m := s.child("Message")
 		if m != null:
 			var key := m.attr("Text")
 			st.text = String(text.get(key, "")).to_utf8_buffer().size() if key != "" else 0
 			st.char = int(CHARACTERS.get(m.attr("Character"), NONE))
+			st.key = key  # for the drawing (the message panel's text)
 		for f in s.all("Flag"):
 			var fl := {"type": -1, "name": "", "start": -1.0, "end": -1.0, "data": {}}
 			for k in f.attrs:

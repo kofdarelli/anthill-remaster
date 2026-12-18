@@ -69,6 +69,18 @@ def put(canvas, img, rect, origin, model, view, col, scale):
     canvas.alpha_composite(layer)
 
 
+FOCAL = 161.0                  # half the 322 high camera rect: the parallax projection's focal length
+CENTRE = (239.5, 160.0)        # the camera rect (-1, -1, 481, 322)'s centre
+
+
+def layer_view(v, depth):
+    """A static batch view with a z translation (the parallax layers: view = (-camera centre, -161 / zoom)) is a
+    perspective one: an entry of depth N lands at centre + (p - c) x 161 / (161 / zoom - N). Without z: v itself."""
+    if abs(v[14]) < 1e-9: return v
+    k = FOCAL / (-v[14] - depth)
+    return [k, 0, 0, 0, 0, k, 0, 0, 0, 0, 1, 0, CENTRE[0] + k * v[12], CENTRE[1] + k * v[13], 0, 1]
+
+
 def render(d):
     px = d.get("pixels", [960, 640]); scale = px[0] / d["screen"][0]
     canvas = Image.new("RGBA", tuple(px), (0, 0, 0, 255))
@@ -81,7 +93,7 @@ def render(d):
             for e in d["statics"].get(str(o[1]), []):
                 if e[0] == "m":
                     _, tex, model, rect, col, origin, flags, depth = e
-                    put(canvas, picture(tex), rect, origin, model, o[3], col, scale)
+                    put(canvas, picture(tex), rect, origin, model, layer_view(o[3], depth), col, scale)
         elif k == "fill":
             _, tex, blend, mode, rect, s, col, view = o
             img = picture(tex)

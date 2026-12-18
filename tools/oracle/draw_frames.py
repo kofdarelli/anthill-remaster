@@ -88,10 +88,10 @@ H(SB + "4DrawERKNS_7TextureERKNS_9fpVector2ERKNS_7Color4BEfS6_S6_if", sdraw_v("v
 def srender():
     if on[0]: ops.append(["static", arg(0), arg(1), fl(arg(2), 16)])
 H(SB + "6RenderENS_13BlendModeEnumERKNS_9fpMatrix4E", srender)
-def fill():   # TextureFill::Draw(shared_ptr<Texture>, blend, mode, fpRect const&, float, Color4B, fpMatrix4 const&)
+def fill():   # TextureFill::Draw(shared_ptr<Texture>, blend, mode, fpRect const&, float, Color4B (by address), fpMatrix4 const&)
     if not on[0]: return
     sp = E.uc.reg_read(SP)
-    ops.append(["fill", tex_name(E.r32(arg(1))), arg(2), arg(3), fl(E.r32(sp), 4), E.rf(sp + 4), E.r32(sp + 8), fl(E.r32(sp + 12), 16)])
+    ops.append(["fill", tex_name(E.r32(arg(1))), arg(2), arg(3), fl(E.r32(sp), 4), E.rf(sp + 4), E.r32(E.r32(sp + 8)), fl(E.r32(sp + 12), 16)])
 H("_ZN3imf11TextureFill4DrawEN5boost10shared_ptrINS_7TextureEEENS_13BlendModeEnumENS0_12DrawModeEnumERKNS_6fpRectEfNS_7Color4BERKNS_9fpMatrix4E", fill)
 PB = "_ZN3imf14PrimitiveBatch"
 def pbegin():

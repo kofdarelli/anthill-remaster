@@ -27,7 +27,7 @@ func _init() -> void:
 	var root := ProjectSettings.globalize_path("res://").path_join("..").simplify_path()
 	var feed := _read_commands(root.path_join("build/oracle/%s.replay.jsonl" % level_name), mode)
 	frames = mini(frames, int(feed.get("frames", frames)))
-	var touches := _read_touches(root.path_join("build/oracle/%s.play.jsonl" % level_name)) if mode == "touches" else {}
+	var touches := read_touches(root.path_join("build/oracle/%s.play.jsonl" % level_name)) if mode == "touches" else {}
 	var rng := Randomizer.new()
 	var rs: Dictionary = level.geo.rand_level_ctor
 	rng.set_state(int(rs.z), int(rs.w))
@@ -130,7 +130,7 @@ func _read_commands(path: String, mode: String) -> Dictionary:
 
 ## The recorded touches (tools/oracle/play.py), by frame: {frame: [[kind, [Vector2, ...]], ...]}, applied before
 ## that frame's update as the oracle's replay does.
-func _read_touches(path: String) -> Dictionary:
+static func read_touches(path: String) -> Dictionary:
 	var out := {}
 	var fa := FileAccess.open(path, FileAccess.READ)
 	if fa == null:
