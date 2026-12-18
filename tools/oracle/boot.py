@@ -46,9 +46,10 @@ class Game:
     step() runs one System::Update at a fixed 1/60 s (System::Draw is not run: it only draws)."""
     DT = 1 / 60
 
-    def __init__(self, quiet=False):
+    def __init__(self, quiet=False, setup=None):
         self.E, self.G = new_emu(); E = self.E
-        fastbin.install(E)                     # same tree as the original reader (tools/oracle/fastbin.py), 10x faster
+        fastbin.install(E)
+        if setup: setup(E)                     # hooks that must see the boot (e.g. textures loaded by it)                     # same tree as the original reader (tools/oracle/fastbin.py), 10x faster
         ran, failed = static_init(E)
         if failed: raise RuntimeError(f"static constructors failed: {failed[:3]}")
         E.call("_ZN10StringName5setupEv")
