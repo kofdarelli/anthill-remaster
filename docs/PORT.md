@@ -133,9 +133,55 @@ score). Ported for it, each step checked on the frame where it first mattered:
   worker_group touching a creep cancels its push (CalculatePush gives it ratio 0); creeps made or
   killed in this update are not found by lookups.
 
+## Level 0 from the touches (in progress)
+
+Goal: `tools/play_compare.sh level0 100000 touches` gives MATCH, the recorded touches going through the
+port's own input layer. Layers, in the original's frame order (touches are handed to `System::Input*`
+between frames; the next `System::Update` runs `World::Input(gi)` before `World::Update`, then
+`InputHandler::PostUpdate`):
+
+| layer | port | status |
+|---|---|---|
+| TutorialSystem (steps, flags, typed message, timers, next button) | `game/sim/tutorial.gd` | matches on all 10,680 frames (step, flags, waiting flags, clock, typed characters) |
+| InputHandler (tap, hold, slide, pan, pinch) | `game/sim/input_handler.gd` | camera matches to frame 788 |
+| Camera (SetTranslation clamps, fling, pinch zoom, focus glide, matrix and inverse) | `game/sim/camera.gd` | matches to frame 788 |
+| World::Input ("scrolled", "zoomed", Freeze* flags) | `game/sim/world.gd` | tutorial matches with these signals made by the port |
+| Simulator::Input / TrailSimulator::Input (drawing, edge scroll, selecting) | - | next: frame 789 is the first frame the drawing finger takes the input |
+| trail menu, toolbar buy buttons, selected-trail delete button | - | still fed as commands |
+
+Check with the oracle's input log (`replay_play.py level0 --input` writes `build/oracle/level0.replay_in.jsonl`
+with the camera floats +0x00..+0x7c as `cam`, the GameInput bytes as `gi` when TrailSimulator::Input runs,
+and the drawing calls ActiveTrailInput / AddPoint / AddSubdividedPoints / ReleaseDraw / ResumeDraw /
+RemovePoint / ReleaseTrail / CreateTrailMenu / SetFocusTarget): `tools/play_compare.sh level0 100000 touches --cam`.
+In touches mode the replay still takes the not-yet-ported layers' results from the oracle log as commands.
+
+Findings:
+
+- TutorialSystem: the transitions map is a boost::unordered_map copied with 5 buckets (iterated with
+  `Simulator.boost_order(keys, 5)`); a matched signal is erased and the loop repeats until none matches;
+  the signal set is cleared on NewState. Flags: Enable 0, Disable 1, ThisStep 2, Trigger 3, Start/End
+  default -1; waiting flags start counting once the message is typed (or at once with a Start), active
+  flags count End down. The message is typed at 50 characters/s once the step clock reaches 0.5 (length =
+  UTF-8 bytes of `data/text/en.json`, made by `tools/convert_text.py` from the original's Language csv);
+  the panel slides 4/s, a character change slides out and in. "done" clears to the initial step. Input
+  signals are handled in the same frame, the simulator's in the next. SelectTrail signals
+  "trail_selected" after its own ClearSelectedTrail; ClearSelectedTrail signals "trail_deselected" only
+  when a trail was selected (this was the divergence at frame 1069).
+- InputHandler: the tap movement is the sum over moves of the distance from the touch point; a hold fires
+  on every frame from 0.2 s on; PostUpdate clears tap, hold, slide, pan, up and the pinch centre delta.
+- Camera: the matrix is zoom and translation (origin - position - origin x zoom, rounded to whole pixels
+  when free and not flinging); ToWorldPosition uses its inverse as of the last UpdateTransform (so the
+  input of a frame sees the previous frame's camera). SetTranslation keeps the view in the level rect
+  (PathFinder::Init's rect) with margins 0.1, but 0.2 at the top edge. A fling decays by 1 - 8.5 dt and
+  stops under 0.5. The focus glide (tutorial CenterCamera) zooms first (step (2.2 - 2.2 (1-2|dz|)^2 + 0.2) dt),
+  then moves with (620 - 600 (1-k)^2) dt, k = min(dist x 0.005, 1), unclamped (mode 1), and goes free
+  when within 1.5 steps. The shake offset (Simulator's camera shake draws) is part of the matrix.
+- All float literals must be the float32 values (0.7 is 0.699999988...): a double 0.7 made the fling
+  velocity 1 ulp off.
+
 ## Not ported yet
 
-The input layer (touches to camera, trail drawing, trail menu, toolbar, tutorial buttons) and the real
-TutorialSystem (the replay feeds their results as commands); the spitter and its projectiles; the
+The rest of the input layer (trail drawing, trail menu, toolbar, selected-trail buttons: fed as commands,
+see above); the spitter and its projectiles; the
 remaining bug machines; healing resources, milk larvae, upgrades, DisbandGroup; the won and lost menus
 (the simulation side of both is ported: the freeze after the hive's destruction, the wavesDone freeze).
