@@ -250,8 +250,8 @@ its end point). Notes from porting it:
 `replay_play.py level0 5200 --input --ui --out build/oracle/level0.replay_ui.jsonl` logs every Button::Input and
 ButtonMenuItem::Input call while a finger is down, lifts or taps (object, name, the GameInput, the polygon)
 and the TutorialMenu's animation and label area; `tools/oracle/export_ui.py` turns it into `data/ui.json`
-(git-ignored, like the other exports). The polygons come from the sprite scene through the sprite system,
-which the port does not have yet; this is the one place the port takes layout from the original's objects.
+(git-ignored, like the other exports). The polygons come from the sprite scene through the sprite system; the port now builds them from
+`Sprites/ingame.bin` itself (`UiLayout`, see "The sprite scenes"), and `data/ui.json` only serves as the check.
 
 - World::Input asks UserInterface::Input, then TutorialSystem::Input, **before** the FreezeAllInput check
   (the next button works under FreezeAllInput); either one consuming skips the pinch, the simulator and the
@@ -285,10 +285,81 @@ which the port does not have yet; this is the one place the port takes layout fr
 What each divergence was on the way: frame 825 (the menu tap restarted drawing: no menu buttons yet), 1069
 (the oracle logs SelectTrail with the trail id). The intro length was found from the oracle's animation log.
 
+## The sprite scenes (ported: `game/scene/`)
+
+`SceneFile.open("Sprites/ingame.bin")` reads a `.bin` scene as SpriteSet::Create does (Ghidra 0x326ddc,
+ReadTransform 0x3254cc): a flag byte (1 = compact), then nodes `name\0` + u16 child count, depth first. Node 0 is
+the SpriteSet (Width, Height, FrameRate); every other top-level node is a SpriteDefinition: Id, Name,
+LinkageName, OffsetX/Y, FrameCount, Duration, Width, Height; Instances (InstanceName, DefinitionName, Depth,
+X, Y, Rotation, ScaleX/Y, StartFrame, EndFrame, R, G, B, A, Visible, then one key transform per frame: StartFrame,
+EndFrame, Position, Scale, Rotation, RGBA, Visible); Labels (frame -> name); Sounds; Shapes (Type, Data, Name,
+key transforms). Positions and shape data are divided by the content scale 2 (Globals::GetHiResContentScale);
+a key's position is added to the instance's (the menu intro keys move a base by 0..150). A bitmap symbol
+(`$sym_N[4444]`, or `$sym_N` for the [8888] sheet) is a frame of a sheet; its OffsetX/Y / 2 is the quad's
+top-left corner.
+
+`UiLayout` builds from `ingame.bin` what `data/ui.json` used to hold (`game/tests/ui_layout_check.gd` compares
+them): the trail menu buttons (symbol `trailmenu`), the delete button, the toolbar buttons (symbol `ui`, frame
+of label "iphone", root at the screen centre 240, 160), button_close (menu `menu_popup`, root 240.0000305 =
+ScreenSize / 2 - translation / scale; the TutorialMenu constructor moves it to NormalizedScreenSizeX (481) - 32)
+and the tutorial panel's label area (label_popup_bg's bounds). Differences with the export: offsets equal,
+polygon points within 4.2e-05; all three checks MATCH without `data/ui.json`.
+
+Oracle screen globals: NormalizedScreenSize 481 x 322, ScreenSize 480 x 320, ScreenTranslation
+(-6.1035e-05, 0), ScreenScale (2.0000002, 2.0), content scale 2.
+
+## Drawing (started: `game/draw/`)
+
+**Evidence.** `tools/oracle/draw_frames.py level0 300,1500,5000,10400` replays the recorded touches and, on the
+chosen frames, calls System::Draw with hooks on the batch layer: QuadBatch::Begin (view), QuadBatch::Draw /
+AddEntry (texture path, Color4B, source rect in content units, origin, flags, model 4x4, AddEntry's matrix =
+content scale x view), StaticBatch::Render (the level art recorded by StaticBatch::Draw at load),
+TextureFill::Draw (the backdrop), PrimitiveBatch rects, FontLayout. Texture paths come from hooking
+imf::Texture's constructors during the boot (the `setup` callback of `boot.Game`). Output
+`build/oracle/draws/level0_<f>.json`; `tools/render_draws.py` paints one with the original sheets.
+TextureFill::Draw's Color4B arrives **by address** (Level::DrawBackdrop passes a static white); the first dumps
+held the address and painted the ground dark.
+
+**World::Draw order** (oracle frame 1500): backdrop fill (Backdrops/dirt01, tiles of its pixels / 2 world
+units) -> static batch 1 (the level symbol's `ground` layer, view = world view) -> world quads (hive `anthill`)
+-> creep trails (Visualizer::DrawCreepTrailsInternal: path_dot_<kind>, colour 0xb4b4b4b4, 4 x 4, a dot every 10
+units from the hive) -> world quads (resources, creeps) -> static batch 2 (the parallax layers) -> build trail
+(path_dot, white; end marker $sym_356 of the [8888] sheet centred on the end, 1 / zoom big with a small pulse)
+-> health bars (PrimitiveBatch) -> interfaces (trail menu, delete button: scale 1 / zoom) -> floaters ->
+tutorial panel (a PrimitiveBatch mask, then menu_popup: magnifier, the character's close-up, typed message) ->
+toolbar (`ui`: wave bar, unit buttons, labels) -> top ui (pause) -> toolbar banner mask.
+
+**Parallax.** The second static batch's view is (-camera centre, z = -161 / zoom) and its entries carry the
+layer's depth (`parallaxN` -> N: 0, 20, 35, 50; ground 1). Painting entry at centre + (p - c) x 161 /
+(161 / zoom - N) (161 = half the 322 high camera rect) puts the layers where the oracle's pictures show them;
+the exact projection matrix has not been read from the library yet.
+
+**Port.** `Visualizer.build(world, level, frame)` makes the same draw list from the port's state;
+`game/tests/draw_frames.gd` writes it for chosen frames (`build/port/draws/`); `game/main.tscn` runs level 0 live
+and `Painter` draws the list in the window. Measured against the oracle (`python -I tools/compare_draws.py`):
+
+- level art: 64 ground + 70 parallax entries, as the oracle's; backdrop, hive, ground equal.
+- creep and build trail dots: same positions to the last digit (dots while l + 10 < length); the oracle draws
+  the trails in another order.
+- trail menu (button states idle / inactive from the enabled kinds, the soldier's tutorial arrow from
+  BlinkTrailMenu's Target) and toolbar buttons: same quads and matrices (button states: idle / disabled;
+  arrows from BlinkToolbar's Target). Label text: within 0.5 units (BMFont: pen advance (xadvance - 1) / 2,
+  space (xadvance + 1) / 2, line breaking measured with the full xadvance, lines centred in the field's bounds,
+  titles right-aligned, values left, counts centred, prices on the box's bottom; the "+" of a price is in the
+  button art).
+- wave bar: exact (width = 119 x (spawn clock - wave start) / wave length, colour 0xff0000a0); score label
+  exact when the tutorial panel is down.
+- tutorial message: same glyphs and lines (white_small, 363 wide, centred in the 65 high box).
+
+Not matching yet: animation frames of creeps and aphids (the port's clocks are its own: nested clips without
+labels play from the entity's first drawn frame; SpriteSimulator::UpdateSpriteInternal not read), effects
+(fight clouds, death drops, splat marks), floaters (score numbers), health bars, the build trail marker's pulse,
+the creep trail order, the toolbar's labels while it is hidden (the oracle draws them), PrimitiveBatch masks.
+Blend flag 4 is ignored.
+
 ## Not ported yet
 
-The sprite system (the buttons' polygons and the tutorial panel's area come from `data/ui.json`, see above),
-obstacle pushes in ActiveTrailInput (level 0's only polygon is the world rim; a warning is printed if reached),
+Drawing details listed above (animation clocks, effects, floaters, health bars), obstacle pushes in ActiveTrailInput (level 0's only polygon is the world rim; a warning is printed if reached),
 the pause button and the other menus; the spitter and its projectiles; the
 remaining bug machines; healing resources, milk larvae, upgrades, DisbandGroup; the won and lost menus
 (the simulation side of both is ported: the freeze after the hive's destruction, the wavesDone freeze).
