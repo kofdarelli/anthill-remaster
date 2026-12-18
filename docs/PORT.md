@@ -559,9 +559,57 @@ DrawFloaters walks the floater map (Visualizer+0xd0, HashOrder) calling FontLayo
 logs all the FontLayout::Draw calls before any glyph quad reaches QuadBatch::AddEntry (frame 7030: three fonts,
 then three quads in the same order). The port collects the glyphs and adds them after the walk; 7030 now equal.
 
+### The game from the boot (ported: `game/flow/`, 2026-12-18)
+
+`GameFlow` runs `System::Update`/`Draw` from the first frame; `game/tests/draw_frames.gd boot` writes its draw lists,
+`tools/oracle/draw_frames.py boot` (or `tools/oracle/boot_dumps.sh`) the original's, with three taps (Play at boot
+frame 401, minimap0 at 521, level0 at 641; centres from the oracle's menu items) and a fresh user dir whose settings
+hold `RatingCounter = -1` (the rate prompt, an online service, never comes; otherwise it appears on some runs only,
+by the persisted counter). Compare with `tools/port_draws.sh boot <frames> --no-world-quads`.
+
+Equal, every op: boot frames 2, 3, 17, 30, 248 (logos and fades), 262, 265 (Menus fade), 274-480 (loading menu,
+menu world skeleton, main menu, its outro, the campaign menu's intro), 495, 500 (campaign menu and control menu).
+The map (523-645) is equal except the paths (below) and, at 523/530, the New! badge's wobble.
+Pictures: `build/shots/boot_{100,300,360,500,560}_side.png` (oracle left, port right), all five in
+`build/shots/boot/boot_sides.png`.
+
+Timeline (boot frame = System::Update count): step 2 the logos (Menus/logos.bin `logo_animation`: Image & Form,
+then the Nordic Game Program logo; this build has no Thumbstar art) under the System fade-in, which runs to 16;
+Logos::Update (and AbstractMenu::Update, World::Update) return while the transition flag is up. The clip ends in
+step 247 -> transition; at 262 the switch to the Menus (StartLoadingMenu: `menu_loader2`, the randomizer picks the
+character (Next(4) over worker, soldier, spitter, bomber) and a `menu_loading_title0_<n>` title, not the last one).
+Menus' own fade: 0.2 s, black rect alpha 5t (after the swap) or 1-5t (while a next menu waits). The menu world
+(LevelData/menu.xml) is made at 274 (its InitializationQueue: the progress bar's clip is half the bar at 274, all
+from 275); camera (0,0) on its first frame, (-17,-32) after, (1,0) once the main menu is activated (317). The
+loading menu goes idle at 295 and starts its outro at once; the outro's end -> StartMainMenu (method 1: swap when the
+outro is done). Play -> StartCampaignMenu (method 1) at 403; MenuOutroComplete 472, swap 473. minimap0 ->
+CampaignMenu::OpenTerritory -> MapMenu (submenu). level0 -> Menus::StartGame -> System transition; the level is
+made at about 658.
+
+The menu world's creeps and ants are not drawn (bombers, spitterbugs, firebeetles are not ported); on the compared
+frames they stand off screen right (x 500-580), so `--no-world-quads` leaves out the quads of the World batches.
+Static art, backdrop and every Begin are compared.
+
+MapMenu::Draw (one batch after the menu): per level the stars (UpdateStars: `level_star` "active"/"inactive", one per
+star tier + 1, in the `label_stars_level<K>` rect: x = left + 7.5 + i x 15 (east labels: flush right; closer when
+they do not fit), y = middle; the item's world colour), then the icons (UpdateIcons: unlocked / locked / boss-locked
+states at the `label_button_level<K>` rect, item colour). The icons stand 6 points right of that rect's left in the
+oracle; the port adds a measured `ICON_DX = 6` (the CalculateBounds fields UpdateIcons reads are not identified).
+
+Not yet: PathMenuItem (dotted paths between levels: TexturePath::Draw places `path_dot_map` every 5 points along a
+Spline2D through the item's "path" polygon marker, colour 0xaa00429e (alpha 0x16 in the intro)); the New! badge's
+animation; the return from a level goes straight to the campaign menu with the map open (the original shows the
+loading menu again while the menu world reloads; not dumped yet). The pause and game over menus
+(`game/flow/level_menus.gd`) are built from `Sprites/ingame.bin` but not compared with oracle draw lists yet.
+
+Oracle caveat: in one long boot run the original's QuadBatches draw only their first entries after about boot frame
+500 (frame 560: 28 quads instead of 432); in short runs they do not. `tools/oracle/boot_dumps.sh` dumps 4 frames
+per run and ends with a run to 700 so `boot_log.jsonl` holds every tap. Cause not found (suspected: the stand-in
+VisualServer's memory).
+
 ## Not ported yet
 
 Drawing details listed above (the damage flash), obstacle pushes in ActiveTrailInput (level 0's only polygon is the world rim; a warning is printed if reached),
-the pause button and the other menus; the spitter and its projectiles; the
+the pause and game over menus' oracle check, the map paths; the spitter and its projectiles; the
 remaining bug machines; healing resources, milk larvae, upgrades, DisbandGroup; the won and lost menus
 (the simulation side of both is ported: the freeze after the hive's destruction, the wavesDone freeze).

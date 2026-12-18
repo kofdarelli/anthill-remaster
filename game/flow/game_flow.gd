@@ -380,3 +380,22 @@ func start_game(level: String) -> void:
 		state = 4
 		if on_start_level.is_valid():
 			on_start_level.call(level))
+
+
+## Back from a level (the System's transition has switched to the menus; it fades in): the menus as after the
+## boot's loading, the campaign menu with the level's territory open. Not compared with the oracle yet: the original
+## shows the loading menu while the menu world loads again first.
+func return_to_map(level: String) -> void:
+	state = 1
+	fade_state = 1
+	fade_t = 0.0
+	fade_alpha = 1.0
+	current = null
+	next_menu = null
+	mfade = 0.0
+	campaign = CampaignScreens.new(self)
+	var camp := Campaign.get_campaign()
+	for i in camp.territories.size():
+		if level in camp.territories[i].levels:
+			campaign._open_territory(i)
+	transition_to(campaign.screen, 1)

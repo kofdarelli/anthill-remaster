@@ -61,6 +61,17 @@ RapidXML (as built into the original) allows `<` inside an element name, so it r
 77 times for menu.xml + level20.xml = 15 + 62, every spawn object in both files, so that wave is used.
 The converter now reads element names the same way. Not a bug for the player; nothing to fix.
 
+## Start-up and online services (2026-12-18)
+
+- Logos: the owner asked to keep "Image & Form and Thumbstar". This build's `Menus/logos.bin` holds Image & Form and
+  the Nordic Game Program logo; there is no Thumbstar art in the files (`splash.png` is a store splash). The port
+  shows the build's two logos as the original does. Open question for the owner.
+- The rate prompt (RatingCounter, a store link) never appears: the oracle's boot dumps seed it off, the port has none.
+- Scoreloop (the leaderboard) and Facebook buttons stay as drawn and reach nothing; the best scores are kept locally
+  (`user://progress.json`) and feed the won screen's stars. Nothing in the port signs in or uses the network.
+- The menu world (the creeps walking behind the menus) is drawn without its creeps until spitters, bombers and
+  firebeetles are ported.
+
 ## Deliberate deviations from the original (bug fixes)
 
 None yet. Each entry will name: the original behaviour, the evidence, the fix, the test that shows both, and whether level balance changes.
