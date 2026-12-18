@@ -80,6 +80,16 @@ buttons are pressed where they are drawn. On for play, off in tests, `ANTHILL_WI
 resizes freely. Checks: every Stage 1 check unchanged (widescreen off), and `tools/check_wide.sh`: level 0 from the
 recorded touches through a wide window's mapping MATCH at 21:9, 16:9, 16:10 and 4:3. Details: `PORT.md`, "Widescreen".
 
+**Started (2026-12-19), PC controls and settings:** the original's Options menu is ported (draw lists equal to the
+oracle's) and opened by the main menu's Options button; the PC settings are more pages of it (Picture: window mode, size,
+VSync, frame-rate cap, monitor, HD, widescreen; Keys: every binding with its mouse alternative, rebindable, edge
+scrolling, key hints, the controls guide), saved in `user://settings.json`. Keyboard and mouse: camera keys, right-drag,
+Shift+wheel, pinch, wheel zoom, click to select a trail, Delete, Esc / right click, 1-4 buy and pick, Enter for Next and
+menus, P / Esc pause, focus loss pauses, menus by arrow keys; key hints on the toolbar and the trail pop-up; a one-time
+controls guide; tutorial texts in PC wording. Everything ends in the calls a finger or the original's button makes, so the
+simulation and its tests are unchanged. Not yet: speed-up, several save files, UI scale, languages. Details: `PORT.md`,
+"The Options menu and PC play".
+
 ## Tests that prove parity
 
 | Test | What it compares |

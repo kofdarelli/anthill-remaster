@@ -143,6 +143,29 @@ The converter now reads element names the same way. Not a bug for the player; no
 - **On for play, off in tests**, `ANTHILL_WIDE` overrides, F3 toggles; the window's stretch mode stays `canvas_items` in
   `project.godot` (aspect `keep`), the `expand` aspect is set at run time, so with widescreen off nothing differs.
 
+## PC controls and settings (2026-12-19)
+
+- **One settings menu, the original's.** The owner asked that no new settings menu be made: the PC settings are pages
+  (tabs Game, Picture, Keys in the title row) of the original's Options menu, drawn in its fonts and with its slider art as
+  switches; the original page is kept as it is and equal to the oracle's draw lists.
+- **Reset progress's Yes / No box** is native in the original; the port draws it with the game's dialog art (`menu_rate`,
+  as the cheats and best scores) over the options menu. It resets levels, scores and upgrades; the cheats (the store's
+  star packs) and the PC settings stay.
+- **Input as touches or as the original's own calls.** Keys and the other mouse buttons never change the simulation's
+  rules: camera moves go through the camera calls a finger's slide or pinch makes and count towards the tutorial's
+  scroll / zoom totals; buying, the pop-up's choices, Delete, deselection, Next and pause call what the buttons call,
+  under the same conditions. Clicking a trail to select it is a held finger (the release put off until the hold selects),
+  so recorded touches still replay the same game.
+- **Defaults**: W A S D and arrows pan, + / - and the wheel zoom, 1-4 buy, Delete deletes, P and Esc pause, Enter and
+  Space confirm, Esc and Backspace go back, F2 HD, F3 widescreen, F11 and Alt+Enter fullscreen; edge scrolling off, key
+  hints on, window 1440 x 960, VSync on, no frame-rate cap. A rebound key taken by another action of an overlapping
+  group (game, menu, both) swaps with it.
+- **Tutorial texts** that say "tap" or "slide your finger" are reworded for PC play with the current keys; the original
+  texts stay in `data/text/en.json` and decide the typing time, so the tutorial's timing is the original's.
+- **The main menu's Exit** (hidden in the store builds) quits the game on the PC.
+- **The controls guide** is the game's dialog with General Hardass, shown once before the first Play and from
+  Options > Keys, rather than a tutorial step (a new step would change the tutorial's state machine).
+
 ## Deliberate deviations from the original (bug fixes)
 
 None yet. Each entry will name: the original behaviour, the evidence, the fix, the test that shows both, and whether level balance changes.

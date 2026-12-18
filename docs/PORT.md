@@ -834,9 +834,78 @@ its size only when asked for at start).
 - Menus are centred, not re-laid out: on 21:9 the title's Scoreloop / Facebook items and the map's Back / Upgrades
   buttons stay where the 3:2 screen has them, not in the window's corners.
 
+## The Options menu and PC play (2026-12-19: `game/pc/`, `Pc`)
+
+**The original's Options menu** (`imf::OptionsMenu`, `menu_options` in `Menus/menus.bin`; ctor 0x3531a8,
+`Menus::StartOptionsMenu` method 1) is ported in `game/pc/options_screen.gd` and opened by the main menu's Options button
+(it did nothing before). Its labels in the menu's item order (Back, Music Volume, Sound Volume, Reset progress, "Build
+v1.0.4", Options), the panel with its nine fills, the two SliderMenuItems (the soldier chip for music, the red chip for
+sound: the knob at the slider's two-point "range" polygon, 0..178 units, at the value; a finger down on the knob's bounds
+presses it, a held finger moves it to its projection on the range, the release stores the value), Back (the volumes
+saved, then the main menu). A new install's values are 0.5 and 0.8 (the oracle's knobs). Evidence B:
+`tools/oracle/draw_frames.py boot --name boot_options --taps 400:button_options,500:button_mainmenu` dumps the boot with
+those taps; `tools/port_draws.sh boot_options 403,420,480,500,502,504,510,520,540,600,640 --no-world-quads`: 11 of 11
+whole draw lists equal (the main menu's outro, the options intro and idle, Back's outro to the main menu).
+Reset progress is a native Yes / No box in the original (`MessageBoxHandler::ShowYesNo`, texts
+`menu_options_reset_*`), drawn here in the game's dialog art (`menu_rate`, as the cheats) over the options menu; Yes runs
+`SaveData.reset_progress()` (Menus::ResetProgress: levels, scores, upgrades; the cheats, like the store's star packs,
+and the PC settings stay). The oracle has no stand-in for the native box, so it is not compared.
+
+**PC play** (`Pc.on`: on for play, off under `-s` scripts, `ANTHILL_PC=0/1`) adds, all outside the simulation:
+- *Settings* in `user://settings.json` (`Pc`): music and sound volume (the original's sliders; Music / Sound audio buses),
+  window mode (windowed, borderless = `MODE_FULLSCREEN`, fullscreen = `MODE_EXCLUSIVE_FULLSCREEN`), window size (the sizes
+  that fit the screen), VSync, frame-rate cap (30, 60, 120, 144, 240, unlimited), monitor (with more than one screen), HD
+  art, widescreen, edge scrolling (off), key hints (on), the key bindings, whether the controls guide was seen.
+- *The options menu's own pages*: tabs Game (the original page), Picture and Keys in its title row, in its lettering
+  (map_medium, map_small) and its slider art (the track and the soldier chip, smaller) as switches; on the PC pages the
+  original's sliders, Reset and version are hidden. Keys: edge scrolling, key hints, Controls guide (Show), All keys
+  (Defaults), then every action with two key slots and its mouse alternative; a click on a slot waits for the next key
+  (Esc cancels), a key taken by another action of an overlapping group is swapped, right click clears. Saved at once.
+  The original's page is unchanged (the draw lists above are taken with `Pc.on` false).
+- *The main menu's Exit* (the store builds' hidden "Return to Games Menu") is shown and quits.
+- *The controls guide* (`ControlsGuide`, the `menu_rate` dialog with General Hardass's close-up): shown once before the
+  first Play, again from Options > Keys; it names the current keys.
+- *Input* (`main.gd`, `PcGame`, `MenuNav`), every action ending in what a finger or the original's own button does:
+  camera keys (W A S D, arrows), right or middle drag, Shift+wheel and the horizontal wheel, the touchpad's pan and
+  pinch, + / - and the wheel about the pointer, optional edge scrolling: `Camera.apply_translation_delta` and the
+  pinch's zoom calls, counted in `World.scroll_total` / `zoom_total` (so the tutorial's "scrolled" / "zoomed" steps
+  complete), only when a finger could move the camera (no World menu, camera mode 2, not FreezeAllInput / FreezeScroll /
+  FreezeZoom), applied before the frame's touches and World::Input. 1-4: the toolbar's Toolbar::OnBuyAnt (TryBuyAnt)
+  under the same conditions as the button (not under HideToolbar, not for a kind not enabled), held keys repeat after
+  24 updates every 8; with the trail pop-up open 1-3 run its TrailMenuResult (not for a disabled kind) and Esc / right
+  click its cancel. Delete runs the selected trail's delete button (CancelCreepTrail); Esc / right click deselect a
+  selected trail (what a tap does), else Esc and P pause (World::DoPause, as the pause button), and the window losing
+  focus pauses. Enter / Space press the tutorial's Next (while it is shown and enabled).
+  A *left click on a trail selects it*: a click shorter than the 0.2 s hold that lands within 24 units of a creep trail,
+  not on a button or the trail being drawn, keeps the finger down until the InputHandler's hold has selected the trail
+  (TrailSimulator's hold part), then lifts it; only the touches change, so a replay of them gives the same game.
+  *Menus*: the arrow keys move a highlight (the button's own "active" look; dialog choices' labels in gold), Enter taps
+  the highlighted button (a finger down on its centre and up two updates later), Esc / Backspace tap the back button
+  (Back, Cancel, the pause menu's Continue), Page Up / Down and the wheel turn the best scores' pages and scroll the Keys
+  page; any key ends the logos. F2 HD, F3 widescreen, F11 and Alt+Enter fullscreen (bindings too). The menus' wheel no
+  longer errors (`_zoom_at` read the tutorial with no level running).
+- *Key hints*: each toolbar buy button's key at its top right corner and the trail pop-up's keys at its buttons' outer
+  edges, in white_small_bold, fading with them; a toolbar batch, so widescreen pins them with the toolbar.
+- *Tutorial texts*: the messages that talk about fingers (`tutorial_level0_step1` ... `tutorial_level1_step7`, three
+  loading hints) are shown in PC wording with the current keys (`Pc.text`); the simulation still types the original's
+  length (it sets the steps' timing), and the PC text is shown in step with it (`Visualizer._typed_count`).
+
+**Checks.** With `Pc.on` false nothing differs: `tools/check_all.sh` MATCH x3, `tools/port_draws.sh level0` 22 of 22,
+boot 83 of 84 (frame 700 is a level frame the boot script does not reach; it was so before), `tools/check_wide.sh` MATCH
+at all four sizes, `boot_options` 11 of 11. `tests/chain.gd` runs a second game with `Pc.on`: a key ends the logos,
+Options opens from the main menu with its Picture and Keys pages (every action listed), a click on a key and Q rebinds
+it, a taken key swaps, Esc goes back, key 1 buys as a tap on the worker button does (same food, updates and creeps; a
+rebound key too), level 0's tutorial passes its scroll step with the camera keys and right-drag and its zoom step with
+the wheel (Enter for Next), Esc pauses, Enter continues, P pauses and P continues: 0 fails.
+Pictures (1920 x 1080, HD, widescreen, `tools/pc/shots.gd`): `build/shots/options/` - `oracle_500.png` (the original's
+options menu, oracle draw list), `1920x1080_options_game.png` (the port's), `_options_game_focus`, `_options_picture`,
+`_options_keys`, `_options_keys_bindings`, `_options_keys_end` (a slot waiting for a key), `_options_reset`,
+`_controls_guide`, `_level_hints`, `_popup_hints`, `_main_menu`.
+
 ## Not ported yet
 
 Obstacle pushes in ActiveTrailInput (level 0's only polygon is the world rim; a warning is printed if reached),
 the upgrades menu's two native message boxes; the spitter and its projectiles; the remaining bug machines; the
 bomber's and spitter's upgrades and the soldier's grenades in play (their definitions are already rewritten);
-healing resources, milk larvae, DisbandGroup; options and credits screens.
+healing resources, milk larvae, DisbandGroup; the credits screen; sound (the volumes are stored and set on the Music
+and Sound buses, nothing plays yet).
