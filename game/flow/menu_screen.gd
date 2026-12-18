@@ -191,5 +191,18 @@ func draw(vis: Visualizer) -> void:
 				continue
 			var l: Array = labels[item]
 			vis._label_at(ghosts[item] if ghosts.has(item) else menu.item_box(item), BmFont.get_font(l[0]), l[1], l[2], menu.item_color(item), SCREEN2)
+	if focus != "":
+		_draw_focus(vis)
 	if post_draw.is_valid():
 		post_draw.call(vis)
+
+
+## PC play: the keyboard's button's label again in gold, over its own (only while the arrow keys point at it; buttons
+## whose "active" look is their label alone, as the dialogs' choices, show it so).
+func _draw_focus(vis: Visualizer) -> void:
+	var item := "label_" + focus.trim_prefix("button_")
+	if not labels.has(item) or not menu.switch.visible:
+		return
+	var c := menu.item_color(item)
+	var l: Array = labels[item]
+	vis._label_at(menu.item_box(item), BmFont.get_font(l[0]), l[1], l[2], Color(1.0, 0.83, 0.25, c.a), SCREEN2)

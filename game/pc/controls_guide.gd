@@ -23,24 +23,47 @@ static func lines() -> String:
 ## back: where Got it and Back lead; keys: Change keys (the options menu on its Keys page).
 static func make(flow: GameFlow, back: Callable, keys: Callable) -> MenuScreen:
 	var m := ExtraScreens._dialog(flow, "Controls", back)
-	m.label("label_rate_text", "map_small", lines(), 8)
+	m.label("label_rate_text", "map_medium", lines(), 8)
 	m.label("label_dontrate", "map_medium", "Change keys", 3)
 	m.label("label_rate", "map_medium", "Got it!", 3)
 	m.button("button_dontrate", keys)
 	m.button("button_rate", back)
 	m.set_focus("button_rate")
 	var closeup := SpriteClock.make(flow.menus_scene, "soldier_closeup_gfx")
-	var at := [Transform2D()]
+	closeup.update(0.0, true)
+	var bb := _bounds(flow.menus_scene, closeup)
 	m.post_draw = func(vis: Visualizer) -> void:
 		var st: Variant = m.menu.item_state("label_rate_text")
-		if st == null or not m.menu.switch.visible:
+		if st == null or not m.menu.switch.visible or bb.size.x <= 0.0:
 			return
-		# the close-up stands on the right, above the two choice buttons, in the text's colour (it fades with it)
+		# the general stands right of the list, above the two choices, fading with the text
 		var tb := m.menu.item_box("label_rate_text")
+		var rect := Rect2(tb.position.x + 205.0, tb.position.y + 40.0, 100.0, 100.0)
+		var sc := minf(rect.size.x / bb.size.x, rect.size.y / bb.size.y)
 		var q := []
-		SpriteDraw.flatten_live(flow.menus_scene, closeup, Transform2D(0.0, Vector2(0.62, 0.62), 0.0,
-			Vector2(tb.end.x - 58.0, tb.position.y + 4.0)), st.color, q, {"@depth": true})
+		SpriteDraw.flatten_live(flow.menus_scene, closeup, Transform2D(0.0, Vector2(sc, sc), 0.0,
+			rect.get_center() - bb.get_center() * sc), st.color, q, {"@depth": true})
 		vis._begin(Visualizer.IDENTITY, "AbstractMenu::Draw")
 		vis._quads(q, MenuScreen.SCREEN2)
 	m.start_intro()
 	return m
+
+
+## A sprite's bounds (its quads' corners) at its first frame, in its own units.
+static func _bounds(scene: SceneFile, clk: SpriteClock) -> Rect2:
+	var probe := []
+	SpriteDraw.flatten_live(scene, clk, Transform2D.IDENTITY, Color.WHITE, probe, {"@depth": true})
+	var bb := Rect2()
+	var first := true
+	for e in probe:
+		var r: Rect2 = e[1]
+		var og: Vector2 = e[2]
+		var mx: Transform2D = e[3]
+		for p in [-og, -og + Vector2(r.size.x, 0), -og + r.size, -og + Vector2(0, r.size.y)]:
+			var w: Vector2 = mx * p
+			if first:
+				bb = Rect2(w, Vector2.ZERO)
+				first = false
+			else:
+				bb = bb.expand(w)
+	return bb

@@ -2,7 +2,7 @@ extends SceneTree
 ## Pictures of PC play in the real game window (main.gd with Pc on, default settings, nothing saved): the options menu
 ## (its original page, Picture, Keys, Keys scrolled to the bindings, the Reset box), the controls guide, a level with
 ## the toolbar's key hints and the trail pop-up's. Needs a window (not --headless).
-##   ANTHILL_HD=1 ANTHILL_WIDE=1 godot --audio-driver Dummy [--screen 1] --path game -s ../tools/pc/shots.gd -- OUT W H
+##   ANTHILL_HD=1 ANTHILL_WIDE=1 godot --audio-driver Dummy [--screen 1] --path game -s ../tools/pc/shots.gd -- boot OUT W H
 ## Writes OUT/<W>x<H>_<name>.png.
 
 var main: Node
@@ -13,8 +13,8 @@ var _want := Vector2i.ZERO
 
 func _initialize() -> void:
 	var a := OS.get_cmdline_user_args()
-	out = a[0]
-	_want = Vector2i(int(a[1]), int(a[2]))
+	out = a[1]  # a[0] is "boot" (main.gd's own argument: the game from its boot)
+	_want = Vector2i(int(a[2]), int(a[3]))
 	tag = "%dx%d" % [_want.x, _want.y]
 	DirAccess.make_dir_recursive_absolute(out)
 	Pc.on = true
@@ -90,7 +90,10 @@ func _wait_menu(name: String) -> void:
 		if main.flow.current != null and main.flow.current.name == name and _menu_ready():
 			break
 		await step(1)
-	await step(5)
+		if i % 300 == 299:
+			print("  waiting for %s: state %d frame %d current %s" % [name, main.flow.state, main.flow.frame,
+				main.flow.current.name if main.flow.current != null else "-"])
+	await step(70)  # the intro's fade in and slide
 
 
 func _run() -> void:
@@ -105,6 +108,7 @@ func _run() -> void:
 	print("window ", root.size, " viewport ", vp())
 	await step(40)
 	key(KEY_SPACE)  # the logos end
+	print("  logos: state %d frame %d done %s" % [main.flow.state, main.flow.frame, main.flow._logos_done])
 	await _wait_menu("menu_main")
 	await shot("main_menu")
 	tap(main.flow.current.menu.item_box("button_options").get_center())
@@ -120,14 +124,19 @@ func _run() -> void:
 	tap(o._tab_box(2).get_center())
 	await step(3)
 	await shot("options_keys")
-	o.wheel(5)
-	key(KEY_DOWN)
-	key(KEY_DOWN)
+	o.wheel(4)
+	o.row = 6
+	o.slot = 0
+	o._keyboard = true
 	await step(3)
 	await shot("options_keys_bindings")
 	o.wheel(30)
+	o.row = 26
+	o.capture = ["fullscreen", 1]
 	await step(3)
 	await shot("options_keys_end")
+	o.capture = []
+	o._keyboard = false
 	o.show_page(0)
 	await step(2)
 	tap(main.flow.current.menu.item_box("button_resetprogress").get_center())

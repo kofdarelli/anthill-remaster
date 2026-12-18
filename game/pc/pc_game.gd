@@ -277,7 +277,7 @@ func _release_if_selected() -> void:
 
 # ---- the key hints -------------------------------------------------------------------------------------------
 
-## After the toolbar's text fields: each buy button's key, small, in its top left corner, in the toolbar's lettering
+## After the toolbar's text fields: each buy button's key, small, in its top right corner, in the toolbar's lettering
 ## (white_small_bold), fading with the button; dimmed while its kind is locked.
 func draw_toolbar_hints(vis: Visualizer, sim: Simulator, hidden: bool) -> void:
 	if not Pc.get_s("key_hints") or hidden or vis._ui == null:
@@ -300,7 +300,8 @@ func draw_toolbar_hints(vis: Visualizer, sim: Simulator, hidden: bool) -> void:
 		var t := Pc.key_of("unit%d" % (i + 1))
 		if t == "":
 			continue
-		vis._label_at(Rect2(box.position.x + 4.0, box.position.y + 2.0, 20.0, 12.0), font, t, 8, col, MenuScreen.SCREEN2, -1, 0.8)
+		# the top right corner: the count stands top left, the price bottom right
+		vis._label_at(Rect2(box.end.x - 24.0, box.position.y + 1.0, 20.0, 12.0), font, t, 2, col, MenuScreen.SCREEN2, -1, 0.9)
 
 
 ## After the interfaces: the trail pop-up's keys at its buttons (worker, soldier, spitter: their buy keys; cancel:
@@ -325,4 +326,4 @@ func draw_popup_hints(vis: Visualizer, sim: Simulator, view2: Array, z: float) -
 			# towards the wedge's outer edge, where the icon leaves room
 			var at: Vector2 = itf.pos + b.offset + c * 1.3 * s  # as UiButtons.button_input places the polygon
 			var col := Color(1, 1, 1, 0.45) if b.disabled else Color.WHITE
-			vis._label_at(Rect2(at.x - 12.0 * s, at.y - 6.0 * s, 24.0 * s, 12.0 * s), font, t, 0, col, view2, -1, 0.8 * s)
+			vis._label_at(Rect2(at.x - 12.0 * s, at.y - 6.0 * s, 24.0 * s, 12.0 * s), font, t, 0, col, view2, -1, s)

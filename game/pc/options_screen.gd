@@ -187,6 +187,7 @@ func _tabs_input(gi: Dictionary) -> bool:
 	for i in TABS.size():
 		if _tab_box(i).has_point(gi.tap_pos):
 			capture = []
+			_keyboard = false
 			show_page(i)
 			row = -1
 			return true
@@ -309,11 +310,11 @@ func _draw_pc(vis: Visualizer) -> void:
 	var small := BmFont.get_font("map_small")
 	var dim := Color(col.r, col.g, col.b, col.a * 0.7)
 	if page == 2:
-		vis._label_at(Rect2(o.x + 12.0, o.y + 164.0, 80.0, 16.0), small, "%d-%d of %d" % [scroll + 1, mini(scroll + ROWS, rows.size()), rows.size()], 7, dim, MenuScreen.SCREEN2)
-		var hint := "Press a key now (Esc: cancel)" if not capture.is_empty() else "Click a key to change it, right-click clears"
-		vis._label_at(Rect2(o.x + 90.0, o.y + 164.0, 150.0, 16.0), small, hint, 3, dim, MenuScreen.SCREEN2)
+		_fit_label(vis, Rect2(o.x + 12.0, o.y + 164.0, 50.0, 16.0), small, "%d-%d of %d" % [scroll + 1, mini(scroll + ROWS, rows.size()), rows.size()], 7, dim)
+		var hint := "Press a key now (Esc: cancel)" if not capture.is_empty() else "Click a key to change it, right-click clears it"
+		_fit_label(vis, Rect2(o.x + 66.0, o.y + 164.0, 174.0, 16.0), small, hint, 3, dim)
 	else:
-		vis._label_at(Rect2(o.x + 12.0, o.y + 164.0, 228.0, 16.0), small, "Click a row or its switch, or use the arrow keys", 0, dim, MenuScreen.SCREEN2)
+		_fit_label(vis, Rect2(o.x + 12.0, o.y + 164.0, 228.0, 16.0), small, "Click a row or its switch, or use the arrow keys and Enter", 0, dim)
 
 
 ## Page 0 with the keyboard: the focused item's label in gold.
@@ -420,7 +421,7 @@ func _draw_row(vis: Visualizer, r: Dictionary, box: Rect2, col: Color, focused: 
 		"choice":
 			vis._label_at(Rect2(box.position.x, box.position.y, 100.0, box.size.y), mid, r.label, 7, fc, MenuScreen.SCREEN2)
 			var vals: Array = r.values
-			_fit_label(vis, Rect2(box.position.x + 98.0, box.position.y, 58.0, box.size.y), small, String(vals[r.index]), 3, fc)
+			_fit_label(vis, Rect2(box.position.x + 100.0, box.position.y, 58.0, box.size.y), small, String(vals[r.index]), 3, fc)
 			# the switch: the options menu's slider track and soldier chip, smaller; the chip at the value's notch
 			var tr := _track_rect(box)
 			var t := float(r.index) / float(maxi(vals.size() - 1, 1))
@@ -430,14 +431,22 @@ func _draw_row(vis: Visualizer, r: Dictionary, box: Rect2, col: Color, focused: 
 
 
 func _track_rect(box: Rect2) -> Rect2:
-	return Rect2(box.position.x + 160.0, box.position.y + box.size.y * 0.5 - 2.5, 66.0, 5.0)
+	return Rect2(box.position.x + 168.0, box.position.y + box.size.y * 0.5 - 2.5, 60.0, 5.0)
 
 
-## A label shrunk to fit its box when it is wider (long key names).
+## A label on one line, shrunk to fit its box when it is wider (long key names, the hints): laid out in a box wide
+## enough not to wrap, then scaled about its centre, which is put where the alignment (0 centre, 3 right, 7 left) wants.
 func _fit_label(vis: Visualizer, box: Rect2, font: BmFont, t: String, align: int, c: Color) -> void:
 	var w := font.text_width(t)
 	var sc := minf(1.0, (box.size.x - 2.0) / w) if w > 0.0 else 1.0
-	vis._label_at(box, font, t, align, c, MenuScreen.SCREEN2, -1, sc)
+	var half := w * sc * 0.5
+	var cx := box.get_center().x
+	if align == 3:
+		cx = box.end.x - half
+	elif align == 7:
+		cx = box.position.x + half
+	var bw := maxf(box.size.x, w + 8.0)
+	vis._label_at(Rect2(cx - bw * 0.5, box.position.y, bw, box.size.y), font, t, 0, c, MenuScreen.SCREEN2, -1, sc)
 
 
 ## A sprite of the menu's scene fitted (aspect kept, centred) into a rect, as quads.
