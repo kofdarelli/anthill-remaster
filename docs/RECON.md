@@ -302,6 +302,33 @@ time; booting to the menus takes about 60 s. Found on the way: `_ctype_` in bion
 must really run its routine, and Unicorn only applies a hook to code translated after the hook was
 added (`ctl_flush_tb()`). Point 5 is done (own `.venv`).
 
+**Update, Phase 2 continued: player input works (evidence B).** A touch reaches the game like this:
+`AnthillMainLoop::input_event` gets Godot's screen pixels (960x640), applies
+`(p + Globals::GetInputTranslation) * Globals::GetInputScale` (scale 0.5, translation 0) and calls
+`System::InputBegan/Moved/Ended(vector<fpVector2>)`, so the game works in a **480x320 logical screen**.
+`InputHandler` turns the raw touches into a `GameInput` each frame (`PostUpdate`):
+
+| GameInput field | Meaning | Rule (from `InputHandler::InputEnded`, `PostUpdate`) |
+|---|---|---|
+| +0x10 / +0x14 | tap | finger lifted less than 0.2 s after it went down, having moved 5 or fewer pixels |
+| +0x1C / +0x20 | hold | finger down over 0.2 s, moved 5 or fewer pixels (this is what selects a trail) |
+| +0x84 / +0x88 | finger down (drag) | every frame while touching; buttons press on it and fire on release |
+| +0x90 / +0x94 | finger up | the frame the finger lifts |
+
+`CustomGameInput` converts these points to world space with `World::ToWorldPosition`. Hit tests:
+trail-menu `Button`s test an `imf::Polygon` (vertex vector at +0x14) at `Button+0x54`, kept in the
+menu's own unscaled space (placed in the world as `Button::GetBounds`); menu `ButtonMenuItem`s
+(toolbar, tutorial "next" = `button_close`, pause) test the polygon at `+0x34`, in screen space.
+Trails: a drag that starts on the hive builds a `BuildTrail`; on release `Simulator::CreateTrailMenu`
+opens the worker/soldier/spitter/cancel ring and the chosen kind walks it. A held trail shows
+`button_delete`. Buying: `Simulator::TryBuyAnt` takes the cost (`CreepDefinition+0x50`) from the
+player's food (`Player+0`, Player at `Simulator+0x18`) and adds a larva; every 5th larva of a kind
+hatches a group and sends the tutorial signal `<kind>_bought` (worker 5 food, soldier 10). Food spots
+are resources: aphids refill, a dead beetle's body runs out. The level is won when
+`GameWonMenu` is built (`Simulator::UpdateGameWonData` runs every frame after "wavesDone"); losing
+builds `GameOverMenu`. `tools/oracle/play.py` with `tools/oracle/scripts/level0.py` plays level 0 to the
+won screen this way (details in PLAN.md progress).
+
 ## 10. Data versus code
 
 | Data (read as-is by the port) | Code (rewritten from the machine code, then compared with the oracle) |
