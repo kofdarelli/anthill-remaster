@@ -16,8 +16,8 @@ func _init() -> void:
 	for s in (args[1] if args.size() > 1 else "300,1500,5000,10400").split(","):
 		want[int(s)] = true
 	var last: int = want.keys().max()
-	if level_name == "boot":
-		_boot(want, last)
+	if level_name == "boot" or level_name.begins_with("boot_"):
+		_boot(want, last, level_name)
 		return
 	var root := ProjectSettings.globalize_path("res://").path_join("..").simplify_path()
 	# the touches: the level's recording, or the taps an oracle run made (tools/oracle/draw_frames.py --name/--taps);
@@ -94,13 +94,15 @@ func _boot_title(flow: GameFlow, root: String, level_name: String) -> void:
 
 
 ## Boot mode: the game from its start (GameFlow), fed the oracle's taps and randomizer states from
-## build/oracle/draws/boot_log.jsonl (tools/oracle/draw_frames.py boot); writes build/port/draws/boot_<frame>.json.
-func _boot(want: Dictionary, last: int) -> void:
+## build/oracle/draws/<name>_log.jsonl (tools/oracle/draw_frames.py boot [--name NAME --taps ...]); writes
+## build/port/draws/<name>_<frame>.json. Name "boot": the boot's own taps (Play, map0, level0); "boot_options": the
+## main menu's Options (tools/oracle/draw_frames.py boot ... --name boot_options --taps 400:button_options,...).
+func _boot(want: Dictionary, last: int, name := "boot") -> void:
 	var root := ProjectSettings.globalize_path("res://").path_join("..").simplify_path()
 	var touches := {}
 	var flow := GameFlow.new()
 	flow.save.persist = false
-	for line in FileAccess.get_file_as_string(root.path_join("build/oracle/draws/boot_log.jsonl")).split("\n"):
+	for line in FileAccess.get_file_as_string(root.path_join("build/oracle/draws/%s_log.jsonl" % name)).split("\n"):
 		if line == "":
 			continue
 		var r: Array = JSON.parse_string(line)
@@ -117,7 +119,7 @@ func _boot(want: Dictionary, last: int) -> void:
 			flow.touch(t[0], t[1])
 		var d := flow.step()
 		if want.has(i):
-			var f := FileAccess.open(out_dir.path_join("boot_%d.json" % i), FileAccess.WRITE)
+			var f := FileAccess.open(out_dir.path_join("%s_%d.json" % [name, i]), FileAccess.WRITE)
 			f.store_string(JSON.stringify(d))
 			f.close()
 			print("frame %d: %d ops" % [i, d.ops.size()])

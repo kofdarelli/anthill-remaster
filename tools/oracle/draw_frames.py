@@ -55,6 +55,8 @@ LEVEL_TAPS = {int(a): b for a, b in (x.split(":") for x in opt("--taps", "").spl
 BOOT = level == "boot"
 # boot frame -> menu item to tap (Play on the main menu, territory 0 on the campaign map, level 0 on its map)
 BOOT_TAPS = {400: "button_play", 520: "button_minimap0", 640: "button_level0"}
+if BOOT and LEVEL_TAPS:         # boot mode with --taps: these taps instead (boot_options: 400:button_options, ...)
+    BOOT_TAPS = dict(LEVEL_TAPS); LEVEL_TAPS = {}
 touches = {}
 if BOOT:
     import shutil
@@ -242,6 +244,6 @@ if LEVEL_TAPS:
     with open(emu.ROOT / f"build/oracle/{NAME}.taps.jsonl", "w") as fh:
         for fr in sorted(touches):
             for kind, pts in touches[fr]: fh.write(json.dumps({"frame": fr, "touch": kind, "points": [list(p) for p in pts]}) + "\n")
-log_name = f"{NAME}_log.jsonl" if not BOOT or max(want) > max(BOOT_TAPS) + 3 else f"{level}_log_partial.jsonl"
+log_name = f"{NAME}_log.jsonl" if not BOOT or max(want) > max(BOOT_TAPS) + 3 else f"{NAME}_log_partial.jsonl"
 with open(out / log_name, "w") as fh:
     for r in log: fh.write(json.dumps(r) + "\n")
