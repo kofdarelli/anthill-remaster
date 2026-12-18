@@ -19,20 +19,19 @@ func _init() -> void:
 	if level_name == "boot":
 		_boot(want, last)
 		return
-	var game := GameData.load_all()
-	var level := LevelData.load_level(level_name, game)
 	var root := ProjectSettings.globalize_path("res://").path_join("..").simplify_path()
-	var touches: Dictionary = ReplayPlay.read_touches(root.path_join("build/oracle/%s.play.jsonl" % level_name))
-	var rng := Randomizer.new()
-	var rs: Dictionary = level.geo.rand_level_ctor
-	rng.set_state(int(rs.z), int(rs.w))
-	var sim := Simulator.new(level, rng)
-	sim.load_level()
-	var world := GameWorld.new(sim)
-	sim.make_interfaces = true
-	world.enable_ui()
-	sim.update()
-	var vis := Visualizer.new()
+	# the touches: the level's recording, or the taps an oracle run made (tools/oracle/draw_frames.py --name/--taps);
+	# a name other than a level's (level11_pause) runs the level its name starts with
+	var touch_file := root.path_join("build/oracle/%s.play.jsonl" % level_name)
+	if not FileAccess.file_exists(touch_file):
+		touch_file = root.path_join("build/oracle/%s.taps.jsonl" % level_name)
+	var touches: Dictionary = ReplayPlay.read_touches(touch_file) if FileAccess.file_exists(touch_file) else {}
+	var real_level := level_name.get_slice("_", 0)
+	var run := LevelRun.make(real_level)
+	var sim := run.sim
+	var level := run.level
+	var world := run.world
+	var vis := run.vis
 	var out_dir := root.path_join("build/port/draws")
 	DirAccess.make_dir_recursive_absolute(out_dir)
 	# the creeps' animation labels, as tools/oracle/sprite_probe.py logs the original's (label changes per creep)
@@ -40,19 +39,13 @@ func _init() -> void:
 	var anim := FileAccess.open(root.path_join("build/port/sprites/%s.anim.jsonl" % level_name), FileAccess.WRITE)
 	var last_label := {}
 	for i in last + 1:
-		for t in touches.get(i, []):
-			world.touch(t[0], t[1])
-		sim.events.clear()
-		world.input()
-		sim.update()
-		world.input_handler.post_update(Simulator.DT)
+		var d := run.step(touches.get(i, []))
 		for c in sim.creeps:
 			if not c.get("alive", true) or c.get("zombie", false):
 				continue
 			if last_label.get(c.id, "") != c.anim:
 				last_label[c.id] = c.anim
 				anim.store_line(JSON.stringify({"frame": i, "id": c.id, "def": c.type, "label": c.anim}))
-		var d := vis.build(world, level, i)
 		if want.has(i):
 			var cam: GameCamera = world.camera
 			d.camera = cam.snapshot()

@@ -593,14 +593,35 @@ Static art, backdrop and every Begin are compared.
 MapMenu::Draw (one batch after the menu): per level the stars (UpdateStars: `level_star` "active"/"inactive", one per
 star tier + 1, in the `label_stars_level<K>` rect: x = left + 7.5 + i x 15 (east labels: flush right; closer when
 they do not fit), y = middle; the item's world colour), then the icons (UpdateIcons: unlocked / locked / boss-locked
-states at the `label_button_level<K>` rect, item colour). The icons stand 6 points right of that rect's left in the
-oracle; the port adds a measured `ICON_DX = 6` (the CalculateBounds fields UpdateIcons reads are not identified).
+states at the `label_button_level<K>` rect, item colour). The icons are `button_level_states` held on its state label
+("disabled" / "unlocked" / "cleared", "_boss" added for a territory's last level unless cleared) and drawn at the
+`label_button_level<K>` rect's position: the 6 points the icon stands right of that rect are the label child's own
+instance offset (the cleared child sits at 10, -24), so no measured offset is needed.
 
-Not yet: PathMenuItem (dotted paths between levels: TexturePath::Draw places `path_dot_map` every 5 points along a
-Spline2D through the item's "path" polygon marker, colour 0xaa00429e (alpha 0x16 in the intro)); the New! badge's
-animation; the return from a level goes straight to the campaign menu with the map open (the original shows the
-loading menu again while the menu world reloads; not dumped yet). The pause and game over menus
-(`game/flow/level_menus.gd`) are built from `Sprites/ingame.bin` but not compared with oracle draw lists yet.
+PathMenuItem (`path_<level>_<n>`, drawn in the label order after `label_maptitle`): once the item has a state, a
+Spline2D through its "path" polygon marker (the item's world transform applied) and TexturePath::Draw: one
+`path_dot_map` every 5 points (n = int(length / 5)), centred (texture size / content scale = 2.5, offset -1.25),
+source 2.5 x 2.5, in colour 0xaa00429e (a cleared level: 0xff0064ed), each channel x the item's alpha byte / 255 in
+float32. The New! badges (`label_map<i>_new`) are set to frame 0 by the CampaignMenu constructor
+(SpriteGotoAndPlay(0)), so their wobble (label_new_anim frames 35 to 63) is in step with the oracle's.
+Boot frames 2 to 656 (84 dumped) are equal op for op, the map with its paths included.
+
+The level's World menus (`game/flow/level_menus.gd`) run in the World's menu slot (Visualizer.world_menu) as the
+won screen does: the menu gets the frame's time, everything else none; it is drawn last and takes the input alone.
+PauseMenu: World::DoPause when ui_top's `button_pause` fires (on the finger's release); the simulation stands
+still while it is open; Continue removes it at once (no outro); Restart and Exit fade out. GameOverMenu: made by
+World::Update once the hive is destroyed (level 11, no input: dies in frame 4537's update, drawn from 4538 in alpha
+0 until the intro shows it at 4550); its hint is `menu_gameover_hint_<level>` or a universal hint picked by the
+shared randomizer. Both draw a PrimitiveBatch rect (-11, -11, 491, 332) in black at `label_black`'s alpha, then
+the menu (panel nine fills, quads, labels in the item order). Compared: `level11_pause` (tap the pause button at
+300, Continue at 400; frames 299 to 440) 12 of 12 equal, `level11_lost` (frames 4530 to 4700) 14 of 14 equal.
+Found on the way: a toolbar kind whose `Start<Kind>s` count is below 0 starts disabled (Simulator::Simulator);
+the hidden TutorialMenu still begins its batch; the hive's removal (Simulator::DestroyEntity ->
+TrailSimulator::OnHiveRemoved) cancels the build trail waiting at it; the wave bar's pulse uses the game time
+summed in float32 and sinf (level 0 frame 10600, level 11 frames 4530 and 4550).
+
+Not yet: the return from a level goes straight to the campaign menu with the map open (the original shows the
+loading menu again while the menu world reloads; not dumped yet).
 
 Oracle caveat: in one long boot run the original's QuadBatches draw only their first entries after about boot frame
 500 (frame 560: 28 quads instead of 432); in short runs they do not. `tools/oracle/boot_dumps.sh` dumps 4 frames
@@ -610,6 +631,5 @@ VisualServer's memory).
 ## Not ported yet
 
 Drawing details listed above (the damage flash), obstacle pushes in ActiveTrailInput (level 0's only polygon is the world rim; a warning is printed if reached),
-the pause and game over menus' oracle check, the map paths; the spitter and its projectiles; the
-remaining bug machines; healing resources, milk larvae, upgrades, DisbandGroup; the won and lost menus
-(the simulation side of both is ported: the freeze after the hive's destruction, the wavesDone freeze).
+the return to the map through the loading menu; the spitter and its projectiles; the remaining bug machines;
+healing resources, milk larvae, upgrades, DisbandGroup.

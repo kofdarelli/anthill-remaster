@@ -11,6 +11,7 @@
 ## as <shot dir>/<level>_<frame>_window.png, and after the last one the game quits.
 extends Node2D
 
+var run: LevelRun = null  # the level running now (its simulation, world, drawing and menus)
 var sim: Simulator
 var world: GameWorld
 var level: LevelData
@@ -58,25 +59,17 @@ func _ready() -> void:
 ## continues over it (Visualizer's transition) and its clocks count from the boot frame it starts on.
 func _load_level(name: String) -> void:
 	level_name = name
+	run = LevelRun.make(name, not standalone, flow.text if flow != null else {})
+	sim = run.sim
+	world = run.world
+	level = run.level
+	vis = run.vis
+	menus = run.menus
 	frame = 0
-	vis = Visualizer.new()
-	var game := GameData.load_all()
-	level = LevelData.load_level(level_name, game)
-	var rng := Randomizer.new()
-	var rs: Dictionary = level.geo.rand_level_ctor
-	rng.set_state(int(rs.z), int(rs.w))
-	sim = Simulator.new(level, rng)
-	sim.load_level()
-	world = GameWorld.new(sim)
-	sim.make_interfaces = true
-	world.enable_ui()
-	sim.update()
 	vis.best_score = save.best_score(level_name)
 	if standalone:
 		return
 	vis.on_fade_done = _to_map
-	menus = LevelMenus.new(vis.ingame, flow.text)
-	menus.on_continue = func() -> void: pass
 	menus.on_restart = func() -> void: _fade_then(_restart)
 	menus.on_exit = func() -> void: _fade_then(_leave)
 
@@ -168,27 +161,12 @@ func _physics_process(_dt: float) -> void:
 	if moved != null:
 		world.touch("Moved", moved[1])
 	pending.clear()
-	for t in replay.get(frame, []):
-		world.touch(t[0], t[1])
-	sim.events.clear()
-	var paused := false
-	if menus != null:
-		var gi: Dictionary = world.input_handler.gi
-		paused = menus.open() != null or menus.game_input(gi)
-		if paused:
-			menus.input(gi)
-			menus.update(Simulator.DT)
-		elif sim.hive_destroyed_update >= 0 and sim.update_count >= sim.hive_destroyed_update + 2:
-			menus.open_game_over(level_name)
-	if not paused:
-		world.input()
-		sim.update()
-	world.input_handler.post_update(Simulator.DT)
+	var list := run.step(replay.get(frame, []))
+	if sim == null:
+		return  # the level's fade out ended in this frame and the menus took over (_to_map, _leave)
 	if menus != null and sim.won and vis.won != null and not vis.won.on_restart.is_valid():
 		vis.won.on_restart = func() -> void: _fade_then(_restart)
-	painter.list = vis.build(world, level, frame)
-	if menus != null:
-		menus.draw(vis)
+	painter.list = list
 	painter.queue_redraw()
 	if shots.has(frame - 1):
 		_save_shot(frame - 1)

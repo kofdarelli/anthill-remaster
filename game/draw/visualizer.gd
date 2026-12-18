@@ -62,6 +62,13 @@ var _text := {}
 ## The won screen (GameWonMenu, World+0xa4 once made) and the System's screen transition (System::UpdateTransition:
 ## the fade to black, 0.2375 s, before the next screen).
 var won: WonMenu = null
+## The other World menus at World+0xa4 (StartMenu): the pause menu (World::DoPause) and the game over menu (made by
+## World::Update once the hive is destroyed): a MenuScreen run as the won screen is (the real time first, everything
+## after it a zero time; drawn last in World::Draw; it takes the World's input alone). lost_menu makes the game over
+## menu (LevelMenus); without it none comes (the tests of the simulation alone).
+var world_menu: MenuScreen = null
+var lost_menu: Callable
+const LOST_MENU_UPDATES := 2  # updates after the hive's destruction before the game over menu comes
 var won_data := {}  # GameWonMenu::MenuData for the won screen (Campaign.won_data unless the game sets it)
 var best_score := 0  # the level's best score before this game (SessionSystem::GetScore; the stars earned before)
 var _ui_dt := 0.0  # UserInterface::Update's time: 0 once a World menu (+0xa4) runs
@@ -222,6 +229,8 @@ func _update_objects(world: GameWorld) -> void:
 	# World::Update hands Visualizer::Update a zero time once Simulator::AllWavesDone (checked after the simulator's
 	# update; oracle: the aphids and the build trail's marker stand still from frame 10477)
 	if sim.all_waves_done():
+		dt = 0.0
+	if world_menu != null:
 		dt = 0.0
 	_dt = sim.current_dt
 	_frame_time = sim.frame_time
@@ -415,6 +424,10 @@ func build(world: GameWorld, level: LevelData, at_frame: int) -> Dictionary:
 		if not _paused:
 			won.update(Simulator.DT)
 		_ui_dt = 0.0
+	elif world_menu != null:
+		if not _paused:
+			world_menu.update(Simulator.DT)
+		_ui_dt = 0.0
 	_world = world
 	var cam: GameCamera = world.camera
 	var z: float = cam.m_zoom
@@ -539,12 +552,14 @@ func build(world: GameWorld, level: LevelData, at_frame: int) -> Dictionary:
 	# the menu where its clocks stand (GameMenu: after its outro it stays on the outro's last frame, 75 up)
 	_tutorial_update(tut)
 	var tmenu := _tut_menu
+	# a hidden TutorialMenu (no tutorial, or between its steps) still begins its batch (oracle, level 11 frame 299)
 	if tmenu.switch.visible:
 		var bg := tmenu.item_box("label_popup_bg")
 		ops.append(["pbegin", 1, [2.000000238418579, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]])
 		ops.append(["pview", IDENTITY])
 		ops.append(["prect", [bg.position.x, bg.position.y, bg.size.x, bg.size.y], 0xff000000])
-		_begin(IDENTITY, "AbstractMenu::Draw (TutorialMenu)")
+	_begin(IDENTITY, "AbstractMenu::Draw (TutorialMenu)")
+	if tmenu.switch.visible:
 		q = []
 		tmenu.draw(q, {"label_popup_bg": false})
 		_quads(q, screen2)
@@ -573,8 +588,15 @@ func build(world: GameWorld, level: LevelData, at_frame: int) -> Dictionary:
 		won.on_continue = start_fade
 		won.start_animation()
 		world.menu_input = won.input
+	# World::Update makes the game over menu once the hive is destroyed (oracle, level 11 with no input: the hive
+	# dies in the update of frame 4537, the menu is drawn from 4538, in alpha 0 until 4550)
+	if won == null and world_menu == null and lost_menu.is_valid() and sim.hive_destroyed_update >= 0 \
+			and sim.update_count >= sim.hive_destroyed_update + LOST_MENU_UPDATES:
+		lost_menu.call()
 	if won != null:
 		won.draw(self, screen2)
+	elif world_menu != null:
+		world_menu.draw(self)
 	# System::Draw: the transition's black over the normalised screen area
 	if fade_alpha != 0.0:
 		ops.append(["pbegin", 1, IDENTITY])
@@ -702,10 +724,12 @@ func _toolbar(sim: Simulator, view2: Array, hidden := false) -> void:
 			share = clampf((sim.spawns.time - float(wv.start)) / float(wv.length), 0.0, 1.0)
 	# its colour (Toolbar::Update, item +0x9c): (0.63, 0, 0) - the oracle's 0xff0000a0 - and past 85 % a pulse
 	# towards orange: v = 0.5 + 0.5 sin(10 t), colour (v + (1 - v) 0.63, v / 4, 0). t is the time since the game
-	# started (UpdateInfo+4: the boot frame / 60); the port counts from the level's start plus BOOT_FRAMES.
+	# started (UpdateInfo+4: the frames' steps summed in float32, which drifts from frame / 60: oracle, level 11
+	# frames 4530 and 4550); the port counts from the level's start plus BOOT_FRAMES.
 	var bar_col := Color(0.63, 0.0, 0.0, 1.0)
 	if share > 0.85:
-		var v := 0.5 + 0.5 * sin(10.0 * float(frame + boot_frames) / 60.0)
+		# all in float32 (sinf): level 0 frame 10600 and level 11 frames 4530, 4550 need both this and the summed time
+		var v := F32.add(0.5, F32.mul(0.5, F32.r(sin(F32.mul(10.0, _game_time(frame + boot_frames))))))
 		bar_col = Color(v + (1.0 - v) * 0.63, v * 0.25, 0.0, 1.0)
 	for i in out.size():
 		var fr := Atlas.frame("$sym_465[4444]")
@@ -842,3 +866,16 @@ func _fade_update(dt: float) -> void:
 			fade_state = 0
 			fade_alpha = 0.0
 			fade_t = 0.0
+
+
+var _gt_n := 0
+var _gt := 0.0
+## UpdateInfo+4 after n frames: the 1/60 steps (float32) summed in float32.
+func _game_time(n: int) -> float:
+	if n < _gt_n:
+		_gt_n = 0
+		_gt = 0.0
+	while _gt_n < n:
+		_gt = F32.add(_gt, Simulator.DT)
+		_gt_n += 1
+	return _gt

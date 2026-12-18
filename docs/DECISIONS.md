@@ -72,6 +72,16 @@ The converter now reads element names the same way. Not a bug for the player; no
 - The menu world (the creeps walking behind the menus) is drawn without its creeps until spitters, bombers and
   firebeetles are ported.
 
+## Level menus and the draw harness (2026-12-18)
+
+- A level is run by one class, `game/flow/level_run.gd` (LevelRun.step: touches, World::Input, the simulation, the
+  drawing), used by both the window (`main.gd`) and the draw-list tests, so what is compared is what is played.
+- While the pause menu is open the port skips Simulator::Update; the original runs it with a zero time. The oracle's
+  frames after Continue (403 to 440) are equal, so nothing observable differs; revisit if a system turns out to
+  act on a zero-time update.
+- `tools/oracle/draw_frames.py --name NAME --taps F:item,...` taps menu items in the oracle (Began at F, Ended at
+  F + 2) and writes the taps next to the dumps, so the port replays the same input.
+
 ## Deliberate deviations from the original (bug fixes)
 
 None yet. Each entry will name: the original behaviour, the evidence, the fix, the test that shows both, and whether level balance changes.

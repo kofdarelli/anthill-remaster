@@ -24,6 +24,7 @@ var next_id: int = 4
 var hive: Dictionary = {}
 var resources: Array = []  # Simulator+0x70
 var hive_destroyed_update := -1
+const HIVE_REMOVED_UPDATES := 0  # the hive goes into the zombie list and is removed (DestroyEntity) in the update it dies
 ## Camera+0x38. The camera belongs to the drawing side, but its shake draws from the shared randomizer
 ## (two NextFp(-shake, shake) per frame while shaking), so the simulation must model it.
 var camera_shake := 0.0
@@ -56,6 +57,7 @@ var camera_shake_offset = null
 ## GameWorld.update_camera, called by update() where World::Update runs Camera::Update.
 var camera_update: Callable
 var enabled_types: Dictionary = {}  # EnableUnitType triggers taken
+var disabled_types: Dictionary = {}  # the kinds whose Start<Kind>s count is below 0
 ## The tutorial step the level is in ("" without a tutorial), fed by the tutorial system or the replay.
 ## Simulator-level events of the current update, for the replay logs (same names as the oracle's log).
 var events: Array = []
@@ -96,6 +98,10 @@ func load_level() -> void:
 		var n := int(level.xml.value(k[1], "0"))
 		if n > 0:
 			owned[k[0]] = n
+		# Simulator::Simulator (0x39963c): a kind whose start count is below 0 has its toolbar button disabled
+		# (Toolbar::SetButtonEnabled(kind, false)) until the tutorial's EnableUnitType names it
+		if n < 0:
+			disabled_types[k[0]] = true
 	tutorial.load(level.xml.child("Tutorial"), Simulator.load_text("en"))
 	tutorial.start()
 
@@ -149,6 +155,10 @@ func update() -> void:
 	_update_resources(dt)
 	_update_effects(dt)
 	destroy_zombies()
+	# Simulator::DestroyEntity(hive) -> TrailSimulator::OnHiveRemoved: the build trail waiting at the hive is
+	# cancelled (oracle, level 11: its handle is drawn up to frame 4536 and not from 4537, the update the hive dies in)
+	if hive_destroyed_update >= 0 and update_count == hive_destroyed_update + HIVE_REMOVED_UPDATES:
+		trail_sim.cancel_build_trail()
 	trail_sim.post_update()
 	if waves_done:
 		signal_tutorial("wavesDone")
@@ -680,7 +690,7 @@ func get_interface(id: int) -> Dictionary:
 ## Toolbar::IsDisabled(kind), inverted: the worker from the start, the other kinds once the tutorial's
 ## EnableUnitType trigger named them (level 0).
 func unit_enabled(kind: String) -> bool:
-	return kind == "worker" or enabled_types.has(kind)
+	return not disabled_types.has(kind) or enabled_types.has(kind)
 
 
 ## Simulator::DestroyInterface.

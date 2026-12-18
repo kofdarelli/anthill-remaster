@@ -1,0 +1,54 @@
+## A running level, as System state 4 runs it: one step() is one System::Update (World::Input, World::Update) and
+## System::Draw, returning the frame's draw list in the oracle's format. Used by the window (main.gd) and the draw-list
+## tests (tests/draw_frames.gd), so both run the same frame.
+##
+## Per step: the frame's touches; World::Input (ui_top's pause button first, then a World menu alone, or the game's
+## input); World::Update: the simulation, unless the pause menu is open (the original runs it with a zero time then;
+## the port leaves it as it is); the Visualizer's frame (the World menu's update, the drawing).
+class_name LevelRun
+extends RefCounted
+
+var level_name := ""
+var level: LevelData
+var sim: Simulator
+var world: GameWorld
+var vis: Visualizer
+var menus: LevelMenus = null
+var frame := 0
+
+
+## The level from its start (its loading overlay, then the game); with_menus: the pause and game over menus.
+static func make(name: String, with_menus := true, text := {}) -> LevelRun:
+	var r := LevelRun.new()
+	r.level_name = name
+	r.vis = Visualizer.new()
+	var game := GameData.load_all()
+	r.level = LevelData.load_level(name, game)
+	var rng := Randomizer.new()
+	var rs: Dictionary = r.level.geo.rand_level_ctor
+	rng.set_state(int(rs.z), int(rs.w))
+	r.sim = Simulator.new(r.level, rng)
+	r.sim.load_level()
+	r.world = GameWorld.new(r.sim)
+	r.sim.make_interfaces = true
+	r.world.enable_ui()
+	r.sim.update()
+	if with_menus:
+		r.menus = LevelMenus.new(r.vis, r.world, text if not text.is_empty() else Simulator.load_text("en"), name)
+	return r
+
+
+## One frame; touches: [[kind, [Vector2...]], ...] in the order they came.
+func step(touches: Array = []) -> Dictionary:
+	for t in touches:
+		world.touch(t[0], t[1])
+	sim.events.clear()
+	var gi: Dictionary = world.input_handler.gi
+	if menus == null or not menus.pause_input(gi):
+		world.input()
+	if menus == null or not menus.is_pause():
+		sim.update()
+	world.input_handler.post_update(Simulator.DT)
+	var d := vis.build(world, level, frame)
+	frame += 1
+	return d

@@ -1,6 +1,6 @@
 ## The game's chain, headless, through main.gd as the window runs it (nothing saved to user://): the boot menus with
 ## the oracle's taps (build/oracle/draws/boot_log.jsonl) to level 0; in the level the pause button, the pause menu's
-## Close, back on the map; then a won level 0 (sim.won set and its score given) through the won screen's Continue,
+## Continue and Restart, the game over menu's Play Again (Restart), the pause menu's Close, back on the map; then a won level 0 (sim.won set and its score given) through the won screen's Continue,
 ## back on the map with level 1 open and the best score kept.
 ##   godot --headless --audio-driver Dummy --path game -s res://tests/chain.gd
 extends SceneTree
@@ -52,8 +52,34 @@ func _initialize() -> void:
 	var pb: Rect2 = main.menus.pause_box
 	tap(pb.get_center())
 	run(60)
-	check("pause menu open", main.menus.pause != null)
-	var close: Rect2 = main.menus.pause.menu.item_box("button_close")
+	check("pause menu open", main.menus.is_pause())
+	# Continue: the menu goes at once and the game runs on
+	tap(main.menus.open().menu.item_box("button_continue").get_center())
+	run(1)
+	var uc: int = main.sim.update_count
+	run(10)
+	check("Continue closes the pause menu", main.menus.open() == null and main.sim.update_count == uc + 10)
+	# Restart from the pause menu: the level again from its start
+	tap(pb.get_center())
+	run(60)
+	var old_sim: Simulator = main.sim
+	tap(main.menus.open().menu.item_box("button_playagain").get_center())
+	run(90)
+	check("Restart from pause starts the level again", main.sim != null and main.sim != old_sim
+		and main.menus.open() == null and main.level_name == "level0")
+	# Play Again from the game over menu: the level again from its start
+	run(30)
+	main.menus.open_game_over()
+	run(60)
+	old_sim = main.sim
+	tap(main.menus.open().menu.item_box("button_playagain").get_center())
+	run(90)
+	check("Play Again from game over starts the level again", main.sim != null and main.sim != old_sim
+		and main.menus.open() == null)
+	run(30)
+	tap(pb.get_center())
+	run(60)
+	var close: Rect2 = main.menus.open().menu.item_box("button_close")
 	tap(close.get_center())
 	run(40)
 	check("back on the menus after Close", main.sim == null and main.flow.state == 1)
