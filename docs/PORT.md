@@ -97,7 +97,7 @@ python -I tools/compare_play.py level0                                 # first d
 Godot --headless --audio-driver Dummy --path game -s res://tests/spline_check.gd   # splines vs oracle dumps
 ```
 
-Matches the oracle up to frame 8542 of 10680 (ids, positions, rotations, health, random state, food,
+Matches the oracle on all 10,680 frames, through the won level (ids, positions, rotations, health, random state, food,
 score). Ported for it, each step checked on the frame where it first mattered:
 
 - Trails: Catmull-Rom `Spline2D` with its arc-length table, the CreepTrail side path (out 8 to the left,
@@ -116,6 +116,19 @@ score). Ported for it, each step checked on the frame where it first mattered:
   wasAttacked / hasAttacker, CallForBackup, fightsplat effect), KillTarget (ScoreOnKill, body, death and
   remains effects), HiveHunter's FindAttacker, termites (HiveHunter plus FindPreferredEnemy on each
   heartbeat), food bugs (MoveRandomly).
+- Nested machines: HiveHunter's MoveWobbly part (WobblyDirector, MoveTarget, TurnLeft/Right) is a
+  sub-machine that keeps its own state. FindClosestHive -foundHive-> resumes it where it was left (termite
+  738, row 8377: MoveTarget -targetLost-> FindClosestHive -foundHive-> MoveTarget, no new WobblyDirector
+  draw), and it takes its movebeat (back to WobblyDirector) while the creep is in another state (firebeetle
+  758 after killing soldier 789, row 9573). Termites: the outer Attack's targetLost goes to
+  FindPreferredEnemy and, when it finds nothing, back into the hive-hunting part with the creep's target
+  unchanged (+0x78 still the dead enemy, which `FindPreferredTargetCreep` then does not count as a hive
+  attacker: soldier 782, row 8543); the hive part's own Attack on the hive takes heartbeats
+  (FindPreferredEnemy, row 9333), the outer Attack does not.
+- Body parts get their angle wrapped into [0, 2 pi) (a worker_group copies its piece's angle; row 10129).
+- All waves done: `Simulator::Update` starts with `AllWavesDone()` (SpawnSystem::GetTotalTimeLeft <= 0,
+  not Infinity mode); then the whole update runs with dt = 0 and ends with the tutorial signal
+  "wavesDone" (row 10477, the won screen of level 0).
 - Pushing skips ants in groups, pairs that are both out on trails and killed creeps; a mass-less
   worker_group touching a creep cancels its push (CalculatePush gives it ratio 0); creeps made or
   killed in this update are not found by lookups.
@@ -124,5 +137,5 @@ score). Ported for it, each step checked on the frame where it first mattered:
 
 The input layer (touches to camera, trail drawing, trail menu, toolbar, tutorial buttons) and the real
 TutorialSystem (the replay feeds their results as commands); the spitter and its projectiles; the
-remaining bug machines; healing resources, milk larvae, upgrades, DisbandGroup; waves won/lost and the
-level end. Level 0 from frame 8543 on (see the report of the current divergence in docs/PLAN.md).
+remaining bug machines; healing resources, milk larvae, upgrades, DisbandGroup; the won and lost menus
+(the simulation side of both is ported: the freeze after the hive's destruction, the wavesDone freeze).
