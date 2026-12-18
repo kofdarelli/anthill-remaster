@@ -9,8 +9,11 @@
 class_name Painter
 extends Node2D
 
-const FOCAL := 161.0
-const CENTRE := Vector2(239.5, 160.0)
+## The parallax projection, System::UpdateProjection (0x1fb14c): perspective (H/W, 1, -1, w = -z) on the real
+## screen (960 x 640), y flipped: a point at eye (x, y, z) lands H/2 x (x, y) / -z pixels from the screen's centre
+## = 160 x (x, y) / -z screen units from (240, 160).
+const FOCAL := 160.0
+const CENTRE := Vector2(240.0, 160.0)
 
 var list: Dictionary = {}
 

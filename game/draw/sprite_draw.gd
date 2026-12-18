@@ -59,6 +59,43 @@ static func flatten(s: SceneFile, def_name: String, frame: int, xf: Transform2D,
 		flatten(s, inst.def, cf, xf * local, c, age, out, ctl, ipath)
 
 
+## As flatten, with every node's frame from its clock (SpriteClock, the original's per-node Sprite clocks):
+## node.frame picks the children shown and their key transforms, each child drawn at its own clock's frame.
+static func flatten_clock(s: SceneFile, node: SpriteClock, xf: Transform2D, color: Color, out: Array, ctl := {}, path := "") -> void:
+	var def_name := node.def_name
+	var d: Dictionary = s.defs.get(def_name, {})
+	if d.is_empty():
+		return
+	if is_bitmap(def_name):
+		var fr := Atlas.frame(def_name)
+		if not fr.is_empty():
+			out.append([fr[0], fr[1], Vector2(-d.ox / 2, -d.oy / 2), xf, color])
+		return
+	var frame := node.frame
+	var order := range(d.instances.size())
+	order.sort_custom(func(a, b): return d.instances[a].depth < d.instances[b].depth)
+	for idx in order:
+		var inst: Dictionary = d.instances[idx]
+		if frame < inst.start or frame > inst.end or not inst.visible:
+			continue
+		var ipath: String = inst.name if path == "" else path + "/" + inst.name
+		var want: Variant = ctl.get(ipath, ctl.get(inst.name, null))
+		if want is bool and not want:
+			continue
+		if want == null and String(inst.name).begins_with("label_"):
+			continue
+		var k := SceneFile.key_at(inst.keys, frame)
+		if not k.get("visible", true):
+			continue
+		var pos := Vector2(inst.x + k.get("x", 0.0), inst.y + k.get("y", 0.0))
+		var rot: float = inst.rot + k.get("rot", 0.0)
+		var sc := Vector2(inst.sx * k.get("sx", 1.0), inst.sy * k.get("sy", 1.0))
+		var rgba: Array = inst.rgba
+		var kc: Array = k.get("rgba", [1.0, 1.0, 1.0, 1.0])
+		var c := color * Color(rgba[0] * kc[0], rgba[1] * kc[1], rgba[2] * kc[2], rgba[3] * kc[3])
+		flatten_clock(s, node.kids[idx], xf * Transform2D(rot, sc, 0.0, pos), c, out, ctl, ipath)
+
+
 ## The frame range [start, end] of a label in a definition (end: the frame before the next label, or the last).
 static func label_range(s: SceneFile, def_name: String, label: String) -> Vector2i:
 	var d: Dictionary = s.defs.get(def_name, {})

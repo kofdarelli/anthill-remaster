@@ -7,8 +7,9 @@
 ##   static batch 1: the level symbol's "ground" layer (levels.bin)
 ##   world batch: the hive; creep trails (Visualizer::DrawCreepTrailsInternal: a dot every 10 units, colour 0.7);
 ##                resources, creeps (their sprites at the entity's position and angle)
-##   static batch 2: the parallax layers (parallaxN: depth N, drawn in perspective: screen = centre +
-##                (p - camera centre) x 161 / (161 / zoom - N), the view the oracle hands StaticBatch::Render)
+##   static batch 2: the parallax layers (parallaxN: depth N, drawn in perspective: screen = (240, 160) +
+##                (p - camera centre) x 160 / (161 / zoom - N); the view (-camera centre, z = -161 / zoom) is the
+##                one the oracle hands StaticBatch::Render, the 160 System::UpdateProjection's)
 ##   build trail dots (white), health bars, interfaces (trail menu, delete button: scale 1 / zoom)
 ##   tutorial menu (menu_popup: character close-up, magnifier, typed message), toolbar (ui), top ui (pause)
 ## Animation playheads are the port's own (not yet compared with the original's SpriteSimulator).
@@ -16,7 +17,7 @@ class_name Visualizer
 extends RefCounted
 
 const CENTRE := Vector2(239.5, 160.0)  # the camera rect (-1, -1, 481, 322)'s centre
-const FOCAL := 161.0                   # 322 / 2: the parallax projection (oracle: view z = -161 / zoom)
+const FOCAL := 161.0                   # the parallax camera's distance at zoom 1 (oracle: view z = -161 / zoom)
 const DOT_STEP := 10.0
 
 var ingame: SceneFile
@@ -25,7 +26,11 @@ var statics := {}  # "ground" / "parallax" -> [entries in the oracle's StaticBat
 var ops: Array = []
 var frame := 0
 var _batch := 0
-var _born := {}  # entity id -> frame first drawn (its sprite's clock)
+var _born := {}  # entity id -> frame first drawn (interfaces and menus: their clocks are not ported yet)
+## The Visualizer's game and effect objects: entity id -> {clock (SpriteClock), group, prio, id, entity, kind}
+var _objs := {}
+var _handle: SpriteClock = null  # the build trail's end marker (VisualBuildTrail+8)
+var _handle_id := 0
 var _text := {}
 
 
@@ -78,6 +83,143 @@ func _sprite(def: String, label: String, xf: Transform2D, age: int, out: Array, 
 	SpriteDraw.flatten(ingame, def, r.x, xf, color, age, out)
 
 
+const DRAW_GROUPS := {"dirt": 0, "ground": 1, "air": 2}
+
+
+## Visualizer::EntityAdded / EntityRemoved and Update (UpdateGameObjects, UpdateEffectObjects,
+## UpdateBuildTrails) for the frame: every object's sprite clock advances by the frame's time.
+## EntityAdded: the hive's "anthill" stands still; a resource's sprite plays from the start (PlayAll; once if
+## SpritePlayOnce); a creep's sprite (its variant drawn in the simulation) waits for its animation label; an
+## effect plays (once for behaviour 0).
+func _update_objects(world: GameWorld) -> void:
+	var sim: Simulator = world.sim
+	var dt: float = sim.frame_time
+	var seen := {}
+	if not sim.hive.is_empty() and sim.hive.get("alive", true):
+		_obj(sim.hive, "anthill", "hive", 0, 0.0, seen)
+	for r in sim.resources:
+		if r.get("alive", true):
+			var rd: Dictionary = sim.game.resources.get(r.kind, {})
+			var o := _obj(r, String(rd.get("Sprite", "")), "res", 1, 0.0, seen)
+			if not o.is_empty() and o.fresh:
+				o.clock.play_all()
+				o.clock.once = String(rd.get("SpritePlayOnce", "false")) == "true"
+				o.fixed = String(rd.get("SpriteFixedRotation", "false")) == "true"
+	for c in sim.creeps:
+		if not c.get("alive", true) or c.get("zombie", false):
+			continue
+		var d: Dictionary = c.def
+		var spr := String(d.get("Sprite", ""))
+		var list: Variant = d.get("Sprites", null)
+		if list is Array and (list as Array).size() > 0:
+			spr = String(list[int(c.get("sprite", 0)) % (list as Array).size()])
+		_obj(c, spr, "creep", int(DRAW_GROUPS.get(String(d.get("DrawGroup", "ground")), 1)),
+			GameData.num(d, "HeightPriority", 0.0), seen)
+	for e in sim.effects:
+		if e.alive:
+			var o := _obj(e, String(e.name), "fx", int(e.group), 0.0, seen)
+			if not o.is_empty() and o.fresh:
+				o.clock.play_all()
+				o.clock.once = int(e.behavior) == 0
+	for id in _objs.keys():
+		if not seen.has(id):
+			_objs.erase(id)
+	for id in _objs:
+		var o: Dictionary = _objs[id]
+		o.fresh = false
+		var ent: Dictionary = o.entity
+		var root: SpriteClock = o.clock
+		match o.kind:
+			"creep":
+				_creep_animation(ent, root)
+			"res":
+				root.done = false  # (a body hands its parts back: the simulation side makes them)
+			"fx":
+				pass
+		root.update(dt)
+		if o.kind == "fx" and root.done:
+			ent.finished = true
+	# the build trail's end marker
+	var ts: TrailSim = sim.trail_sim
+	if ts.build_trail == 0:
+		_handle = null
+		_handle_id = 0
+	else:
+		if _handle == null or _handle_id != ts.build_trail:
+			_handle = SpriteClock.make(ingame, "handle")
+			_handle_id = ts.build_trail
+		_handle.hold(ingame.label_frame("handle", "idle" if ts.bt_state == 0 else "active"))
+		var ch := _handle.first_child_at_frame(ingame)
+		if ch != null:
+			ch.playing = true
+			ch.once = false
+			ch.restart_if_done()
+		_handle.update(dt)
+
+
+func _obj(ent: Dictionary, spr: String, kind: String, group: int, prio: float, seen: Dictionary) -> Dictionary:
+	if spr == "" or not ingame.defs.has(spr):
+		return {}
+	var id: int = ent.id
+	seen[id] = true
+	if not _objs.has(id):
+		_objs[id] = {"id": id, "clock": SpriteClock.make(ingame, spr), "kind": kind, "group": group, "prio": prio,
+			"entity": ent, "fresh": true, "fixed": false}
+	_objs[id].entity = ent
+	return _objs[id]
+
+
+## Visualizer::UpdateGameObjects for a creep: a clip that played once and ended triggers "done"; the sprite stays
+## on its animation label's frame and that frame's clip plays (looping, or once for attack_once), at the creep's
+## animation speed for "walk" (AnimationInfo: idle 0/0, walk loop/speed, attack loop, attack_once once).
+const ANIM_INFO := {"idle": [false, false], "walk": [false, true], "attack": [false, false], "attack_once": [true, false]}
+
+
+func _creep_animation(c: Dictionary, root: SpriteClock) -> void:
+	var ch := root.first_child_at_frame(ingame)
+	if ch != null and ch.done:
+		CreepSim.trigger_animation(c, "done")
+	var lab := String(c.get("anim", "idle"))
+	var f := ingame.label_frame(root.def_name, lab)
+	if f < 0:
+		return
+	root.hold(f)
+	var info: Array = ANIM_INFO.get(lab, [false, false])
+	ch = root.first_child_at_frame(ingame)
+	if ch == null:
+		return
+	ch.once = false
+	ch.restart_if_done()
+	ch.playing = true
+	ch.once = info[0]
+	ch.speed = float(c.get("anim_speed", 1.0)) if info[1] else 1.0
+
+
+## Visualizer::Draw(group): the group's objects by HeightPriority (Entity+0x28), ties (closer than 1e-4) by id.
+func _draw_group(group: int, out: Array) -> void:
+	var list := []
+	for id in _objs:
+		if _objs[id].group == group:
+			list.append(_objs[id])
+	list.sort_custom(func(a, b):
+		if absf(a.prio - b.prio) < 0.0001:
+			return a.id < b.id
+		return a.prio < b.prio)
+	for o in list:
+		var e: Dictionary = o.entity
+		var rot: float = 0.0 if (o.kind == "hive" or o.fixed) else float(e.get("rot", 0.0))
+		var sc := 1.0
+		var col := Color.WHITE
+		if o.kind == "fx":
+			sc = float(e.scale)
+			if float(e.time) > 0.0:
+				var a := F32.div(float(e.left), float(e.time))
+				col = Color(a, a, a, a)
+		elif o.kind == "creep":
+			sc = GameData.num(e.def, "SpriteScale", 1.0)
+		SpriteDraw.flatten_clock(ingame, o.clock, Transform2D(rot, Vector2(sc, sc), 0.0, e.pos), col, out)
+
+
 func _age(id: int) -> int:
 	if not _born.has(id):
 		_born[id] = frame
@@ -110,40 +252,31 @@ func build(world: GameWorld, level: LevelData, at_frame: int) -> Dictionary:
 	if statics.is_empty():
 		build_statics(level.xml.value("Sprite", "level1"))
 	ops.append(["static", "ground", 1, view])
-	# world: hive, creep trails, resources, creeps
+	_update_objects(world)
+	# World::Draw: Visualizer::Draw(group 0: dirt), the creep trails under the ground creeps, Draw(1: ground),
+	# the parallax layers, Draw(2: air)
 	_begin(view, "World::Draw")
 	var q := []
-	if not sim.hive.is_empty():
-		_sprite("anthill", "idle", Transform2D(0.0, sim.hive.pos), _age(sim.hive.id), q)
+	_draw_group(0, q)
 	_quads(q, view2)
 	_begin(view, "Visualizer::DrawCreepTrailsInternal")
 	q = []
 	for tr in sim.trail_sim.creep_trails:
-		if tr.get("main") is Spline2D:
-			_dots(tr.main, tr.main.total_length(), "Textures/path_dot_%s[4444].png" % tr.kind, Color(1, 1, 1, 0.70588), q)
+		if tr.get("main") is Spline2D and not tr.get("gone", false):
+			var shown: float = tr.get("shown", tr.main.total_length()) if tr.retracting else tr.main.total_length()
+			_dots(tr.main, shown, "Textures/path_dot_%s[4444].png" % tr.kind, Color(1, 1, 1, 0.70588), q)
 	_quads(q, view2)
 	_begin(view, "World::Draw")
 	q = []
-	for r in sim.resources:
-		var rd: Dictionary = sim.game.resources.get(r.kind, {})
-		var spr := String(rd.get("Sprite", ""))
-		if spr != "" and r.get("alive", true):
-			_sprite(spr, "idle", Transform2D(r.rot, r.pos), _age(r.id), q)
-	for c in sim.creeps:
-		var d: Dictionary = c.def
-		var spr := String(d.get("Sprite", ""))
-		var list: Variant = d.get("Sprites", null)
-		if list is Array and (list as Array).size() > 0:
-			spr = String(list[int(c.get("sprite", 0)) % (list as Array).size()])
-		if spr == "":
-			continue
-		var st := String(c.get("state", ""))
-		var label := "attack" if st.contains("Attack") else "walk"
-		_sprite(spr, label, Transform2D(c.rot, c.pos), _age(c.id), q)
+	_draw_group(1, q)
 	_quads(q, view2)
 	# parallax layers
 	var centre := (CENTRE - t) / z
 	ops.append(["static", "parallax", 1, [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -centre.x, -centre.y, -FOCAL / z, 1.0]])
+	_begin(view, "World::Draw")
+	q = []
+	_draw_group(2, q)
+	_quads(q, view2)
 	# build trail, interfaces
 	_begin(view, "Visualizer::DrawBuildTrails")
 	q = []
@@ -152,11 +285,11 @@ func build(world: GameWorld, level: LevelData, at_frame: int) -> Dictionary:
 		var len := ts.bt_spline.total_length() if ts.bt_spline.table.size() > 0 else 0.0
 		if len > 0.0:
 			_dots(ts.bt_spline, len, "Textures/path_dot[4444].png", Color.WHITE, q)
-		# the end marker ($sym_356 of the [8888] sheet) centred on the end, 1 / zoom big (the oracle's is 0.96 of
-		# that at frame 1500: a pulse, not ported)
-		var fr := Atlas.frame("$sym_356")
-		var s := 1.0 / z
-		q.append([fr[0], fr[1], Vector2.ZERO, Transform2D(0.0, Vector2(s, s), 0.0, ts.end_point() - fr[1].size * s / 2), Color.WHITE])
+		# the end marker: the "handle" sprite at the end point, 1 / zoom big, on its "idle" frame while the finger
+		# draws and "active" (a pulsing clip) while it waits (Visualizer::UpdateBuildTrails)
+		if _handle != null:
+			var s := ts.bt_reach
+			SpriteDraw.flatten_clock(ingame, _handle, Transform2D(0.0, Vector2(s, s), 0.0, ts.end_point()), Color.WHITE, q)
 	_quads(q, view2)
 	_begin(view, "Visualizer::DrawInterfaces")
 	q = []
@@ -258,11 +391,18 @@ func _toolbar(sim: Simulator, out: Array) -> void:
 		var wv: Dictionary = waves[mini(sim.spawns.wave_index, waves.size() - 1)]
 		if float(wv.length) > 0.0:
 			share = clampf((sim.spawns.time - float(wv.start)) / float(wv.length), 0.0, 1.0)
+	# its colour (Toolbar::Update, item +0x9c): (0.63, 0, 0) - the oracle's 0xff0000a0 - and past 85 % a pulse
+	# towards orange: v = 0.5 + 0.5 sin(10 t), colour (v + (1 - v) 0.63, v / 4, 0). t is the update's running time
+	# (UpdateInfo+4); the port uses the frame count x 1/60 (not compared with the oracle's yet).
+	var bar_col := Color(0.63, 0.0, 0.0, 1.0)
+	if share > 0.85:
+		var v := 0.5 + 0.5 * sin(10.0 * float(frame) / 60.0)
+		bar_col = Color(v + (1.0 - v) * 0.63, v * 0.25, 0.0, 1.0)
 	for i in range(start, out.size()):
 		var fr := Atlas.frame("$sym_465[4444]")
 		if out[i][1] == fr[1]:
 			out[i][1] = Rect2(fr[1].position, Vector2(fr[1].size.x * share, fr[1].size.y))
-			out[i][4] = Color8(160, 0, 0, 255)  # the oracle's colour for it (0xff0000a0)
+			out[i][4] = bar_col
 	var boxes := {}
 	_find_boxes("ui", f, root, boxes)
 	var small := BmFont.get_font("white_small")

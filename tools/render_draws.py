@@ -69,13 +69,13 @@ def put(canvas, img, rect, origin, model, view, col, scale):
     canvas.alpha_composite(layer)
 
 
-FOCAL = 161.0                  # half the 322 high camera rect: the parallax projection's focal length
-CENTRE = (239.5, 160.0)        # the camera rect (-1, -1, 481, 322)'s centre
+FOCAL = 160.0                  # System::UpdateProjection: perspective (H/W, 1, -1, w = -z) on the 960 x 640 screen:
+CENTRE = (240.0, 160.0)        # H/2 = 320 px = 160 units from the screen's centre per unit of x / -z
 
 
 def layer_view(v, depth):
     """A static batch view with a z translation (the parallax layers: view = (-camera centre, -161 / zoom)) is a
-    perspective one: an entry of depth N lands at centre + (p - c) x 161 / (161 / zoom - N). Without z: v itself."""
+    perspective one: an entry of depth N lands at (240, 160) + (p - c) x 160 / (161 / zoom - N). Without z: v itself."""
     if abs(v[14]) < 1e-9: return v
     k = FOCAL / (-v[14] - depth)
     return [k, 0, 0, 0, 0, k, 0, 0, 0, 0, 1, 0, CENTRE[0] + k * v[12], CENTRE[1] + k * v[13], 0, 1]
