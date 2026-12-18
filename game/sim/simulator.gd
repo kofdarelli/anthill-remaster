@@ -81,6 +81,12 @@ func update() -> void:
 	# same hold as at the start (oracle: every creep, timer and the randomizer stand still from row 4539).
 	if hive_destroyed_update >= 0 and update_count >= hive_destroyed_update + 2:
 		dt = 0.0
+	# Simulator::AllWavesDone (SpawnSystem::GetTotalTimeLeft <= 0, not in Infinity mode), checked at the start
+	# of the update: from then on the update runs with dt = 0 and ends with the tutorial signal "wavesDone"
+	# (oracle, level 0: every creep stands still from row 10477 on). The won screen follows from it.
+	var waves_done := all_waves_done()
+	if waves_done:
+		dt = 0.0
 	current_dt = dt
 	_update_camera_shake()
 	# The level's pre-spawns come out on the load-frame update even under the tutorial's FreezeSpawnSystem
@@ -94,7 +100,15 @@ func update() -> void:
 	_update_resources(dt)
 	destroy_zombies()
 	trail_sim.post_update()
+	if waves_done:
+		signal_tutorial("wavesDone")
 	update_count += 1
+
+
+func all_waves_done() -> bool:
+	if spawns.waves.is_empty():
+		return false
+	return F32.sub(spawns.waves[-1].end, spawns.time) <= 0.0
 
 
 ## The hive part of Simulator::Update: per trail kind (in the hive map's bucket order), an ant leaves along the
