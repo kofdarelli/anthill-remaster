@@ -4,7 +4,9 @@
 ##          pixels / 2 world units) over the screen rect, through the view
 ##   static [name, blend, view]: the level's prebuilt entries [m, tex, model, rect, colour, origin, flags, depth]
 ##          through view x model; a view with a z translation is the parallax perspective (layer_view)
-##   quad   [batch, tex, colour, rect, origin, flags, model, view2]: view2 already holds the content scale 2
+##   quad   [batch, tex, colour, rect, origin, flags, model, view2]: view2 already holds the content scale 2, or is
+##          the air group's perspective matrix (view2[11] = -1)
+##   pbegin [blend, view] / prect [rect, colour]: PrimitiveBatch rects (health bars, the tutorial and banner masks)
 ## Colours are premultiplied Color4B (r | g << 8 | b << 16 | a << 24). Source rects are content units (sheet px / 2).
 class_name Painter
 extends Node2D
@@ -54,11 +56,31 @@ func _draw() -> void:
 		return
 	var px: float = float(list.get("pixels", [960, 640])[0]) / float(list.get("screen", [480, 320])[0])
 	var to_px := Transform2D(Vector2(px, 0), Vector2(0, px), Vector2.ZERO)
+	var pview := Transform2D.IDENTITY
 	for o in list.ops:
 		match o[0]:
 			"quad":
-				_quad(to_px * Transform2D(Vector2(0.5, 0), Vector2(0, 0.5), Vector2.ZERO) * xf(o[8]) * xf(o[7]),
-					o[2], o[4], o[5], int(o[3]))
+				var v: Array = o[8]
+				if absf(float(v[11]) + 1.0) < 1e-6:
+					# the air group: AddEntry's matrix is the parallax perspective P; a quad at model z lands at
+					# pixel (P (x, y, z, 1)).xy / (D - z) of the 960 x 640 screen, D = P[15]
+					var zm: float = o[7][14]
+					var w: float = float(v[15]) - zm
+					var k := 320.0 / w
+					var pix := Transform2D(Vector2(k, 0), Vector2(0, k), Vector2((float(v[12]) - 480.0 * zm) / w, (float(v[13]) - 320.0 * zm) / w))
+					_quad(Transform2D(Vector2(px / 2.0, 0), Vector2(0, px / 2.0), Vector2.ZERO) * pix * xf(o[7]), o[2], o[4], o[5], int(o[3]))
+				else:
+					_quad(to_px * Transform2D(Vector2(0.5, 0), Vector2(0, 0.5), Vector2.ZERO) * xf(v) * xf(o[7]),
+						o[2], o[4], o[5], int(o[3]))
+			"pbegin":
+				pview = xf(o[2])
+			"prect":
+				# PrimitiveBatch::DrawRect through the batch's view, a premultiplied colour
+				var m := modulate(int(o[2]))
+				if m.a > 0.0:
+					var r: Array = o[1]
+					draw_set_transform_matrix(to_px * pview)
+					draw_rect(Rect2(r[0], r[1], r[2], r[3]), m)
 			"static":
 				for e in list.statics.get(str(o[1]), []):
 					_quad(to_px * layer_view(o[3], float(e[7])) * xf(e[2]), e[1], e[3], e[5], int(e[4]))

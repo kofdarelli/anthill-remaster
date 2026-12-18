@@ -14,7 +14,7 @@ Not drawn: PrimitiveBatch rectangles (the two in level 0 are clip masks of the t
 """
 import json, sys
 from pathlib import Path
-from PIL import Image
+from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parents[1]
 A = ROOT / "assets_original/apk/assets"
@@ -84,11 +84,32 @@ def layer_view(v, depth):
 def render(d):
     px = d.get("pixels", [960, 640]); scale = px[0] / d["screen"][0]
     canvas = Image.new("RGBA", tuple(px), (0, 0, 0, 255))
+    pview = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
     for o in d["ops"]:
         k = o[0]
         if k == "quad":
             _, batch, tex, col, rect, origin, flags, model, view = o
+            if abs(view[11] + 1) < 1e-6:
+                # the air group: AddEntry's matrix is the parallax perspective P (System::UpdateProjection x the
+                # world view); a quad at model z lands at pixel (P (x, y, z, 1)).xy / (D - z), D = P[15]
+                zm, d = model[14], view[15]
+                k = 320.0 / (d - zm)
+                view = [k, 0, 0, 0, 0, k, 0, 0, 0, 0, 1, 0, (view[12] - 480 * zm) / (d - zm), (view[13] - 320 * zm) / (d - zm), 0, 1]
+                view = [v * 2 / scale for v in view]
             put(canvas, picture(tex), rect, origin, model, view, col, scale / 2)   # AddEntry's view has the content scale
+        elif k == "pbegin":
+            pview = o[2]
+        elif k == "prect":
+            # PrimitiveBatch::DrawRect through the batch's view, a premultiplied colour
+            r, c = o[1], color(o[2])
+            if c[3] == 0: continue
+            t = mul((scale, 0, 0, scale, 0, 0), aff(pview))
+            pts = [(t[0] * x + t[2] * y + t[4], t[1] * x + t[3] * y + t[5]) for x, y in
+                   ((r[0], r[1]), (r[0] + r[2], r[1]), (r[0] + r[2], r[1] + r[3]), (r[0], r[1] + r[3]))]
+            layer = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+            a = c[3]
+            ImageDraw.Draw(layer).polygon(pts, fill=(min(255, c[0] * 255 // a), min(255, c[1] * 255 // a), min(255, c[2] * 255 // a), a))
+            canvas.alpha_composite(layer)
         elif k == "static":
             for e in d["statics"].get(str(o[1]), []):
                 if e[0] == "m":
