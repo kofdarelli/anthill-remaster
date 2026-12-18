@@ -21,6 +21,7 @@ def owners():
 
 def main():
     src = Path(sys.argv[1]); rows = [json.loads(l) for l in src.read_text(encoding="utf-8").splitlines()]
+    touches = [r for r in rows if "touch" in r]; rows = [r for r in rows if "creeps" in r]    # play.py files mix both
     at = float(sys.argv[2]) if len(sys.argv) > 2 else rows[-1]["t"]
     own = owners(); paths = {}
     for r in rows:
@@ -40,13 +41,15 @@ def main():
     for c in snap["creeps"]:
         x, y = P(c[2], c[3]); r = max(4, c[7] * s); col = SIDE.get(own.get(c[1], "none"), (200, 200, 200))
         d.ellipse([x - r, y - r, x + r, y + r], fill=col)
-    level = src.stem; counts = {}
+    level = src.name.split(".")[0]; counts = {}
     for c in snap["creeps"]: counts[c[1]] = counts.get(c[1], 0) + 1
-    d.text((10, 8), f"{level}: original game code in the oracle, no player input. Paths over {rows[-1]['t']:.0f} s; dots = creeps at t = {snap['t']:.1f} s",
+    how = f"{len(touches)} scripted touches" if touches else "no player input"
+    st = snap.get("stats", {}); extra = f"   score {st['score']}, food {st['resources']}, wave {st['wave_index'] + 1}" if st else ""
+    d.text((10, 8), f"{level}: original game code in the oracle, {how}.{extra}  Paths over {rows[-1]['t']:.0f} s; dots = creeps at t = {snap['t']:.1f} s",
            fill=(235, 235, 235))
     d.text((10, 28), "green ants, red bugs, orange termites, blue squares = other entities (hive, resources ...).  " +
            ", ".join(f"{k} {v}" for k, v in sorted(counts.items())), fill=(200, 200, 200))
-    out = src.with_suffix(".png"); img.save(out); print(out, img.size)
+    out = src.parent / (src.name[:-len(".jsonl")] + ".png"); img.save(out); print(out, img.size)
 
 
 if __name__ == "__main__":

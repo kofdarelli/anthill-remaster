@@ -26,10 +26,13 @@ def f32(E, a): return struct.unpack("<f", struct.pack("<I", E.r32(a)))[0]
 
 
 def std_str(E, p):
-    c = E.r32(p)
-    if not c: return ""
-    n = E.r32(c - 12)
-    return bytes(E.uc.mem_read(c, n)).decode("utf8", "replace") if 0 < n < 200 else ""
+    """A gnustl std::string at p, or "" if p does not hold one."""
+    try:
+        c = E.r32(p)
+        if c < 12: return ""
+        n = E.r32(c - 12)
+        return bytes(E.uc.mem_read(c, n)).decode("utf8") if 0 < n < 200 else ""
+    except Exception: return ""
 
 
 def vec(E, a):
