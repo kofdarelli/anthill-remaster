@@ -151,13 +151,19 @@ func _input(c: Dictionary, ev: String) -> void:
 			# heartbeat, FindPreferredEnemy; notFoundEnemy goes back to the state it left.
 			if c.machine == "Termite":
 				if s == "FindPreferredEnemy":
+					# the hive-hunting sub-machine keeps its state and still takes its own inputs (oracle row
+					# 8026, termite 734: heartbeat and movebeat in MoveTarget -> back in WobblyDirector)
+					var b: String = c.get("before_find_enemy", "")
+					if b in WOBBLY and ev == "movebeat":
+						c.before_find_enemy = "WobblyDirector"
 					if ev == "foundEnemy":
 						c.state = "Attack"
 						c.outer_attack = true
 					elif ev == "notFoundEnemy":
 						c.state = c.get("before_find_enemy", "FindClosestHive")
 					return
-				if ev == "heartbeat" and s != "FindAttacker" and not (s == "Attack" and c.get("outer_attack", false)):
+				# (not from Attack: termite 738 attacking the hive ignores heartbeats, row 8021)
+				if ev == "heartbeat" and s != "FindAttacker" and s != "Attack":
 					c.before_find_enemy = s
 					c.state = "FindPreferredEnemy"
 					return
