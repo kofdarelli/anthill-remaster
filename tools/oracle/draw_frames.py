@@ -110,7 +110,35 @@ def pother(kind):
 for n in ("10DrawFilledERKNS_6fpRectEPNS_7Color4BE", "10DrawFilledERKNS_8fpCircleERKNS_7Color4BE", "4DrawERKNS_14fpLineSegment2ERKNS_7Color4BE",
           "4DrawERKNS_6fpRectERKNS_7Color4BE", "4DrawERKNS_8fpCircleERKNS_7Color4BE", "4DrawERKNS_9fpVector2ERKNS_7Color4BE"):
     H(PB + n, pother(n))
+# Context for the port (written to build/oracle/draws/<level>_log.jsonl, every frame):
+#   ["tbtime", frame, GameTime floats]   Toolbar::Update's GameTime (+0 dt, +4 ...): the wave bar pulse's clock
+#   ["settext", frame, item, text, align, line align]   LabelMenuItem::SetText (text fields of every menu)
+#   ["floaters", frame, [[addr, x, y, scale, left, total, text]...]]   Simulator+0xb8 (Floater entities)
+log = []
+def tbtime():
+    log.append(["tbtime", g.frame, fl(arg(1), 4)])
+H("_ZN3imf7Toolbar6UpdateERKNS_8GameTimeE", tbtime)
+def settext():
+    sp = E.uc.reg_read(SP)
+    log.append(["settext", g.frame, arg(0), record.std_str(E, arg(1)), arg(2), arg(3)])
+H("_ZN3imf13LabelMenuItem7SetTextERKSsNS_6fpRect13AlignmentEnumENS_10FontLayout17LineAlignmentEnumE", settext)
+def menu_draw():
+    if on[0]: ops.append(["menu", arg(0), [n for n in g._names(arg(0), 0x100) if n.isprintable()][:4]])
+H("_ZN3imf12AbstractMenu4DrawEv", menu_draw)
+def label_draw():
+    if on[0]: ops.append(["label", arg(0), [n for n in g._names(arg(0), 0x100) if n.isprintable()][:4]])
+H("_ZN3imf13LabelMenuItem4DrawEv", label_draw)
 E.uc.ctl_flush_tb()
+
+def floaters():
+    if not g.sim: return
+    b, e = E.r32(g.sim + 0xb8), E.r32(g.sim + 0xbc)
+    if not 0 <= e - b < 0x1000: return
+    out = []
+    for k in range(b, e, 4):
+        f = E.r32(k)
+        out.append([f, E.rf(f + 0x14), E.rf(f + 0x18), E.rf(f + 0x2c), E.rf(f + 0x30), E.rf(f + 0x34), record.std_str(E, f + 0x4c)])
+    if out: log.append(["floaters", g.frame, out])
 
 while not g.menus or g.frame < 300: g.step()
 g.start_level(level); g.sim = None
@@ -120,14 +148,17 @@ f = 0; last = want[-1]
 while f <= last:
     for kind, pts in touches.get(f, []): g.touch(kind, *pts)
     g.step()
+    floaters()
     if every or f in want:
         on[0] = f in want; ops.clear()
         E.call("_ZN3imf6System4DrawEv")
         if on[0]:
             cam = E.r32(g.world + 0x5c)
-            info = {"level": level, "frame": f, "screen": [480, 320], "pixels": list(g.G.screen), "camera": fl(cam, 32),
+            info = {"level": level, "frame": f, "boot": g.frame, "screen": [480, 320], "pixels": list(g.G.screen), "camera": fl(cam, 32),
                     "statics": {str(k): v for k, v in static.items()}, "ops": ops}
             p = out / f"{level}_{f}.json"; p.write_text(json.dumps(info, separators=(",", ":")))
             print(f"frame {f}: {sum(o[0] == 'quad' for o in ops)} quads, {len(ops)} ops -> {p} ({time.time() - t0:.0f} s)", flush=True)
         on[0] = False
     f += 1
+with open(out / f"{level}_log.jsonl", "w") as fh:
+    for r in log: fh.write(json.dumps(r) + "\n")
