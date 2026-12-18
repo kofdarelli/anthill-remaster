@@ -44,6 +44,8 @@ func on_creep_created(c: Dictionary) -> void:
 		"mass": GameData.num(d, "Mass", 0.0),  # def+0x6c
 		"machine": String(d.get("AIMachine", "")),
 		"state": "",
+		# the animation state (Creep+0x148 machine, its label +0x164) and speed (+0x134): drawing only
+		"anim": "idle", "anim_speed": 1.0,
 		"fresh": true,
 		"seeking": false,
 		# trail walkers (ants): +0x8c trail id, +0x90 on the way out, +0x64 how far along the trail's side
@@ -791,8 +793,10 @@ func _attack_target(c: Dictionary, t: Dictionary, dt: float) -> bool:
 	if c.cool68 > 0.0 or c.cool70 > 0.0:
 		return true
 	if c.cool6c < c.warmup:
+		trigger_animation(c, String(c.def.get("AttackAnimation", "attack")))
 		c.cool6c = F32.add(c.cool6c, dt)
 		return true
+	trigger_animation(c, String(c.def.get("AttackAnimation", "attack")))
 	c.cool6c = 0.0
 	c.cool68 = c.attack_delay
 	var dmg: float = c.resource_damage if t.has("kind") else c.attack_damage
@@ -829,6 +833,7 @@ static func _safe_normalized(x: float, y: float) -> Vector2:
 ## direction (or the direction to an attackable target); the sprite then turns towards the heading.
 ## Returns 1 when it arrived (or is within stop_dist).
 func _update_position_and_rotation(c: Dictionary, dt: float, tx: float, ty: float, step: float, stop_dist: float) -> int:
+	var step_in := step
 	var x: float = c.pos.x
 	var y: float = c.pos.y
 	var vx := F32.sub(tx, x)
@@ -875,12 +880,41 @@ func _update_position_and_rotation(c: Dictionary, dt: float, tx: float, ty: floa
 		c.heading = F32.get_angle(n.x, n.y)
 	else:
 		c.heading = F32.get_angle(dx, dy)
-	_update_target_rotation(c, dt)
+	var turning := _update_target_rotation(c, dt)
 	for a in subs:
 		var sc := _entity(a)
 		if not sc.is_empty():
 			_update_target_rotation(sc, dt)
+	# the animation (drawing only): "walk" at the step's share of MoveSpeed, else "idle" (stopped, or arrived
+	# and facing its heading); the group's ants get the same
+	var ms: float = c.move_speed
+	var label := "idle"
+	var aspeed := 1.0
+	if not (ms <= 0.0 or step_in <= 0.0 or (turning == 0 and arrived != 0)):
+		label = "walk"
+		aspeed = F32.div(step_in, F32.mul(ms, dt))
+	trigger_animation(c, label)
+	c.anim_speed = aspeed
+	for a in subs:
+		var sc := _entity(a)
+		if not sc.is_empty():
+			trigger_animation(sc, label)
+			sc.anim_speed = aspeed
 	return arrived
+
+
+## Creep::TriggerAnimation: the animation machine (built in Creep::Creep) moves on a trigger its state has a way
+## for: idle, walk and attack go to each other and to attack_once; attack_once goes back to idle on "done" (the
+## Visualizer's trigger when the clip has played). Evidence B for idle/walk/attack (oracle log
+## build/oracle/sprites/level0.anim.jsonl); attack_once's ways are read from the constructor only (evidence C).
+const ANIM_WAYS := {"idle": ["walk", "attack", "attack_once"], "walk": ["idle", "attack", "attack_once"],
+	"attack": ["idle", "walk", "attack_once"], "attack_once": ["done"]}
+
+
+static func trigger_animation(c: Dictionary, name: String) -> void:
+	var cur := String(c.get("anim", "idle"))
+	if name in ANIM_WAYS.get(cur, []):
+		c.anim = "idle" if name == "done" else name
 
 
 ## Creep::SetPosition: a group carries its piece along.

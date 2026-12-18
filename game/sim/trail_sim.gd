@@ -242,6 +242,7 @@ func cancel_build_trail(drawn = null) -> void:
 ## TrailSimulator::Update, the build trail's part: a retracting one is cleared when RetractTrail is done,
 ## after (0.2 + 0.7 x clamp((length - 100) / 2400, 0, 1)) seconds.
 func update(dt: float) -> void:
+	_retract_creep_trails(dt)
 	_update_build_trail(dt)
 	_display_selected_trail_interface()
 
@@ -258,6 +259,30 @@ func _display_selected_trail_interface() -> void:
 		var itf := sim.get_interface(selected_button)
 		if not itf.is_empty():
 			itf.pos = pos
+
+
+## TrailSimulator::Update's creep-trail part (RetractTrail 0x39f4e4): a cancelled trail retracts over
+## (0.2 + 0.7 x clamp((length - 100) / 2400, 0, 1)) seconds (Trail+0x34 the time, +0x38 the part still shown:
+## length x (1 - s)^2 for s = time / duration); once retracted and no creep walks it, it goes into the zombie
+## list (only the drawing reads `gone`: nothing in the simulation looks at a retracting trail).
+func _retract_creep_trails(dt: float) -> void:
+	for t in creep_trails:
+		if not t.retracting or t.get("gone", false):
+			continue
+		var length: float = t.main.total_length()
+		var f := clampf(F32.mul(F32.add(length, -100.0), 0.00041666667675599456), 0.0, 1.0)
+		var dur := F32.mla(0.20000000298023224, f, 0.699999988079071)
+		t.retract_time = F32.add(dt, t.get("retract_time", 0.0))
+		var k := clampf(F32.div(t.retract_time, dur), 0.0, 1.0)
+		t.shown = F32.mul(length, F32.mul(F32.sub(1.0, k), F32.sub(1.0, k)))
+		if dur <= t.retract_time:
+			var walked := false
+			for c in sim.creeps:
+				if c.get("alive", true) and int(c.get("trail", 0)) == int(t.id):
+					walked = true
+					break
+			if not walked:
+				t.gone = true
 
 
 func _update_build_trail(dt: float) -> void:

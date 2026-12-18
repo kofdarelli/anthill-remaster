@@ -32,6 +32,10 @@ func _init() -> void:
 	var vis := Visualizer.new()
 	var out_dir := root.path_join("build/port/draws")
 	DirAccess.make_dir_recursive_absolute(out_dir)
+	# the creeps' animation labels, as tools/oracle/sprite_probe.py logs the original's (label changes per creep)
+	DirAccess.make_dir_recursive_absolute(root.path_join("build/port/sprites"))
+	var anim := FileAccess.open(root.path_join("build/port/sprites/%s.anim.jsonl" % level_name), FileAccess.WRITE)
+	var last_label := {}
 	for i in last + 1:
 		for t in touches.get(i, []):
 			world.touch(t[0], t[1])
@@ -39,6 +43,12 @@ func _init() -> void:
 		world.input()
 		sim.update()
 		world.input_handler.post_update(Simulator.DT)
+		for c in sim.creeps:
+			if not c.get("alive", true) or c.get("zombie", false):
+				continue
+			if last_label.get(c.id, "") != c.anim:
+				last_label[c.id] = c.anim
+				anim.store_line(JSON.stringify({"frame": i, "id": c.id, "def": c.type, "label": c.anim}))
 		var d := vis.build(world, level, i)
 		if want.has(i):
 			var cam: GameCamera = world.camera
@@ -47,4 +57,5 @@ func _init() -> void:
 			f.store_string(JSON.stringify(d))
 			f.close()
 			print("frame %d: %d ops" % [i, d.ops.size()])
+	anim.close()
 	quit(0)

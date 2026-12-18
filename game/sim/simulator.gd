@@ -28,7 +28,12 @@ var hive_destroyed_update := -1
 ## (two NextFp(-shake, shake) per frame while shaking), so the simulation must model it.
 var camera_shake := 0.0
 var current_dt := 0.0
+var frame_time := 0.0  # the World's frame time (the drawing's clocks run on it)
 var creeps: Array = []  # Simulator+0x58
+## Drawing-side entities the simulation makes but never reads (their ids and random draws are the simulation's):
+## effect objects (Simulator+0x7c: fight clouds, death drops, splat marks) and floaters (score numbers).
+var effects: Array = []
+var floaters: Array = []
 var trails: Array = []
 var creep_sim: CreepSim
 var trail_sim: TrailSim
@@ -120,6 +125,7 @@ func update() -> void:
 	if not eu.is_empty():
 		enabled_types[String(eu.data.get("Type", ""))] = true
 	var frame_dt := dt
+	frame_time = dt
 	var waves_done := all_waves_done()
 	if waves_done:
 		dt = 0.0
@@ -137,11 +143,45 @@ func update() -> void:
 	creep_sim.update(dt)
 	trail_sim.update(dt)
 	_update_resources(dt)
+	_update_effects(dt)
 	destroy_zombies()
 	trail_sim.post_update()
 	if waves_done:
 		signal_tutorial("wavesDone")
 	update_count += 1
+
+
+## Simulator::Update's effect loop: an effect that plays once goes when the Visualizer says its sprite has played
+## (EffectObject+0x30, behaviour 0); a timed one (behaviour 1, the remains) when its time (+0x38) runs out.
+func _update_effects(dt: float) -> void:
+	for e in effects.duplicate():
+		if e.finished and e.behavior == 0:
+			e.alive = false
+		if e.alive and 0.0 < e.left:
+			var l := F32.sub(e.left, dt)
+			if 0.0 < l:
+				e.left = l
+			else:
+				e.alive = false
+		if not e.alive:
+			effects.erase(e)
+	for f in floaters.duplicate():
+		f.age = F32.add(f.age, dt)
+
+
+## Simulator::CreateEffectObject (behaviour 0: plays once, time -1) / CreateTempEffectObject (behaviour 1: lasts
+## `time` seconds, fading). EffectObject: +0x1c angle, +0x24 draw group, +0x38/+0x3c time left / total, +0x40
+## scale.
+func create_effect(name: String, pos: Vector2, rot: float, group: int, behavior: int, time: float, scale := 1.0) -> Dictionary:
+	var e := {"id": new_id(), "name": name, "pos": pos, "rot": rot, "group": group, "behavior": behavior,
+		"left": time, "time": time, "scale": scale, "finished": false, "alive": true}
+	effects.append(e)
+	return e
+
+
+## Simulator::CreateFloater(text key or number, position): a rising text (drawing only).
+func create_floater(text: String, pos: Vector2) -> void:
+	floaters.append({"id": new_id(), "text": text, "pos": pos, "age": 0.0})
 
 
 func all_waves_done() -> bool:
@@ -342,11 +382,11 @@ func attach_creep(c: Dictionary, r: Dictionary) -> void:
 
 
 ## Simulator::AddScore(type, amount, pos, show)
-func add_score(type: int, amount: int, show := false) -> void:
+func add_score(type: int, amount: int, show := false, score_pos := Vector2.ZERO) -> void:
 	score += amount
 	events.append(["AddScore", type, amount])
 	if show:
-		new_id()  # the "+n" Floater is an entity
+		create_floater("+%d" % amount, score_pos)  # the "+n" Floater is an entity
 
 
 ## CreepSimulator::ReturnAnt: an ant back home. What it carries is delivered (food and score, or the
@@ -361,7 +401,7 @@ func return_ant(c: Dictionary) -> void:
 		var value := int(GameData.num(rd, "Value", 0.0))
 		var sc := int(GameData.num(rd, "Score", 0.0))
 		food += value
-		add_score(1 if value > 0 else 3, sc, sc > 1)  # (ValuePerSecond pieces, the milk larva: not ported)
+		add_score(1 if value > 0 else 3, sc, sc > 1, c.pos)  # (ValuePerSecond pieces, the milk larva: not ported)
 		carried.zombie = true
 	if not home.is_empty():
 		owned[c.type] = owned.get(c.type, 0) + 1
@@ -495,15 +535,19 @@ func kill_target(attacker: Dictionary, t: Dictionary) -> void:
 		var td: Dictionary = t.def
 		if not attacker.is_empty() and String(attacker.def.get("Owner", "")) == "ants":
 			var sc := int(F32.add(F32.mul(GameData.num(td, "ScoreOnKill", 0.0), 1.0), 0.5))
-			add_score(0, sc, sc > 0)
+			add_score(0, sc, sc > 0, t.pos)
 		var body := String(td.get("DeathResource", ""))
 		if body != "" and game.resources.has(body):
 			var b := create_resource(body, t.pos, t.rot, "")
 			events.append(["CreateResource", [b.pos.x, b.pos.y]])
+		# DeathEffect: group 2 (air), plays once, DeathEffectScale; RemainsEffect: group 0 (dirt), 90 s
 		for k in ["DeathEffect", "RemainsEffect"]:
 			if String(td.get(k, "")) != "":
-				rng.next_fp()
-				new_id()
+				var a := rng.next_fp_scale(6.2831854820251465)
+				if k == "DeathEffect":
+					create_effect(String(td[k]), t.pos, a, 2, 0, -1.0, GameData.num(td, "DeathEffectScale", 1.0))
+				else:
+					create_effect(String(td[k]), t.pos, a, 0, 1, 90.0)
 		t.zombie = true
 	else:
 		t.alive = false
@@ -523,7 +567,7 @@ func _hit_creep(attacker: Dictionary, t: Dictionary, damage: float) -> void:
 	var ev := GameData.num(td, "EvasionChance", 0.0)
 	if ev > 0.0:
 		if rng.next_fp() <= ev:
-			new_id()
+			create_floater("game_evasion", t.pos)
 			damage = 0.0
 	var atk: int = ATTACK.get(String(attacker.def.get("AttackType", "normal")) if not attacker.is_empty() else "normal", 0)
 	var dfn: int = DEFENSE.get(String(td.get("DefenseType", "normal")), 0)
@@ -543,8 +587,7 @@ func _hit_creep(attacker: Dictionary, t: Dictionary, damage: float) -> void:
 		else:
 			t.hp = left
 			if int(t.cd.owner) != 2:
-				rng.next_fp()
-				new_id()
+				create_effect("fightsplat", t.pos, rng.next_fp_scale(6.2831854820251465), 2, 0, -1.0)
 
 
 ## Simulator::CallForBackup: the creep's kind within its BackupRadius that are not busy with something they
