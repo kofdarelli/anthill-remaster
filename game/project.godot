@@ -16,6 +16,8 @@ boot_splash/bg_color=Color(0, 0, 0, 1)
 
 window/size/viewport_width=960
 window/size/viewport_height=640
+window/stretch/mode="canvas_items"
+window/stretch/aspect="keep"
 
 [physics]
 
