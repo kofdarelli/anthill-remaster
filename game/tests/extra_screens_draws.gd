@@ -1,7 +1,7 @@
 ## The port's own screens (game/flow/extra_screens.gd) as draw lists for tools/side_by_side.py: the boot to the
-## campaign menu with the oracle's taps (as tests/chain.gd), then the cheats (Upgrades) and the best scores (the main
-## menu's Scoreloop), each 90 frames after its button; writes build/port/draws/extra_cheats_1.json and
-## extra_scores_1.json. Nothing is saved to user://; level0 is given a best score so the list is not empty.
+## campaign menu with the oracle's taps (as tests/chain.gd), then the upgrades menu (Upgrades), the cheats (its Buy
+## stars; the 20 stars switched on) and the best scores (the main menu's Scoreloop), each 90 frames after its button;
+## writes build/port/draws/extra_upgrades_1.json, extra_cheats_1.json and extra_scores_1.json. Nothing is saved to user://; level0 is given a best score so the list is not empty.
 ##   godot --headless --audio-driver Dummy --path game -s res://tests/extra_screens_draws.gd
 extends SceneTree
 
@@ -34,8 +34,8 @@ func _initialize() -> void:
 	if main.save == null:
 		main._ready()
 	main.save.persist = false
-	main.save.unlocked = {"level0": true, "level1": true}
-	main.save.best = {"level0": 246}
+	main.save.unlocked = {"level0": true, "level1": true, "level2": true, "level3": true}
+	main.save.best = {"level0": 246, "level1": 1830, "level2": 1200}
 	var taps := {}
 	for line in FileAccess.get_file_as_string(root.path_join("build/oracle/draws/boot_log.jsonl")).split("\n"):
 		if line.begins_with("[\"tap\""):
@@ -49,6 +49,11 @@ func _initialize() -> void:
 	run(60)
 	tap(main.flow.campaign.control.menu.item_box("button_upgrades").get_center())
 	run(90)
+	dump("extra_upgrades_1")
+	tap(main.flow.current.menu.item_box("button_buystars").get_center())
+	run(90)
+	tap(main.flow.current.menu.item_box("button_dontrate").get_center())  # 20 stars on, 45 stars off
+	run(10)
 	dump("extra_cheats_1")
 	main.flow._start_main_menu()
 	run(120)

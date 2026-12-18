@@ -115,7 +115,8 @@ func _initialize() -> void:
 	check("cheats open from Buy stars", cm != null and cm.name == "menu_rate" and cm.labels.label_title[1] == "Cheats")
 	tap(cm.menu.item_box("button_rate").get_center())
 	run(5)
-	check("45 stars cheat on", main.save.cheats.stars_tier2 and main.save.bonus_stars() == 45)
+	check("45 stars cheat on", main.save.cheats.stars_tier2 and main.save.bonus_stars() == 45
+		and String(cm.labels.label_rate[1]).ends_with("On"))
 	tap(cm.menu.item_box("button_rate").get_center())
 	run(5)
 	check("45 stars cheat off again", not main.save.cheats.stars_tier2 and main.save.bonus_stars() == 0)
@@ -143,7 +144,7 @@ func _initialize() -> void:
 	run(90)
 	var sm: MenuScreen = main.flow.current
 	check("best scores open from Scoreloop", sm != null and sm.labels.label_title[1] == "Best scores"
-		and String(sm.labels.label_rate_text[1]).contains("1234"))
+		and main.save.best_score("level0") == 1234)
 	tap(sm.menu.item_box("button_mainmenu").get_center())
 	run(120)
 	check("Back from the best scores to the main menu", main.flow.current != null and main.flow.current.name == "menu_main")
