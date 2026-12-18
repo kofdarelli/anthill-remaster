@@ -389,8 +389,9 @@ is dropped once retracted and walked by no creep; the port's extra 11-dot trail 
 and "active" (a looping pulse clip) while it waits (Visualizer::UpdateBuildTrails).
 
 **Wave bar colour.** Toolbar::Update sets it: (0.63, 0, 0) = 0xff0000a0, red; past 85 % of the wave it pulses,
-v = 0.5 + 0.5 sin(10 t), colour (v + (1 - v) x 0.63, v / 4, 0): orange (1, 0.25, 0) at the peak. render_draws.py was right; an orange bar in the window is the pulse (t: the port uses frame / 60, not
-compared).
+v = 0.5 + 0.5 sin(10 t), colour (v + (1 - v) x 0.63, v / 4, 0): orange (1, 0.25, 0) at the peak. render_draws.py was right; an orange bar is the pulse. Its t (UpdateInfo+4, probably the running time since
+boot) is not known yet: at frame 10400 the oracle's bar is 0xff003ffe (v about 0.995), the port's (t = frame / 60)
+0xff0008ad.
 
 **Hidden toolbar.** Under HideToolbar the original still draws the toolbar's 12 text fields, in colour 0
 (transparent), and none of its sprites; the port does the same.
@@ -402,7 +403,7 @@ marker was 1.15-1.95 off); frame 300 108 quads as the oracle's (83).
 
 Not matching yet: floaters (DrawFloaters: the score "+n" glyphs, one each at frames 5000 and 10400), health bars
 (the PrimitiveBatch prects after the build trails), PrimitiveBatch masks (tutorial pview, toolbar banner), the
-won screen's banner text and ui_banner menus at 10400, a 3.0 / 8.0 offset in some label glyphs, one space glyph
+won screen's banner text and ui_banner menus at 10400, the wave bar's pulse phase, a 3.0 / 8.0 offset in some label glyphs, one space glyph
 (zero size) at 1500, layer 3 and the second DrawCreepTrailsInternal pass (empty in level 0). Blend flag 4 is
 ignored.
 
