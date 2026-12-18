@@ -217,7 +217,12 @@ func _update_resources(dt: float) -> void:
 			var ly: float = p[2]
 			var x := F32.add(r.pos.x, F32.sub(F32.mul(c, lx), F32.mul(s, ly)))
 			var y := F32.add(r.pos.y, F32.add(F32.mul(s, lx), F32.mul(c, ly)))
-			parts.append([String(p[0]), Vector2(x, y), F32.add(r.rot, float(p[3])), r.name])
+			# the part's angle comes back wrapped into [0, 2 pi) (oracle row 10129: the worker_group made on
+			# a firebeetle part at 0.1992, the body's 6.0 + the part's 0.48 less 2 pi)
+			var pr := F32.fmodf(F32.add(r.rot, float(p[3])), F32.TWO_PI)
+			if pr < 0.0:
+				pr = F32.add(pr, F32.TWO_PI)
+			parts.append([String(p[0]), Vector2(x, y), pr, r.name])
 		_remove_resource(r)
 	for p in parts:
 		if game.resources.has(p[0]):
