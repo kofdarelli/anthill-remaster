@@ -63,6 +63,8 @@ func on_creep_created(c: Dictionary) -> void:
 			c.state = "FindClosestResource"
 		"Worker", "Soldier", "Spitter", "WorkerGroup":
 			c.state = "FollowPath"
+		"MoveRandomly":
+			c.state = "RandomDirector"  # the food bug (oracle: RandomDirector from its first update)
 		_:
 			c.state = ""  # not ported yet: the creep stands still
 
@@ -120,6 +122,11 @@ func _input(c: Dictionary, ev: String) -> void:
 		_input_ant(c, ev)
 		return
 	match c.machine:
+		"MoveRandomly":
+			match ev:
+				"turnLeft": c.state = "RandomTurnLeft"
+				"turnRight": c.state = "RandomTurnRight"
+				"movebeat": c.state = "RandomDirector"
 		"HiveHunter":
 			if s == "FindClosestHive":
 				if ev == "foundHive":

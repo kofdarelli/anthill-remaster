@@ -90,6 +90,7 @@ func update() -> void:
 		_update_spawn_system(dt)
 	_update_hive_spawning(dt)
 	creep_sim.update(dt)
+	trail_sim.update(dt)
 	_update_resources(dt)
 	destroy_zombies()
 	trail_sim.post_update()
@@ -436,13 +437,13 @@ func command(c: Array) -> void:
 		"TryBuyAnt":
 			try_buy_ant(String(c[1]))
 		"CancelBuildTrail":
-			trail_sim.cancel_build_trail()
+			trail_sim.cancel_build_trail(-1.0 if c.size() < 2 or c[1] == null else float(c[1]))
 		"CancelCreepTrail":
 			trail_sim.cancel_creep_trail(int(c[1]))
 		"ClearSelectedTrail":
 			trail_sim.clear_selected_trail()
 		"SelectTrail":
-			pass  # TrailSimulator::SelectTrail: the trail menu (its buttons' ids come as "ids")
+			trail_sim.selected_trail = int(c[2])  # the trail menu's buttons' ids come as "ids"
 		"ids":
 			for i in int(c[1]):
 				new_id()  # entities of the interface (trail menu buttons, markers) take ids too

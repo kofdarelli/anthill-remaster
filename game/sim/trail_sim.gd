@@ -14,6 +14,12 @@ var build_trail: int = 0
 var creep_trails: Array = []  # Simulator+0xa0
 
 
+var selected_trail := 0  # TrailSimulator+8: while a trail is selected (its menu up), no new build trail
+var build_retracting := false
+var build_retract_time := 0.0  # Trail+0x34
+var build_drawn := 0.0
+
+
 func _init(simulator: Simulator) -> void:
 	sim = simulator
 
@@ -111,7 +117,7 @@ func total_trail_length(kind: String) -> float:
 ## TrailSimulator::PostUpdate (end of Simulator::Update): with no build trail and new trails allowed, each hive
 ## gets a fresh one (StartTrail, a new entity).
 func post_update() -> void:
-	if build_trail != 0:
+	if build_trail != 0 or selected_trail != 0:
 		return
 	if sim.tutorial.has_flag("FreezeSimulatorInput") or sim.tutorial.has_flag("DisableNewTrail"):
 		return
@@ -121,9 +127,31 @@ func post_update() -> void:
 	sim.events.append(["StartTrail"])
 
 
-## TrailSimulator::CancelBuildTrail / ClearBuildTrail: the build trail goes (into the zombie list).
-func cancel_build_trail() -> void:
+## TrailSimulator::CancelBuildTrail: a build trail drawn at least 0.01 long retracts first (Trail+0x30); an
+## undrawn one goes at once (ClearBuildTrail: into the zombie list). drawn = its last point's length, or
+## a negative number for no points.
+func cancel_build_trail(drawn := -1.0) -> void:
+	if build_trail != 0 and drawn >= 0.009999999776482582:
+		build_retracting = true
+		build_retract_time = 0.0
+		build_drawn = drawn
+		return
 	build_trail = 0
+	build_retracting = false
+
+
+## TrailSimulator::Update, the build trail's part: a retracting one is cleared when RetractTrail is done,
+## after (0.2 + 0.7 x clamp((length - 100) / 2400, 0, 1)) seconds.
+func update(dt: float) -> void:
+	if build_trail == 0 or not build_retracting:
+		return
+	var f := F32.mul(F32.add(build_drawn, -100.0), 0.00041666667675599456)
+	f = clampf(f, 0.0, 1.0)
+	var dur := F32.mla(0.20000000298023224, f, 0.699999988079071)
+	build_retract_time = F32.add(dt, build_retract_time)
+	if dur <= build_retract_time:
+		build_trail = 0
+		build_retracting = false
 
 
 ## TrailSimulator::CancelCreepTrail: the hive stops sending ants down the trail (Hive::UnregisterTrail) and
@@ -143,4 +171,5 @@ func cancel_creep_trail(id: int) -> void:
 
 ## TrailSimulator::ClearSelectedTrail (the selection marker is the drawing side's).
 func clear_selected_trail() -> void:
+	selected_trail = 0
 	sim.signal_tutorial("trail_deselected")

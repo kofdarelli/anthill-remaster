@@ -60,12 +60,17 @@ for n in ("_ZN3imf10Randomizer6NextFpEv", "_ZN3imf10Randomizer6NextFpEf", "_ZN3i
     a = E.sym[n]; E.uc.hook_add(UC_HOOK_CODE, rhook(n), begin=a, end=a)
 
 R = lambda i: E.uc.reg_read(emu.REGS[i])
+def bt_len(bt):
+    if not bt: return None
+    b, e = E.r32(bt + 0x64), E.r32(bt + 0x68)
+    return E.rf(b + ((e - b) & ~0xf) - 0xc) if e != b else -1.0
 EVENTS = {
     "_ZN3imf14TrailSimulator14ConstructTrailERKSs": lambda: ["ConstructTrail", sstr(R(1)), E.r32(E.r32(R(0) + 4) + 0x80), vec8(E.r32(R(0) + 4) + 0x94)],
     "_ZN3imf14TrailSimulator15TrailMenuResultERKSs": lambda: ["TrailMenuResult", sstr(R(1))],
     "_ZN3imf14TrailSimulator10StartTrailERKNS_9fpVector2Ejf": lambda: ["StartTrail", fv(R(1)), R(2)],
     "_ZN3imf14TrailSimulator16CancelCreepTrailEPNS_10CreepTrailE": lambda: ["CancelCreepTrail", E.r32(R(1) + 0x10)],
-    "_ZN3imf14TrailSimulator16CancelBuildTrailEv": lambda: ["CancelBuildTrail"],
+    # with the build trail's drawn length (its last point's +4; -1 = no points): a drawn one retracts first
+    "_ZN3imf14TrailSimulator16CancelBuildTrailEv": lambda: ["CancelBuildTrail", bt_len(E.r32(R(0) + 4))],
     "_ZN3imf14TrailSimulator11SelectTrailERKNS_9fpVector2EPNS_10CreepTrailE": lambda: ["SelectTrail", fv(R(1)), E.r32(R(2) + 0x10) if R(2) else 0],
     "_ZN3imf14TrailSimulator18ClearSelectedTrailEv": lambda: ["ClearSelectedTrail"],
     "_ZN3imf9Simulator9TryBuyAntERKSs": lambda: ["TryBuyAnt", sstr(R(1))],
@@ -192,7 +197,9 @@ while f < min(frames, last):
            "creeps": creeps, "other": other, "res": emu.s32(E.r32(player)),
            "score": emu.s32(E.call("_ZNK3imf6Player13GetTotalScoreEv", player)[0]),
            "tut": record.std_str(E, tut_sys[0] + tut_off[0]) if tut_sys[0] and tut_off[0] >= 0 else "",
-           "flags": tut_flags(), "tsys": tut_state()}
+           "flags": tut_flags(), "tsys": tut_state(),
+           # TrailSimulator (Simulator+0x30): +4 the build trail, +8 the selected trail (entity ids, 0 = none)
+           "trs": [E.r32(E.r32(E.r32(g.sim + 0x30) + o) + 0x10) if E.r32(E.r32(g.sim + 0x30) + o) else 0 for o in (4, 8)]}
     outf.write(json.dumps(row, separators=(",", ":")) + "\n")
     cur["draws"].clear(); cur["ev"].clear()
     f += 1
