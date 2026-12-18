@@ -113,9 +113,16 @@ func _fade_then(then: Callable) -> void:
 	vis.start_fade()
 
 
+## A window point -> the original's 480 x 320 screen units (widescreen: the picture is centred in a wider viewport).
 func _screen(p: Vector2) -> Vector2:
-	var vp := get_viewport().get_visible_rect().size
-	return p * Vector2(480.0, 320.0) / vp
+	return Wide.to_screen(p, get_viewport().get_visible_rect().size)
+
+
+## Widescreen: a touch that begins on a pinned HUD button goes to the button where the original has it (Wide).
+func _hud(kind: String, pts: Array) -> Array:
+	if not Wide.on or not is_inside_tree():
+		return pts
+	return Wide.remap_touch(kind, pts, world, vis.won != null or vis.world_menu != null, get_viewport().get_visible_rect().size)
 
 
 func _unhandled_input(e: InputEvent) -> void:
@@ -157,11 +164,11 @@ func _physics_process(_dt: float) -> void:
 			moved = t
 		else:
 			if moved != null:
-				world.touch("Moved", moved[1])
+				world.touch("Moved", _hud("Moved", moved[1]))
 				moved = null
-			world.touch(t[0], t[1])
+			world.touch(t[0], _hud(t[0], t[1]))
 	if moved != null:
-		world.touch("Moved", moved[1])
+		world.touch("Moved", _hud("Moved", moved[1]))
 	pending.clear()
 	var list := run.step(replay.get(frame, []))
 	if sim == null:
