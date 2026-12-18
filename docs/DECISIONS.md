@@ -121,6 +121,28 @@ The converter now reads element names the same way. Not a bug for the player; no
 - **Window stretch** (`canvas_items`, aspect kept): needed for HD to show at all in a larger window; at 960 x 640
   nothing changes. Widescreen and layout stay for later.
 
+## Widescreen (2026-12-18)
+
+- **Drawing only.** The original's camera clamps a 480 x 320 view to the level, and the camera is part of the
+  simulation (its shake draws from the shared randomizer, touches map through it). Making the camera's view wider would
+  change both, so the view, its clamps and the draw lists stay the original's; the Painter draws the same list into a
+  wider viewport (Godot's `expand` stretch aspect) with the picture centred, and the extra area is filled by the same
+  world ops reaching further. Proven by `tools/check_wide.sh` (level 0 from the touches through a wide window's mapping:
+  MATCH) and every Stage 1 check (widescreen off: unchanged).
+- **Beyond the level's edges** the level's own art continues (the tiled backdrop, the ground, the parallax foliage the
+  level art already places outside the level rect); no darkening or extra art was needed for level 0 and the menu world.
+- **HUD pinned by position**, not by item names: the draw list carries the menu's batch name but not its items, so each
+  quad of the toolbar, tutorial panel and ui_top goes to the side its centre stands on (thresholds in `Wide.hud_side`,
+  from the original's layout: wave bar left, food in the middle, buy buttons right). The tutorial's message is kept
+  centred as one block (a typed message would otherwise jump sides while it grows).
+- **Pinned buttons' touches**: a finger that comes down on a pinned button where it is drawn is moved back by that
+  button's shift for the whole touch, so the original's hit test sees it on the button. A world point that ends up
+  under a pinned HUD item in the wide layout can only be reached by panning (as under the HUD in the original).
+- **Menus are not stretched or re-laid out**: panels keep their size and stay centred (the original has an iPad layout
+  for 4:3 in its scene files, but using it would change the draw lists and the hit areas).
+- **On for play, off in tests**, `ANTHILL_WIDE` overrides, F3 toggles; the window's stretch mode stays `canvas_items` in
+  `project.godot` (aspect `keep`), the `expand` aspect is set at run time, so with widescreen off nothing differs.
+
 ## Deliberate deviations from the original (bug fixes)
 
 None yet. Each entry will name: the original behaviour, the evidence, the fix, the test that shows both, and whether level balance changes.

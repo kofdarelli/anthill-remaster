@@ -72,6 +72,14 @@ mouse, wheel zoom, rebindable keys), windowed/borderless/fullscreen, resolution 
 sliders, several save files, larger touch targets and Fold-aware layout on the phone, language choice
 among the 13. All optional; with defaults the Stage 1 tests are identical.
 
+**Started (2026-12-18), widescreen:** any window shape (16:9, 16:10, 21:9, 4:3) is filled without black bars: the
+world shows further sideways (or up and down), the level's HUD is pinned to the window's edges and corners, menus stay
+centred over the menu world, which fills the sides. A drawing change only (`game/draw/wide.gd`, Painter): the draw
+lists, the simulation and its camera are unchanged, touches map to the world point drawn under the finger and pinned
+buttons are pressed where they are drawn. On for play, off in tests, `ANTHILL_WIDE=0/1`, F3 while playing; the window
+resizes freely. Checks: every Stage 1 check unchanged (widescreen off), and `tools/check_wide.sh`: level 0 from the
+recorded touches through a wide window's mapping MATCH at 21:9, 16:9, 16:10 and 4:3. Details: `PORT.md`, "Widescreen".
+
 ## Tests that prove parity
 
 | Test | What it compares |

@@ -117,7 +117,7 @@ func _run(run_name: String) -> void:
 		await step(5001 - main.frame)
 		main.replay = {}
 		for k in 2:
-			var p := Vector2(240, 200)
+			var p := Vector2(60, 100)
 			mouse(p, true)
 			await step(1)
 			for i in 20:

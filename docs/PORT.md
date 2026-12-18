@@ -757,6 +757,83 @@ faint 4-pixel checker in flat dark areas of the backdrops. The panel's bottom si
 modes (the original tile is not seamless). The aphids are a little paler in HD. Not packed for the GPU (BC7, as
 9 Heroes does) yet: plain PNG keeps the tools simple at 0.36 GiB.
 
+## Widescreen (Stage 3 comfort option, 2026-12-18: `game/draw/wide.gd`, `Wide`)
+
+A window of any shape is filled instead of getting black bars: 16:9, 16:10, 21:9 and taller ones (4:3). Like the HD
+art it is a layer in the Painter only: the Visualizer and GameFlow make exactly the draw lists of the 480 x 320
+original, the simulation and its camera (whose shake draws from the shared randomizer and through which every touch
+is mapped) are not touched.
+
+**How.** With widescreen on the window's stretch aspect is `expand` (`Wide.apply`, at start and on F3): the logical
+viewport keeps 640 (or 960) and grows the other way with the window's shape (2560 x 1080: 1517 x 640; 1440 x 1080:
+960 x 720). The Painter draws the unchanged list into it:
+- the original's 960 x 640 picture is centred (`Wide.offset`, whole logical pixels);
+- the world simply reaches further: the camera's view, the parallax projection (about the screen's centre,
+  `Painter.layer_view`) and the air group's perspective are linear in screen units, and nothing in a level is culled
+  (every static entry and game object is in the list), so what lies left and right (or above and below) of the original
+  screen is drawn by the same ops; the backdrop's TextureFill and any rect or fill that covers the original screen (the
+  fades, the menus' and won screen's dark rects, the loading menu's black, the tutorial's and banners' bands) are
+  widened to the window along the axis they span (`Painter._widen`);
+- the level's HUD menus (batches `AbstractMenu::Draw (Toolbar / TutorialMenu / ui_top)` and their `LabelMenuItem`
+  batches) are pinned: each quad or glyph moves by the margin towards its side, chosen from its centre on the original
+  screen (`Wide.hud_side`): the toolbar's wave bar (x 0-128) left, its food count (197-245) in place, the buy buttons
+  with their counts and prices (267-467) right, all down; the tutorial's close-up and magnifier left, its next button
+  right, its message centred, all up with the band; ui_top's pause right and up. Banners, floaters and the trail menu
+  stay with the world or the centre. The damage flash's ShadedQuads are stretched to the window.
+- menus (logos, loading, title, territories, map, upgrades, pause, game over, won) stay centred at their original size;
+  the menu world behind them (LevelData/menu.xml's jungle) fills the sides.
+
+**What lies beyond the level's edges.** Camera::SetTranslation keeps the original screen's rect inside the level rect
+(PathFinder::Init's: level 0 is 0, 0, 1179 x 963) with margins 0.1 (0.2 at the top), at zoom 0.5 to 1; it is not
+changed, so at an edge the wider window shows up to `margin / zoom` world units past the rect (21:9 at zoom 0.5: 278).
+There the level's own art goes on: the backdrop (the level's BackdropTexture, tiled without end), the ground layer
+(level 0: x -82 to 1148) and the parallax foliage, which the level art already places well outside the rect (level 0:
+-161 to 1355 across, -160 to 1161 down) because the original's parallax shows it moving in from the edges. Nothing is
+stretched and no black is added.
+
+**Touches.** `Wide.to_screen` maps a window point back to screen units ((p - offset) / 2; with widescreen off the old
+p x 480 / viewport), so a finger on the world reaches the world point drawn under it. A finger that comes down on a
+pinned HUD button where it is drawn (its hit polygon, data/ui.json via UiLayout, or ui_top's pause box as LevelMenus
+tests it, moved by its shift) is moved back by that shift until it is lifted (`Wide.remap_touch`, in `main.gd` when a
+frame's touches go to the World): it reaches the button where the original has it. One on the widened part of the
+tutorial's message band (while the panel takes touches) is taken as one on the band's nearest original edge. Only
+buttons that are shown count (not the toolbar's under HideToolbar, the next button only while the step shows it, none
+while a World menu takes the input).
+
+**Checks.** With widescreen off (always under `-s` test scripts unless `ANTHILL_WIDE` says otherwise) every transform is
+the identity and the draw lists are as before: `tools/check_all.sh` MATCH x3, `tools/port_draws.sh level0` 22 of 22,
+the boot frames and `tests/chain.gd` unchanged. With it on, `tools/check_wide.sh` replays level 0 from the recorded
+touches at 2560 x 1080, 1920 x 1080, 1920 x 1200 and 1440 x 1080 (`ANTHILL_WIDE=1 ANTHILL_WIDE_WINDOW=WxH
+tools/play_compare.sh level0 100000 touches --cam`): each touch is put where a player of that window would put the
+finger (`Wide.touch_to_window`: a pinned button where it is drawn) and taken back through the window's own mapping
+(`Wide.window_touch`, in doubles so it comes back exactly); all four: 0 touches differ, MATCH on all 10,680 frames. The
+recording holds 2 touches outside the phone's screen (y -6.6, the oracle script's), which no finger can make; they are
+fed as they are.
+
+**On and off.** On for play, off under `-s` scripts; `ANTHILL_WIDE=0` or `=1` decides over both; F3 switches while
+playing (as F2 does for HD). The window can be resized freely (Godot's default); the picture follows at once.
+
+**Pictures** (`tools/wide/shots.gd`: the real game window, main.gd as played, HD on; boot menus with the oracle's taps,
+level 0 from its first frame with the recorded touches, the pause button tapped where it is drawn):
+`build/shots/wide/<W>x<H>_{title,territory,map,level0_1500,level0_5000,pause,won}.png` at 1920 x 1080, 2560 x 1080,
+960 x 640, 1920 x 1200 and 1440 x 1080, and `{1920x1080,2560x1080}_edge.png` (the camera dragged against the level's
+top edge). The 960 x 640 pictures are pixel for pixel the same with widescreen on and off (`build/shots/wide/off/`).
+Make them with `ANTHILL_HD=1 ANTHILL_WIDE=1 godot --audio-driver Dummy --resolution WxH --position 0,0 --path game -s
+../tools/wide/shots.gd -- boot ../build/shots/wide W H a|b|e` (`--resolution`: a window larger than the screen keeps
+its size only when asked for at start).
+
+**Still to judge.**
+- The trail drawing's edge scroll (TrailSimulator::_edge_scroll, part of the simulation) starts when the trail's end
+  is more than 165.6 screen units from the centre across (110.4 up or down), as on the phone; in a 21:9 window that is
+  213 units from its sides instead of 74, so drawing towards a side scrolls well before the finger nears the window's
+  edge. Changing it would change the simulation.
+- At the camera's edges and on the title menu's far sides the level's backdrop (dirt and dead leaves) continues alone,
+  past the last foliage of the level art; it reads as more ground, not as a border. No vignette was added.
+- A world point that a pinned HUD item now covers (the window's corners) can only be reached by panning, as under the
+  original's HUD; the recording's 2 touches outside the phone's screen are the only ones that land there.
+- Menus are centred, not re-laid out: on 21:9 the title's Scoreloop / Facebook items and the map's Back / Upgrades
+  buttons stay where the 3:2 screen has them, not in the window's corners.
+
 ## Not ported yet
 
 Obstacle pushes in ActiveTrailInput (level 0's only polygon is the world rim; a warning is printed if reached),
