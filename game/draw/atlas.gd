@@ -10,6 +10,32 @@ const SHEETS := ["Sprites/ingame_0[4444].png", "Sprites/ingame_0[8888].png", "Le
 static var _frames := {}  # "$sym_N[4444]" -> [sheet path, Rect2 content units]
 static var _tex := {}
 
+## HD art (Stage 2, tools/hd/upscale.py): each picture is swapped at load for its HD version in assets_hd/ (same
+## layout, N times the size). The HD texture reports the original's size (ImageTexture.set_size_override), so every
+## source rect, tile size and picture size stays in the original's units: what is drawn, where and in which order
+## does not change, only the pixels sampled are finer. A picture without an HD version stays the original.
+## On for play; off under `-s` scripts (the draw-list and chain tests), and ANTHILL_HD=0 / 1 decides over both.
+static var hd := _hd_default()
+
+
+static func _hd_default() -> bool:
+	var e := OS.get_environment("ANTHILL_HD")
+	if e != "":
+		return e != "0"
+	var a := OS.get_cmdline_args()
+	return not (a.has("-s") or a.has("--script"))
+
+
+## Switches HD art on or off; textures are loaded again on their next use.
+static func set_hd(on: bool) -> void:
+	if on != hd:
+		hd = on
+		_tex.clear()
+
+
+static func hd_dir() -> String:
+	return ProjectSettings.globalize_path("res://").path_join("..").simplify_path().path_join("assets_hd")
+
 
 static func assets_dir() -> String:
 	return ProjectSettings.globalize_path("res://").path_join("..").simplify_path().path_join("assets_original/apk/assets")
@@ -46,5 +72,24 @@ static func texture(path: String) -> Texture2D:
 		p = p.get_basename() + ".webp"
 	var img := Image.load_from_file(p)
 	var t: Texture2D = ImageTexture.create_from_image(img) if img != null else null
+	if hd and img != null:
+		var h := _hd_texture(path, img.get_size())
+		if h != null:
+			t = h
 	_tex[path] = t
+	return t
+
+
+## The HD version of a picture, with mipmaps (smooth when drawn smaller than its pixels), reporting the original's
+## size; null when there is none or its size is not a whole multiple of the original's.
+static func _hd_texture(path: String, size: Vector2i) -> Texture2D:
+	var p := hd_dir().path_join(path.get_basename() + ".png")
+	if not FileAccess.file_exists(p):
+		return null
+	var img := Image.load_from_file(p)
+	if img == null or img.get_width() % size.x != 0 or img.get_width() / size.x * size.y != img.get_height():
+		return null
+	img.generate_mipmaps()
+	var t := ImageTexture.create_from_image(img)
+	t.set_size_override(size)
 	return t

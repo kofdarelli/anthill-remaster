@@ -20,6 +20,24 @@ const CENTRE := Vector2(240.0, 160.0)
 var list: Dictionary = {}
 
 
+## HD art (Atlas.hd) is drawn with mipmaps, smooth when the window is smaller than its pixels; the originals as
+## before. F2 switches between the two while playing.
+func _ready() -> void:
+	_filter()
+
+
+func _filter() -> void:
+	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS if Atlas.hd else CanvasItem.TEXTURE_FILTER_PARENT_NODE
+
+
+func _unhandled_key_input(e: InputEvent) -> void:
+	var k := e as InputEventKey
+	if k != null and k.pressed and not k.echo and k.keycode == KEY_F2:
+		Atlas.set_hd(not Atlas.hd)
+		_filter()
+		queue_redraw()
+
+
 static func xf(m: Array) -> Transform2D:
 	return Transform2D(Vector2(m[0], m[1]), Vector2(m[4], m[5]), Vector2(m[12], m[13]))
 
