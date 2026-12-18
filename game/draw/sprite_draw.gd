@@ -103,6 +103,51 @@ static func flatten_clock(s: SceneFile, node: SpriteClock, xf: Transform2D, colo
 			_mark(out[n0], inst, ipath, ctl)
 
 
+## As flatten_clock for a menu's live tree (GameMenu): a node is drawn when its own visible flag (Sprite+0x5c, set by
+## the menu items' SpriteSetVisible) is up and its parent's frame is in its range; text fields (label_*) are drawn
+## like any node (those without bitmaps draw nothing). ctl: a bool for an instance name or path overrides the
+## visible flag; "@depth" / "@items" as in flatten.
+static func flatten_live(s: SceneFile, node: SpriteClock, xf: Transform2D, color: Color, out: Array, ctl := {}, path := "") -> void:
+	var def_name := node.def_name
+	var d: Dictionary = s.defs.get(def_name, {})
+	if d.is_empty():
+		return
+	if is_bitmap(def_name):
+		var fr := Atlas.frame(def_name)
+		if not fr.is_empty():
+			out.append([fr[0], fr[1], Vector2(-d.ox / 2, -d.oy / 2), xf, color])
+		return
+	var frame := node.frame
+	var order := range(d.instances.size())
+	order.sort_custom(func(a, b): return d.instances[a].depth < d.instances[b].depth)
+	for idx in order:
+		var inst: Dictionary = d.instances[idx]
+		var kid: SpriteClock = node.kids[idx]
+		if frame < inst.start or frame > inst.end:
+			continue
+		var ipath: String = inst.name if path == "" else path + "/" + inst.name
+		var want: Variant = ctl.get(ipath, ctl.get(inst.name, null))
+		if want is bool:
+			if not want:
+				continue
+		elif not kid.visible:
+			continue
+		var k := SceneFile.key_at(inst.keys, frame)
+		if not k.get("visible", true):
+			continue
+		var base: Vector2 = kid.pos if kid.pos != null else Vector2(inst.x, inst.y)
+		var pos := base + Vector2(k.get("x", 0.0), k.get("y", 0.0))
+		var rot: float = inst.rot + k.get("rot", 0.0)
+		var sc := Vector2(inst.sx * k.get("sx", 1.0), inst.sy * k.get("sy", 1.0))
+		var rgba: Array = inst.rgba
+		var kc: Array = k.get("rgba", [1.0, 1.0, 1.0, 1.0])
+		var c := color * Color(rgba[0] * kc[0], rgba[1] * kc[1], rgba[2] * kc[2], rgba[3] * kc[3])
+		var n0 := out.size()
+		flatten_live(s, kid, xf * Transform2D(rot, sc, 0.0, pos), c, out, ctl, ipath)
+		if ctl.has("@depth") and is_bitmap(inst.def) and out.size() > n0:
+			_mark(out[n0], inst, ipath, ctl)
+
+
 ## A menu's bitmap quad (ctl "@depth"): model z = its instance's depth (SpriteVisualizer::DrawSprite: the oracle's
 ## menu quads have z 1, a close-up's 3), and the QuadBatch flag 4 under a menu item (button_*, progress_*: drawn by
 ## the item, not the menu's sprite) when ctl has "@items" (the toolbar, the trail menus; not ui_top).

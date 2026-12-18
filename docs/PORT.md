@@ -446,43 +446,75 @@ its instance's depth (1; the tutorial close-up 3), and the QuadBatch flag 4 mark
 (button_*, progress_*: the toolbar's buttons and wave bar, the trail menu) - not the menu's own sprite, not ui_top.
 Effects' quads also stand at their depth (splat marks z = 1); game objects' at 0.
 
-**Tutorial menu** (TutorialMenu::Draw): a PrimitiveBatch with diag(ScreenScaleX = 2.0000002, 1, 1, 1), the pview,
-a black rect over label_popup_bg's box, then the menu. Once the tutorial is over it stays drawn where its outro
-leaves it (content 75 up), the close-up 88 left (the +0xa0 slide at 0), the text with 0 entries.
+### Menus (ported: `game/draw/menu.gd`, 2026-12-18)
 
-**Toolbar** (UserInterface::Draw -> Toolbar::Draw): Begin(world view); the toolbar menu and its labels (unit
-counts and prices per button, the score while no tutorial runs, food, wave); ui_top's menu; Begin Toolbar::Draw;
-ToolbarBanner::Draw: PrimitiveBatch(identity) rect over label_banner_bg (colour 0, 0, 0, sprite alpha) and the
-ui_banner menu; the ToolbarSimpleBanner menu (ui_banner2). The banner shows game_ui_finalwave when the last wave
-starts (Simulator::NewWave) and game_ui_shorttime when SpawnSystem::GetTotalTimeLeft rounds to 20
-(Toolbar::SetTimeLeft: n = int(ceil(t) + 0.5), Toolbar+0xf0 the last shown); the simple banner counts n while
-t <= 10. The port draws both in their resting states (before the first Show: ui_banner idle; after: the outro's
-last frame, alpha 0); the intro and outro in between are not animated yet.
+`GameMenu` is imf::AbstractMenu with its SwitchMenuItem; evidence from `tools/oracle/menu_probe.py` (every
+StartAnimation, PlayOnce, GotoAndStop, SetVisible and the menus' whole sprite trees on chosen frames:
+`build/oracle/menus/level0.events.jsonl`, `level0_<f>.json`).
 
-Measured (`tools/port_draws.sh level0 300,1500,5000,8400,9573,10400 -v`), whole draw lists:
+- **Construction** (AbstractMenu 0x33d1cc): the menu's sprite tree at ScreenSize / 2 (240, 160), the root held
+  (GotoAndStop) on the screen format's label "iphone" when it has one; the switch sprite (+0x64) is the root's first
+  child in range there (menu_popup_iphone, ui_iphone) or the root itself (ui_banner, ui_banner2). The switch gets
+  Sprite+0x6c: SpriteSimulator updates **all** its visible children, in range or not, so the idle, intro and outro
+  copies of the content run the same clocks. The SwitchMenuItem starts with animation 3 and hides its sprite: nothing
+  under it runs before the first StartAnimation.
+- **StartAnimation(n)** (0 idle, 1 intro, 2 outro): shows the switch, GotoAndStop on the label, for 1 and 2 the
+  last child in range plays once from frame 0; then the subclass's Update with time 0.
+- **Update**: the tree's clocks, then the switch item: when its last child in range is done the intro becomes idle
+  (no zero update) or the outro ends (+0x68: TutorialSystem::IsActive goes false).
+- **Order in a frame**: a menu is updated (UserInterface::Update, or TutorialSystem::Update's first call) before
+  anything shows or hides it in that frame; a StartAnimation at frame F gets its first time step at F + 1 (counts:
+  tutorial intro 115 -> idle 135, banner intro 6877 -> idle 7014, its outro from 7015). Menus run on the World's
+  frame time, which is 0 while the loading menu holds the game (level frames 0..54).
+- **TutorialMenu::Update** (0x319510) reads the tutorial as the frame before left it (TutorialSystem::Update calls
+  it first): the next button (button_close) is shown unless HideTutorialNextButton is up (oracle: visible from 453,
+  the port's flag goes at 452), the typed count (SetTextEntryEnd +0x98), the close-up of +0xa4 shown at local x =
+  slide x 88 - 88. The button's pulse (popup_continue, frames 0..8 of button_continue_popup) runs only while the
+  button is visible and on its "idle" label: a finger on it (ButtonMenuItem "active", frame 9) stops it (oracle
+  455-456). The constructor plays popup_continue and moves the button to NormalizedScreenSizeX - 32 = 449.
+- **The slide** (+0xa0) goes out only while IsActive is false (TutorialSystem::Update 0x305ea8), i.e. after the
+  outro, not when the tutorial disables the menu; the port's tutorial lets it go 20 frames earlier. Nothing in the
+  simulation reads it before the next intro, so the visualizer keeps its own copy (`_vslide`). Toolbar::ShowScore
+  uses IsActive too: the score appears when the outro is over.
+- **Toolbar** (ui): buttons on "disabled" / "active" (pressed) / "idle"; a locked kind's text fields hidden (drawn in
+  colour 0); the BlinkToolbar arrow shown and started with GotoAndPlay(0) when it turns visible (887); the intro
+  when HideToolbar goes (827, idle at 857). Text fields take the item's world colour (GetSpriteColor; 0 while the
+  item or the menu is hidden), the wave bar its colour times the item's (it fades in with the intro).
+- **ToolbarBanner** (ui_banner): Show = SetText + intro; Update starts the outro as soon as the intro is idle.
+  **ToolbarSimpleBanner** (ui_banner2): Show(text, hold) = intro; its Update starts the outro once the hold time
+  (0 for the countdown) is used up. ToolbarBanner::Draw: rect over label_banner_bg's box in (0, 0, 0, its alpha),
+  the menu, the text.
+- **Trail menu** (Visualizer::UpdateButton / UpdateInterfaces): a new sprite tree does not play; each button held
+  on its state; the arrow shown while BlinkTrailMenu names the button, restarted (frame 0, looping) when it turns
+  visible or does not play; the tree's clocks run from the frame the menu is made in (arrow made at 1404: frame 1
+  at 1405).
 
-| frame | oracle ops | port ops | lined up | result |
-|---|---|---|---|---|
-| 300 | 160 | 160 | 160 | **EQUAL** |
-| 1500 | 246 | 246 | 246 | 1 quad 1.35 off: the trail menu's arrow clip, 3 frames ahead |
-| 5000 | 268 | 268 | 268 | 1 quad: the tutorial close button's pulse (scale 0.944 vs 0.922) |
-| 8400 | 280 | 280 | 280 | the same button (0.57) |
-| 9573 | 278 | 278 | 278 | the same button (0.05) |
-| 10400 | 248 | 248 | 248 | the same button (2.57) |
+Measured (`tools/port_draws.sh level0 <frames> -v`), whole draw lists, after the menu module:
 
-Before this work (2026-12-18 morning, full mode): 300 160 vs 119 ops, 1500 246/202, 5000 268/217, 10400
-248/172, none equal. The two remaining quads are sprite clocks of menu items: the original's menus run their
-sprite trees in AbstractMenu::Update (paused while a menu is hidden), the port times these two clips with
-stand-ins (the arrow from the trail menu's creation, the close button while the panel is up). Side by side
-(oracle left, Godot window right): `build/shots/level0_{300,1500,5000,8400,9573,10400}_side.png`.
+| frame | what is on screen | result |
+|---|---|---|
+| 125 | tutorial panel intro | **EQUAL** |
+| 300 | tutorial, hidden toolbar | **EQUAL** |
+| 840 | toolbar intro | **EQUAL** |
+| 900 | toolbar arrow, typing | **EQUAL** |
+| 1500 | trail menu arrow | **EQUAL** |
+| 3290 | tutorial outro | **EQUAL** |
+| 5000, 8400, 9573, 10400 | close button pulse | **EQUAL** |
+| 6900 | banner intro | **EQUAL** |
+| 7030 | banner outro | 2 floater quads in swapped order (the floater map's walk order; not a menu) |
+| 9880, 9905 | simple banner countdown | **EQUAL** |
+
+Oracle dumps for the animation frames: `tools/oracle/draw_frames.py level0 125,840,900,3290,6900,7030,9880,9905`.
 
 Not matching yet: the won screen (frames 10480 on: the dark prect, menu "Warmup" and GameWonMenu) - not drawn by
-the port; the banners' intro / outro animations; the red damage flash (Toolbar +0x100, ShadedQuad). Blend flag 4's
-meaning (the painters ignore it).
+the port; the red damage flash (Toolbar::Draw 0x384f04: when Toolbar+0x100 > 0, four ShadedQuads along the screen
+edges in red, alpha from MathTools::Interpolate(+0x100 x k, 2); level 0 never shows it, so it needs a level where
+the hive is hit for its oracle frames); ui_top still drawn as a static sprite (its constructor runs intro then idle
+in the same frame; equal so far). Blend flag 4's meaning (the painters ignore it).
 
 ## Not ported yet
 
-Drawing details listed above (menu sprite clocks, banner animations, the won screen), obstacle pushes in ActiveTrailInput (level 0's only polygon is the world rim; a warning is printed if reached),
+Drawing details listed above (the won screen, the damage flash), obstacle pushes in ActiveTrailInput (level 0's only polygon is the world rim; a warning is printed if reached),
 the pause button and the other menus; the spitter and its projectiles; the
 remaining bug machines; healing resources, milk larvae, upgrades, DisbandGroup; the won and lost menus
 (the simulation side of both is ported: the freeze after the hive's destruction, the wavesDone freeze).

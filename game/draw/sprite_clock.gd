@@ -26,6 +26,9 @@ var speed := 1.0  # +0x84
 var last := 0  # +0x74
 var dur := 0.01666666753590107  # +0x68: 1 / FrameRate (60 in ingame.bin), float32
 var kids: Array = []  # SpriteClock per instance of the definition, in the definition's instance order
+var name := ""  # the instance name (+0x134 holds the definition's; menu items are found by instance name)
+var pos: Variant = null  # +0x10/+0x14 set by a menu item (SpriteSetPosition): replaces the instance's position
+var all_kids := false  # +0x6c: update every visible child, in its frame range or not (an AbstractMenu's switch sprite)
 
 
 ## The tree for a definition of a scene file (the root: frame range 0..0).
@@ -34,6 +37,7 @@ static func make(s: SceneFile, def_name: String, inst: Dictionary = {}) -> Sprit
 	n.def_name = def_name
 	n.dur = F32.div(1.0, float(s.fps if s.fps > 0 else 60))
 	if not inst.is_empty():
+		n.name = String(inst.name)
 		n.start = int(inst.start)
 		n.end = int(inst.end)
 		n.visible = bool(inst.visible)
@@ -89,7 +93,7 @@ func update(dt: float, force := false) -> void:
 						time = F32.fmodf(time, F32.mul(float(last + 1), dur))
 	for i in range(kids.size() - 1, -1, -1):
 		var k: SpriteClock = kids[i]
-		if k.visible and (force or (k.start <= frame and frame <= k.end)):
+		if k.visible and (force or all_kids or (k.start <= frame and frame <= k.end)):
 			k.update(dt, force)
 
 
@@ -113,3 +117,79 @@ func hold(f: int) -> void:
 	once = false
 	playing = false
 	time = F32.mul(float(frame), dur)
+
+
+## Sprite::GetLastVisibleChild: the last child (instance order) whose frame range holds this node's frame.
+func last_child_at_frame() -> SpriteClock:
+	for i in range(kids.size() - 1, -1, -1):
+		var k: SpriteClock = kids[i]
+		if k.start <= frame and frame <= k.end:
+			return k
+	return null
+
+
+## Sprite::GetFirstVisibleChild in the children's order (Sprite+0xe8; the instance order of the scene).
+func first_child_in_order() -> SpriteClock:
+	for k in kids:
+		if k.start <= frame and frame <= k.end:
+			return k
+	return null
+
+
+## DoGotoAndStop: to a label's frame (min with the last frame), stopped; nothing when the label is missing.
+func goto_and_stop(s: SceneFile, label: String) -> void:
+	var f := s.label_frame(def_name, label)
+	if f < 0:
+		return
+	hold(f)
+
+
+## DoLastVisibleChildPlayOnce on this node: frame 0, time 0, playing once.
+func play_once() -> void:
+	once = true
+	done = false
+	frame = 0
+	playing = true
+	time = 0.0
+
+
+## DoPlay: playing (looping); a clip that was done starts over.
+func do_play() -> void:
+	playing = true
+	once = false
+	if done:
+		done = false
+		frame = 0
+		time = 0.0
+
+
+## DoGotoAndPlay(f): frame f (clamped to 0..last), playing, looping.
+func goto_and_play(f: int) -> void:
+	f = clampi(f, 0, last)
+	once = false
+	frame = f
+	playing = true
+	time = F32.mul(float(f), dur)
+
+
+## Every node of the tree named `n` (instance names), depth first.
+func find_all(n: String, out: Array = []) -> Array:
+	for k in kids:
+		if k.name == n:
+			out.append(k)
+		k.find_all(n, out)
+	return out
+
+
+## The node and its whole subtree (Sprite::TransformChildByNameRecursive with an item's function: SpriteSetVisible
+## reaches every node under the named one).
+func set_visible_tree(v: bool) -> void:
+	visible = v
+	for k in kids:
+		k.set_visible_tree(v)
+
+
+## AbstractMenuItem::SpriteSetPosition: every node named `n` gets local position p (its keys still add to it).
+func set_pos_all(n: String, p: Vector2) -> void:
+	for k in find_all(n):
+		k.pos = p
