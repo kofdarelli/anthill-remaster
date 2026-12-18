@@ -40,6 +40,9 @@ var score: int = 0
 ## them are out of the hive now. The hive sends one out when fewer are out than owned.
 var owned: Dictionary = {}
 var out: Dictionary = {}
+## The tutorial's CenterCamera trigger, for the camera ({"Position": marker, "Zoom": z}); {} = none.
+var center_camera_request: Dictionary = {}
+var enabled_types: Dictionary = {}  # EnableUnitType triggers taken
 ## The tutorial step the level is in ("" without a tutorial), fed by the tutorial system or the replay.
 ## Simulator-level events of the current update, for the replay logs (same names as the oracle's log).
 var events: Array = []
@@ -73,6 +76,17 @@ func load_level() -> void:
 		var n := int(level.xml.value(k[1], "0"))
 		if n > 0:
 			owned[k[0]] = n
+	tutorial.load(level.xml.child("Tutorial"), Simulator.load_text("en"))
+	tutorial.start()
+
+
+## data/text/<lang>.json (tools/convert_text.py): text key -> text.
+static func load_text(lang: String) -> Dictionary:
+	var f := FileAccess.open(LevelData.data_dir().path_join("text/%s.json" % lang), FileAccess.READ)
+	if f == null:
+		push_error("no text table data/text/%s.json (run tools/convert_text.py)" % lang)
+		return {}
+	return JSON.parse_string(f.get_as_text())
 
 
 func update() -> void:
@@ -84,6 +98,16 @@ func update() -> void:
 	# Simulator::AllWavesDone (SpawnSystem::GetTotalTimeLeft <= 0, not in Infinity mode), checked at the start
 	# of the update: from then on the update runs with dt = 0 and ends with the tutorial signal "wavesDone"
 	# (oracle, level 0: every creep stands still from row 10477 on). The won screen follows from it.
+	# World::Update runs the tutorial first, with the frame's time (0 while the start overlay holds the game)
+	tutorial.update(0.0 if update_count < HOLD_UPDATES else DT)
+	# Trigger flags are used up in the same frame: CenterCamera by World::Update (the camera), EnableUnitType
+	# by Simulator::Update
+	var cc := tutorial.take_flag("CenterCamera")
+	if not cc.is_empty():
+		center_camera_request = cc.data
+	var eu := tutorial.take_flag("EnableUnitType")
+	if not eu.is_empty():
+		enabled_types[String(eu.data.get("Type", ""))] = true
 	var waves_done := all_waves_done()
 	if waves_done:
 		dt = 0.0
@@ -545,10 +569,11 @@ func snapshot(frame: int) -> Dictionary:
 ## A simulator-level command from the replay's command layer (see tests/replay_play.gd).
 func command(c: Array) -> void:
 	match String(c[0]):
-		"tut":
-			tutorial.step = String(c[1])
-		"flags":
-			tutorial.flags = c[1]
+		"input":
+			tutorial.input(String(c[1]))  # a signal the input layer sends (scrolled, zoomed, trail_menu_shown, ...)
+		"next":
+			if tutorial.next_enabled():
+				tutorial.on_next_pressed()
 		"ConstructTrail":
 			var pts: Array = []
 			for p in c[3]:
@@ -563,7 +588,7 @@ func command(c: Array) -> void:
 		"ClearSelectedTrail":
 			trail_sim.clear_selected_trail()
 		"SelectTrail":
-			trail_sim.selected_trail = int(c[2])  # the trail menu's buttons' ids come as "ids"
+			trail_sim.select_trail(int(c[2]))  # the trail menu's buttons' ids come as "ids"
 		"ids":
 			for i in int(c[1]):
 				new_id()  # entities of the interface (trail menu buttons, markers) take ids too

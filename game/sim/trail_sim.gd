@@ -169,7 +169,17 @@ func cancel_creep_trail(id: int) -> void:
 	clear_selected_trail()
 
 
-## TrailSimulator::ClearSelectedTrail (the selection marker is the drawing side's).
+## TrailSimulator::ClearSelectedTrail (the selection marker is the drawing side's): only a selected trail
+## signals "trail_deselected".
 func clear_selected_trail() -> void:
+	if selected_trail == 0:
+		return
 	selected_trail = 0
 	sim.signal_tutorial("trail_deselected")
+
+
+## TrailSimulator::SelectTrail: the previous selection is cleared first.
+func select_trail(id: int) -> void:
+	clear_selected_trail()
+	selected_trail = id
+	sim.signal_tutorial("trail_selected")

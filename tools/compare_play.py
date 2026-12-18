@@ -5,7 +5,8 @@ random draws around it.
     python -I tools/compare_play.py level0 [--tol 0.001] [--context 3] [--from N]
 
 Checked on every frame: the randomizer state, the creeps (id, type, position, rotation, hp, max hp, radius),
-the hive and resources (id, position), food and score. Positions are compared to `tol` (the oracle rounds to
+the hive and resources (id, position), food and score, and (unless --no-tut) the tutorial: step, active flags
+with their End timers, waiting flags with their Start timers, step clock, typed characters. Positions are compared to `tol` (the oracle rounds to
 3 decimals, rotations to 4).
 """
 import json, sys
@@ -15,6 +16,7 @@ ROOT = Path(__file__).resolve().parent.parent
 level = sys.argv[1] if len(sys.argv) > 1 and not sys.argv[1].startswith("--") else "level0"
 opt = lambda k, d: type(d)(sys.argv[sys.argv.index(k) + 1]) if k in sys.argv else d
 tol, ctx, start = opt("--tol", 0.001), opt("--context", 3), opt("--from", 0)
+check_tut = "--no-tut" not in sys.argv
 
 
 def rows(p):
@@ -52,6 +54,13 @@ def diff_row(a, b):
     for k in ("res", "score"):
         if k in b and a.get(k) != b.get(k):
             why.append(f"{k}: oracle {a.get(k)} port {b.get(k)}")
+    if check_tut and "tsys" in b:
+        ta, tb = a.get("tsys") or [0.0, 0.0, 0, 0, []], b["tsys"]
+        fa = [[n, round(t, 4)] for n, t in a.get("flags", [])]; fb = [[n, round(t, 4)] for n, t in b.get("flags", [])]
+        pa = [[x[0], round(x[1], 4)] for x in ta[4]]; pb = [[x[0], round(x[1], 4)] for x in tb[4]]
+        if a.get("tut") != b.get("tut") or fa != fb or pa != pb or [round(x, 4) for x in ta[:2]] != [round(x, 4) for x in tb[:2]] or ta[2:4] != tb[2:4]:
+            why.append(f"tutorial: oracle {a.get('tut')!r} {fa} {[round(x, 4) for x in ta[:2]] + ta[2:4]} {pa}")
+            why.append(f"          port   {b.get('tut')!r} {fb} {[round(x, 4) for x in tb[:2]] + tb[2:4]} {pb}")
     return why
 
 

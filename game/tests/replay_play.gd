@@ -34,10 +34,6 @@ func _init() -> void:
 	rng.set_state(int(rs.z), int(rs.w))
 	var sim := Simulator.new(level, rng)
 	sim.load_level()
-	# the tutorial starts with the level: its first step and flags are already there for the load-frame update
-	for c in feed.get(0, []):
-		if c[0] in ["tut", "flags"]:
-			sim.command(c)
 	sim.update()  # the load-frame update; play.py's frame 0 is the state after it
 	var out_dir := root.path_join("build/port")
 	DirAccess.make_dir_recursive_absolute(out_dir)
@@ -52,6 +48,7 @@ func _init() -> void:
 		row.erase("t")
 		row.f = i
 		row.ev = sim.events.duplicate()
+		row.merge(sim.tutorial.snapshot(), true)
 		f.store_line(JSON.stringify(row))
 	f.close()
 	print("replay_play %s (%s): %d frames, %d creeps made, %d random draws" % [level_name, mode, frames, sim.next_id, rng.draws])
@@ -60,7 +57,8 @@ func _init() -> void:
 
 ## The oracle's simulator-level calls, by frame: {frame: [command, ...], "frames": n}. A command is the event
 ## array as the oracle logged it (["ConstructTrail", kind, hive id, points], ["TryBuyAnt", kind], ...), plus
-## ["tut", step] when the tutorial step the oracle shows changes.
+## the tutorial's inputs from the player: ["next"] for a tap released on the message's next button, and
+## ["input", signal] for the signals the input layer sends (scrolled, zoomed, trail_menu_shown, ...).
 func _read_commands(path: String) -> Dictionary:
 	var out := {}
 	var fa := FileAccess.open(path, FileAccess.READ)
@@ -68,8 +66,7 @@ func _read_commands(path: String) -> Dictionary:
 		push_error("no oracle replay log at " + path)
 		return out
 	var n := 0
-	var tut := ""
-	var flags: Array = []
+	const INPUT_SIGNALS := ["scrolled", "zoomed", "trail_menu_shown", "trail_menu_done"]
 	const TAKE := ["ConstructTrail", "TryBuyAnt", "CancelCreepTrail", "CancelBuildTrail", "SelectTrail", "ClearSelectedTrail"]
 	while not fa.eof_reached():
 		var line := fa.get_line()
@@ -78,15 +75,6 @@ func _read_commands(path: String) -> Dictionary:
 		var r: Dictionary = JSON.parse_string(line)
 		var fr := int(r.f)
 		var cmds: Array = []
-		if String(r.get("tut", "")) != tut:
-			tut = String(r.tut)
-			cmds.append(["tut", tut])
-		var fl: Array = []
-		for x in r.get("flags", []):
-			fl.append(String(x[0]))
-		if fl != flags:
-			flags = fl
-			cmds.append(["flags", fl])
 		var ids := 0
 		var prev := ""
 		for e in r.ev:
@@ -94,6 +82,8 @@ func _read_commands(path: String) -> Dictionary:
 				ids += 1  # an Interface (trail menu button, selection marker): only its id matters here
 			elif e[0] == "ClearSelectedTrail" and prev == "Signal" and cmds.size() > 0 and cmds[-1][0] == "CancelCreepTrail":
 				pass  # CancelCreepTrail's own ClearSelectedTrail
+			elif e[0] == "ClearSelectedTrail" and prev == "SelectTrail":
+				pass  # SelectTrail's own ClearSelectedTrail
 			elif e[0] == "CancelBuildTrail" and prev == "StartTrail":
 				pass  # StartTrail's own cancel; the port's PostUpdate does that part
 			elif e[0] == "ConstructTrail":
@@ -106,6 +96,10 @@ func _read_commands(path: String) -> Dictionary:
 				cmds.append(["ConstructTrail", e[1], e[2], pts])
 			elif e[0] in TAKE:
 				cmds.append(e)
+			elif e[0] == "Signal" and String(e[1]) in INPUT_SIGNALS:
+				cmds.append(["input", e[1]])
+			elif e[0] == "touch" and e[1] == "Ended" and e[2].size() == 1 and Vector2(e[2][0][0], e[2][0][1]).distance_to(Vector2(473, 52)) < 1.0:
+				cmds.append(["next"])
 			prev = String(e[0])
 		if ids > 0:
 			cmds.append(["ids", ids])
