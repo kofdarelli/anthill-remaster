@@ -1,6 +1,7 @@
 extends SceneTree
 ## Pictures of PC play in the real game window (main.gd with Pc on, default settings, nothing saved): the options menu
-## (its original page, Picture, Keys, Keys scrolled to the bindings, the Reset box), the controls guide, a level with
+## (its original page, Picture, Keys, Keys scrolled to the bindings, the Reset box, with the keyboard's highlight on Yes
+## and the pointer over No), the controls guide (and with the pointer over Change keys), the best scores' two pages, a level with
 ## the toolbar's key hints and the trail pop-up's. Needs a window (not --headless).
 ##   ANTHILL_HD=1 ANTHILL_WIDE=1 godot --audio-driver Dummy [--screen 1] --path game -s ../tools/pc/shots.gd -- boot OUT W H
 ## Writes OUT/<W>x<H>_<name>.png.
@@ -31,6 +32,9 @@ func _initialize() -> void:
 	if main.save == null:
 		main._ready()
 	main.set_physics_process(false)
+	# only this script's events: the real pointer over the window would move the hover look (Pc.pointer)
+	main.set_process_unhandled_input(false)
+	main.set_process_input(false)
 	main.save.persist = false
 	main.save.unlocked = {"level0": true}
 	main.save.best = {}
@@ -124,6 +128,11 @@ func _run() -> void:
 	tap(o._tab_box(2).get_center())
 	await step(3)
 	await shot("options_keys")
+	o.row = 2  # the keyboard's highlight on Controls guide's Show
+	o._keyboard = true
+	await step(2)
+	await shot("options_keys_focus")
+	o._keyboard = false
 	o.wheel(4)
 	o.row = 6
 	o.slot = 0
@@ -142,12 +151,32 @@ func _run() -> void:
 	tap(main.flow.current.menu.item_box("button_resetprogress").get_center())
 	await step(40)
 	await shot("options_reset")
+	key(KEY_RIGHT)  # the keyboard's highlight on Yes, the pointer over No
+	Pc.pointer = o.confirm.button_box("button_dontrate").get_center()
+	await step(2)
+	await shot("options_reset_focus")
+	Pc.pointer = Vector2(-1e9, -1e9)
 	o._confirm_done(false)
 	await step(2)
 	# the controls guide (as the first Play shows it)
 	main.flow.show_controls_guide()
 	await _wait_menu("menu_rate")
 	await shot("controls_guide")
+	var g: MenuScreen = main.flow.current
+	Pc.pointer = g.button_box("button_dontrate").get_center()  # the pointer over Change keys
+	await step(2)
+	await shot("controls_guide_hover")
+	Pc.pointer = Vector2(-1e9, -1e9)
+	# the best scores with two pages, the second shown (Next pressed)
+	for lv in Campaign.get_campaign().order().slice(0, 9):
+		main.save.best[lv] = 1000 + lv.length() * 37
+	main.flow.transition_to(ExtraScreens.best_scores(main.flow, main.flow._start_main_menu), 1)
+	await _wait_menu("menu_rate")
+	await shot("best_scores")
+	tap(main.flow.current.button_box("button_rate").get_center())
+	await step(3)
+	await shot("best_scores_2")
+	main.save.best = {}
 	# a level: the toolbar's key hints, then the trail pop-up's
 	main._start_level("level11")
 	await step(700)

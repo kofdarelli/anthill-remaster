@@ -28,7 +28,7 @@ static func targets(menus: Array) -> Array:
 					continue
 				if ms.menu.item_state(b) == null:
 					continue
-				var box := ms.menu.item_box(b)
+				var box := ms.button_box(b)
 				if box.size.x <= 0.0 or box.size.y <= 0.0:
 					continue
 				out.append({"menu": ms, "name": b, "box": box})
@@ -111,6 +111,9 @@ static func activate_point(menus: Array) -> Variant:
 ## Esc / Backspace: the centre of the screen's back button, or null.
 static func back_point(menus: Array) -> Variant:
 	var ts := targets(menus)
+	for t in ts:
+		if t.menu is MenuScreen and t.menu.back_item == t.name:
+			return t.box.get_center()
 	for n in BACK:
 		for t in ts:
 			if t.name == n:

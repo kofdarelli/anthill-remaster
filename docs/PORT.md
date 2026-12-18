@@ -864,7 +864,24 @@ and the PC settings stay). The oracle has no stand-in for the native box, so it 
   The original's page is unchanged (the draw lists above are taken with `Pc.on` false).
 - *The main menu's Exit* (the store builds' hidden "Return to Games Menu") is shown and quits.
 - *The controls guide* (`ControlsGuide`, the `menu_rate` dialog with General Hardass's close-up): shown once before the
-  first Play, again from Options > Keys; it names the current keys.
+  first Play, again from Options > Keys; it names the current keys as a two-column list (what, then how), the general
+  right of it, Change keys and Got it as round buttons in the panel's bottom corners (the dialog's own Back is hidden:
+  Got it is the way back, and Esc presses it, `MenuScreen.back_item`).
+- *Round buttons* (`RoundButton`) wherever a PC page or the port's own dialogs had a plain-text choice: put together
+  from the original's pieces, no new art. The menus' glass buttons with painted icons in the menus' round-button layout
+  (`button_mainmenu`: `menubutton_shadow_gfx` under, `button_active_gfx` ring over while active): Change keys with the
+  main menu's Options icon (`menubutton_options_gfx`), the Reset box's No with the main menu's Exit cross
+  (`menubutton_exit_gfx`). The in-game empty glass (`Sprites/ingame.bin` `button_gfx`) with an in-game yellow glyph, as
+  `trailbutton_cancel` puts `icon_cancel_gfx` in it: Got it and Yes with `button_yes`'s tick (`button_check_gfx`), the
+  best scores' Next with the won menu's Continue glyph and Previous with it mirrored, the Keys page's Show with the
+  Continue glyph and Defaults with Play Again's. Labels: the menus' button lettering (`white_menu_medium`, as Back),
+  the Keys rows' in their own `map_medium`. Looks: under the pointer the white ring at 0.7 and the bubble 4 % larger
+  (`Pc.pointer`, set by the mouse's motion), the keyboard's highlight the ring at full strength (in place of the gold
+  label), pressed the ring and the bubble 8 % larger, disabled dimmed. The bubble and its label are one input box
+  (`MenuScreen.button_box`, which `own_input` and `MenuNav` use), so a click on the label presses it too.
+- *The Reset progress box*: the message centred under the Reset button's own skull (`button_resetprogress_gfx`), No and
+  Yes in the bottom corners; Esc and Enter with nothing chosen are No, the arrows choose.
+- *Best scores*: seven rows to a page (the page buttons stand in the panel's bottom corners).
 - *Input* (`main.gd`, `PcGame`, `MenuNav`), every action ending in what a finger or the original's own button does:
   camera keys (W A S D, arrows), right or middle drag, Shift+wheel and the horizontal wheel, the touchpad's pan and
   pinch, + / - and the wheel about the pointer, optional edge scrolling: `Camera.apply_translation_delta` and the
@@ -894,13 +911,18 @@ and the PC settings stay). The oracle has no stand-in for the native box, so it 
 boot 83 of 84 (frame 700 is a level frame the boot script does not reach; it was so before), `tools/check_wide.sh` MATCH
 at all four sizes, `boot_options` 11 of 11. `tests/chain.gd` runs a second game with `Pc.on`: a key ends the logos,
 Options opens from the main menu with its Picture and Keys pages (every action listed), a click on a key and Q rebinds
-it, a taken key swaps, Esc goes back, key 1 buys as a tap on the worker button does (same food, updates and creeps; a
+it, a taken key swaps; Keys > Show opens the controls guide; the guide's Got it and Change keys answer a click on the
+bubble and on the label, show the pressed look while held, Enter presses the highlighted one (Got it first), Left moves
+the highlight to Change keys, Esc is Got it; the Reset box's No and Yes answer clicks (No keeps the progress, a click on
+Yes' label resets), Esc and Enter with nothing chosen are No, Right then Enter is Yes; Esc goes back, key 1 buys as a tap on the worker button does (same food, updates and creeps; a
 rebound key too), level 0's tutorial passes its scroll step with the camera keys and right-drag and its zoom step with
 the wheel (Enter for Next), Esc pauses, Enter continues, P pauses and P continues: 0 fails.
 Pictures (1920 x 1080, HD, widescreen, `tools/pc/shots.gd`): `build/shots/options/` - `oracle_500.png` (the original's
 options menu, oracle draw list), `1920x1080_options_game.png` (the port's), `_options_game_focus`, `_options_picture`,
-`_options_keys`, `_options_keys_bindings`, `_options_keys_end` (a slot waiting for a key), `_options_reset`,
-`_controls_guide`, `_level_hints`, `_popup_hints`, `_main_menu`.
+`_options_keys`, `_options_keys_focus` (Show highlighted), `_options_keys_bindings`, `_options_keys_end` (a slot waiting
+for a key), `_options_reset`, `_options_reset_focus` (Yes highlighted, the pointer over No), `_controls_guide`,
+`_controls_guide_hover` (the pointer over Change keys), `_best_scores`, `_best_scores_2` (the second page: Next
+disabled), `_level_hints`, `_popup_hints`, `_main_menu`.
 
 ## Not ported yet
 

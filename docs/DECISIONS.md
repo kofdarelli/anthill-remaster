@@ -165,6 +165,13 @@ The converter now reads element names the same way. Not a bug for the player; no
 - **The main menu's Exit** (hidden in the store builds) quits the game on the PC.
 - **The controls guide** is the game's dialog with General Hardass, shown once before the first Play and from
   Options > Keys, rather than a tutorial step (a new step would change the tutorial's state machine).
+- **Choices are round buttons, not text** (owner, 2026-12-19: "make Got it and Change keys real buttons"). The rate
+  dialog's own choice art (a star and a no-entry sign) does not fit these choices, so each is a round button put
+  together from the original's pieces: the menus' glass icons where one fits (Options for Change keys, Exit's cross for
+  No) and otherwise the in-game empty glass with an in-game glyph (the Yes button's tick, the won menu's Continue and
+  Play Again arrows), in the original's layouts for those pieces. Placed in the panel's bottom corners, as the won menu
+  places Play Again and Continue. The guide drops the dialog's Back (Got it does the same); hover is a PC addition
+  (the ring at 0.7), the keyboard's highlight is the original's active look instead of the gold label.
 
 ## Deliberate deviations from the original (bug fixes)
 

@@ -169,6 +169,102 @@ func _win(p: Vector2) -> Vector2:
 	return Wide.to_window(p, main.get_viewport().get_visible_rect().size)
 
 
+## A left click (down, up) at a screen point, as the window's mouse gives it.
+func click(p: Vector2) -> void:
+	mouse(MOUSE_BUTTON_LEFT, p, true)
+	run(1)
+	mouse(MOUSE_BUTTON_LEFT, p, false)
+	run(3)
+
+
+## The dialogs' round buttons (RoundButton): the controls guide's Change keys and Got it, the Reset box's Yes and No,
+## each by a click (on the bubble, and on the label) and by the keyboard (the arrows, Enter, Esc).
+func _dialog_checks() -> void:
+	var o: OptionsScreen = main.flow.options
+	o.scroll = 0
+	click(o._row_box(2).get_center())  # the Keys page's Controls guide > Show
+	run(90)
+	var shown: MenuScreen = main.flow.current
+	check("Keys > Show opens the controls guide", shown != null and shown.name == "menu_rate"
+		and shown.labels.label_title[1] == "Controls")
+	var hit := [""]
+	var guide := func() -> MenuScreen:
+		hit[0] = ""
+		var g := ControlsGuide.make(main.flow, func() -> void: hit[0] = "got it", func() -> void: hit[0] = "change keys")
+		main.flow.transition_to(g, 1)
+		run(90)
+		return g
+	var g: MenuScreen = guide.call()
+	check("guide: Got it and Change keys are round buttons with their own boxes",
+		g.buttons.button_rate.has("box_fn") and g.buttons.button_dontrate.has("box_fn")
+		and not g.labels.has("label_rate") and g.button_box("button_rate").size.x > 40.0)
+	click(g.button_box("button_rate").get_center())
+	check("guide: a click on Got it", hit[0] == "got it")
+	g = guide.call()
+	var kb := g.button_box("button_dontrate")
+	click(Vector2(kb.end.x - 6.0, kb.get_center().y))  # on its label
+	check("guide: a click on Change keys' label", hit[0] == "change keys")
+	g = guide.call()
+	mouse(MOUSE_BUTTON_LEFT, g.button_box("button_rate").get_center(), true)
+	run(1)
+	check("guide: Got it pressed while held", RoundButton.state_of(g, "button_rate", null) == "pressed")
+	mouse(MOUSE_BUTTON_LEFT, g.button_box("button_rate").get_center(), false)
+	run(3)
+	g = guide.call()
+	key(KEY_ENTER)
+	run(5)
+	check("guide: Enter presses Got it (the highlight starts there)", hit[0] == "got it")
+	g = guide.call()
+	key(KEY_LEFT)
+	run(1)
+	check("guide: Left moves the highlight to Change keys", g.focus == "button_dontrate"
+		and RoundButton.state_of(g, "button_dontrate", null) == "active")
+	key(KEY_ENTER)
+	run(5)
+	check("guide: Enter presses Change keys", hit[0] == "change keys")
+	g = guide.call()
+	key(KEY_ESCAPE)
+	run(5)
+	check("guide: Esc is Got it", hit[0] == "got it")
+	# the Reset progress box
+	main.flow.start_options_menu(0)
+	run(120)
+	o = main.flow.options
+	var progress := func() -> void:
+		main.save.unlocked = {"level0": true, "level1": true}
+	var kept := func() -> bool: return main.save.unlocked.has("level1")
+	var open_reset := func() -> MenuScreen:
+		progress.call()
+		click(o.screen.menu.item_box("button_resetprogress").get_center())
+		run(2)
+		return o.confirm
+	var c: MenuScreen = open_reset.call()
+	check("Reset progress opens its box with round Yes / No", c != null and c.buttons.button_rate.has("box_fn"))
+	click(c.button_box("button_dontrate").get_center())
+	check("reset: a click on No closes it, progress kept", o.confirm == null and kept.call())
+	c = open_reset.call()
+	var yb := c.button_box("button_rate")
+	click(Vector2(yb.position.x + 6.0, yb.get_center().y))  # on its label
+	check("reset: a click on Yes' label resets", o.confirm == null and not kept.call())
+	c = open_reset.call()
+	key(KEY_ESCAPE)
+	run(5)
+	check("reset: Esc is No", o.confirm == null and kept.call())
+	c = open_reset.call()
+	key(KEY_ENTER)
+	run(5)
+	check("reset: Enter with no choice made is No", o.confirm == null and kept.call())
+	c = open_reset.call()
+	key(KEY_RIGHT)
+	run(1)
+	check("reset: Right highlights Yes", c.focus == "button_rate" and RoundButton.state_of(c, "button_rate", null) == "active")
+	key(KEY_ENTER)
+	run(5)
+	check("reset: Enter on Yes resets", o.confirm == null and not kept.call())
+	main.save.unlocked = {"level0": true}
+	o.show_page(2)
+
+
 func mouse(button: MouseButton, p: Vector2, pressed: bool, shift := false) -> void:
 	var e := InputEventMouseButton.new()
 	e.button_index = button
@@ -253,6 +349,7 @@ func _pc_checks() -> void:
 	check("a taken key swaps (cam_up gets Q)", int(Pc.keys.unit1[0].k) == KEY_W and int(Pc.keys.cam_up[0].k) == KEY_Q)
 	Pc.reset_keys()
 	check("reset keys", int(Pc.keys.unit1[0].k) == KEY_1 and int(Pc.keys.cam_up[0].k) == KEY_W)
+	_dialog_checks()
 	# a rebound key works in the game: unit1 on Q buys as 1 did (below, after the comparison)
 	key(KEY_ESCAPE)
 	run(120)

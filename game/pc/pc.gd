@@ -22,6 +22,9 @@ static var s := {}  # the settings (defaults merged with the file)
 static var keys := {}  # action -> [binding or null, binding or null]; a binding: {"k": physical keycode, "alt", "ctrl", "shift"}
 static var _loaded := false
 static var fake_held := {}  # tests: actions held as if their key were down (the test has no real keyboard)
+## The mouse pointer in screen units (main.gd, PC play): the round buttons' hover look (RoundButton); far away when
+## the pointer is not over the window.
+static var pointer := Vector2(-1e9, -1e9)
 static var listeners: Array[Callable] = []  # told after a setting changed (the window, the painter)
 
 

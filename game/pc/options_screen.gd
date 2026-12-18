@@ -234,6 +234,32 @@ func _reset_pressed() -> void:
 	m.button("button_rate", _confirm_done.bind(true))
 	m.button("button_mainmenu", _confirm_done.bind(false))
 	m.hide("button_mainmenu")
+	m.back_item = "button_dontrate"
+	# the message centred under the Reset progress button's own picture (button_resetprogress_gfx), between the title
+	# and the two buttons, so the box is not a block of text in one corner
+	var msg: Array = m.labels.label_rate_text
+	m.labels.erase("label_rate_text")
+	m.post_draw = func(vis: Visualizer) -> void:
+		var st: Variant = m.menu.item_state("label_rate_text")
+		if st == null or not m.menu.switch.visible:
+			return
+		var p := m.menu.item_box("panel_rate")
+		var q := []
+		RoundButton._fit(q, "m", "button_resetprogress_gfx", Vector2(p.get_center().x, p.position.y + 78.0), 44.0, st.color)
+		vis._begin(Visualizer.IDENTITY, "AbstractMenu::Draw")
+		vis._quads(q, MenuScreen.SCREEN2)
+		vis._label_at(Rect2(p.position.x + 30.0, p.position.y + 104.0, p.size.x - 60.0, 70.0), BmFont.get_font(msg[0]),
+			msg[1], 0, st.color, MenuScreen.SCREEN2)
+	# No and Yes as round buttons in the panel's bottom corners (RoundButton): No with the menus' Exit icon (the
+	# yellow cross), Yes with the in-game Yes button's tick
+	RoundButton.attach(m, {
+		"button_dontrate": RoundButton.make("menu", "menubutton_exit_gfx", flow.t("menu_options_reset_button_no")),
+		"button_rate": RoundButton.make("glyph", "button_check_gfx", flow.t("menu_options_reset_button_yes"), true),
+	}, func() -> Dictionary:
+		var p := m.menu.item_box("panel_rate")
+		return {"button_dontrate": p.position + Vector2(26.0, p.size.y - 26.0),
+			"button_rate": p.position + Vector2(p.size.x - 26.0, p.size.y - 26.0)})
+	_confirm_focus = "button_dontrate"
 	m.start_intro()
 	confirm = m
 
@@ -310,11 +336,11 @@ func _draw_pc(vis: Visualizer) -> void:
 	var small := BmFont.get_font("map_small")
 	var dim := Color(col.r, col.g, col.b, col.a * 0.7)
 	if page == 2:
-		_fit_label(vis, Rect2(o.x + 12.0, o.y + 164.0, 50.0, 16.0), small, "%d-%d of %d" % [scroll + 1, mini(scroll + ROWS, rows.size()), rows.size()], 7, dim)
+		fit_label(vis, Rect2(o.x + 12.0, o.y + 164.0, 50.0, 16.0), small, "%d-%d of %d" % [scroll + 1, mini(scroll + ROWS, rows.size()), rows.size()], 7, dim)
 		var hint := "Press a key now (Esc: cancel)" if not capture.is_empty() else "Click a key to change it, right-click clears it"
-		_fit_label(vis, Rect2(o.x + 66.0, o.y + 164.0, 174.0, 16.0), small, hint, 3, dim)
+		fit_label(vis, Rect2(o.x + 66.0, o.y + 164.0, 174.0, 16.0), small, hint, 3, dim)
 	else:
-		_fit_label(vis, Rect2(o.x + 12.0, o.y + 164.0, 228.0, 16.0), small, "Click a row or its switch, or use the arrow keys and Enter", 0, dim)
+		fit_label(vis, Rect2(o.x + 12.0, o.y + 164.0, 228.0, 16.0), small, "Click a row or its switch, or use the arrow keys and Enter", 0, dim)
 
 
 ## Page 0 with the keyboard: the focused item's label in gold.
@@ -331,6 +357,19 @@ func _draw_page0_focus(vis: Visualizer, col: Color) -> void:
 ##        {"kind": "header", "label"}
 
 var _keyboard := false  # the arrows were used: the focus is shown
+var _btn_down := ""  # the button row a finger is down on (its pressed look)
+var _row_buttons := {}  # a button row's label -> its RoundButton
+
+
+## A button row's round button: Show (the controls guide) with the won menu's Continue glyph, Defaults with its Play
+## Again glyph.
+func _row_button(r: Dictionary) -> RoundButton:
+	if not _row_buttons.has(r.label):
+		var g := "button_playagain_gfx" if r.value == "Defaults" else "button_continue_gfx"
+		var rb := RoundButton.make("glyph", g, String(r.value), false, 0.55)
+		rb.font = "map_medium"
+		_row_buttons[r.label] = rb
+	return _row_buttons[r.label]
 
 
 func _rows() -> Array:
@@ -412,16 +451,29 @@ func _draw_row(vis: Visualizer, r: Dictionary, box: Rect2, col: Color, focused: 
 				elif t == "":
 					t = "-"
 					kc = Color(col.r, col.g, col.b, col.a * 0.4)
-				_fit_label(vis, Rect2(box.position.x + 92.0 + 44.0 * i, box.position.y, 44.0, box.size.y), small, t, 0, kc)
-			_fit_label(vis, Rect2(box.position.x + 180.0, box.position.y, 48.0, box.size.y), small, r.mouse, 0,
+				fit_label(vis, Rect2(box.position.x + 92.0 + 44.0 * i, box.position.y, 44.0, box.size.y), small, t, 0, kc)
+			fit_label(vis, Rect2(box.position.x + 180.0, box.position.y, 48.0, box.size.y), small, r.mouse, 0,
 				Color(col.r, col.g, col.b, col.a * 0.7))
 		"button":
-			vis._label_at(Rect2(box.position.x, box.position.y, 120.0, box.size.y), mid, r.label, 7, fc, MenuScreen.SCREEN2)
-			vis._label_at(Rect2(box.position.x + 120.0, box.position.y, 108.0, box.size.y), mid, "> " + String(r.value), 3, fc, MenuScreen.SCREEN2)
+			vis._label_at(Rect2(box.position.x, box.position.y, 120.0, box.size.y), mid, r.label, 7, c, MenuScreen.SCREEN2)
+			# the action as a small round button at the row's right end (RoundButton): its glyph in the in-game glass,
+			# its name beside it; pressed while a finger is down on the row, ringed for the keyboard and the pointer
+			var rb := _row_button(r)
+			var w := RoundButton.D * rb.size + RoundButton.GAP * rb.size + rb.label_width()
+			rb.centre = Vector2(box.end.x - w + RoundButton.D * rb.size * 0.5, box.get_center().y)
+			var stt := "idle"
+			if _btn_down == r.label:
+				stt = "pressed"
+			elif focused and _keyboard:
+				stt = "active"
+			elif rb.hovered() or (Pc.on and box.has_point(Pc.pointer)):
+				stt = "hover"
+			rb.draw_bubble(q, c, stt)
+			rb.draw_label(vis, c, stt)
 		"choice":
 			vis._label_at(Rect2(box.position.x, box.position.y, 100.0, box.size.y), mid, r.label, 7, fc, MenuScreen.SCREEN2)
 			var vals: Array = r.values
-			_fit_label(vis, Rect2(box.position.x + 100.0, box.position.y, 58.0, box.size.y), small, String(vals[r.index]), 3, fc)
+			fit_label(vis, Rect2(box.position.x + 100.0, box.position.y, 58.0, box.size.y), small, String(vals[r.index]), 3, fc)
 			# the switch: the options menu's slider track and soldier chip, smaller; the chip at the value's notch
 			var tr := _track_rect(box)
 			var t := float(r.index) / float(maxi(vals.size() - 1, 1))
@@ -436,7 +488,7 @@ func _track_rect(box: Rect2) -> Rect2:
 
 ## A label on one line, shrunk to fit its box when it is wider (long key names, the hints): laid out in a box wide
 ## enough not to wrap, then scaled about its centre, which is put where the alignment (0 centre, 3 right, 7 left) wants.
-func _fit_label(vis: Visualizer, box: Rect2, font: BmFont, t: String, align: int, c: Color) -> void:
+static func fit_label(vis: Visualizer, box: Rect2, font: BmFont, t: String, align: int, c: Color) -> void:
 	var w := font.text_width(t)
 	var sc := minf(1.0, (box.size.x - 2.0) / w) if w > 0.0 else 1.0
 	var half := w * sc * 0.5
@@ -492,6 +544,11 @@ func _rows_input(gi: Dictionary) -> void:
 	var rows := _rows()
 	if gi.down and gi.began:
 		_drag = -1
+		_btn_down = ""
+		for i in ROWS:
+			var k := scroll + i
+			if k < rows.size() and rows[k].kind == "button" and _row_box(i).has_point(gi.down_pos):
+				_btn_down = rows[k].label
 		for i in ROWS:
 			var k := scroll + i
 			if k < rows.size() and rows[k].kind == "choice" and _track_rect(_row_box(i)).grow(6.0).has_point(gi.down_pos):
@@ -509,6 +566,7 @@ func _rows_input(gi: Dictionary) -> void:
 		return
 	if gi.up:
 		_drag = -1
+		_btn_down = ""
 	if not gi.tap:
 		return
 	for i in ROWS:

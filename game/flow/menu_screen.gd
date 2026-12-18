@@ -41,6 +41,9 @@ var paused_by_transition := true  # AbstractMenu::Update returns while the Syste
 var focus := ""
 ## PC play: the screen's own keyboard handling (OptionsScreen); (action) -> true when it used the key.
 var on_key: Callable
+## PC play: the button Esc / Backspace tap when the screen has no Back of its own (the controls guide's Got it, the
+## Reset box's No); "" for the usual back buttons (MenuNav.BACK).
+var back_item := ""
 
 
 static func make(s: SceneFile, def: String, label_order: Array) -> MenuScreen:
@@ -136,7 +139,7 @@ func own_input(gi: Dictionary) -> bool:
 		var st: Dictionary = buttons[b]
 		if st.get("hidden", false):
 			continue
-		var box := menu.item_box(b)
+		var box := button_box(b)
 		st.points = [box.position, Vector2(box.end.x, box.position.y), box.end, Vector2(box.position.x, box.end.y)]
 		st.visible = menu.switch.visible and menu.item_state(b) != null
 		var was: bool = st.pressed
@@ -147,6 +150,15 @@ func own_input(gi: Dictionary) -> bool:
 			actions[b].call()
 		used = used or r[0]
 	return used
+
+
+## The area a button takes input on: its item's box, or the box of the round button drawn for it (RoundButton,
+## "box_fn": a dialog choice that is a button only on the PC).
+func button_box(b: String) -> Rect2:
+	var st: Dictionary = buttons.get(b, {})
+	if st.has("box_fn"):
+		return st.box_fn.call()
+	return menu.item_box(b)
 
 
 ## Whether a label item is drawn: in its parents' frame ranges and not hidden by SpriteSetVisible.
@@ -200,6 +212,8 @@ func draw(vis: Visualizer) -> void:
 ## PC play: the keyboard's button's label again in gold, over its own (only while the arrow keys point at it; buttons
 ## whose "active" look is their label alone, as the dialogs' choices, show it so).
 func _draw_focus(vis: Visualizer) -> void:
+	if buttons.has(focus) and buttons[focus].has("box_fn"):
+		return  # a round button shows the highlight in its own art (RoundButton)
 	var item := "label_" + focus.trim_prefix("button_")
 	if not labels.has(item) or not menu.switch.visible:
 		return

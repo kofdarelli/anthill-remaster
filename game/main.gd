@@ -318,6 +318,7 @@ func _pc_input(e: InputEvent) -> bool:
 		var p := _screen(mm.position)
 		pcg.mouse_screen = p
 		pcg.mouse_in = true
+		Pc.pointer = p
 		if down:
 			pcg.left_move(p)
 		if not _drag.is_empty():
