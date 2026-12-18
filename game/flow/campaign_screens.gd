@@ -49,8 +49,7 @@ func _init(f: GameFlow) -> void:
 	control = MenuScreen.make(s, "menu_campaigncontroller", CONTROL_LABELS)
 	control.label("label_upgrades", "white_menu_medium", f.t("menu_campaign_button_upgrades"), 3)
 	control.label("label_mainmenu", "white_menu_medium", f.t("menu_campaign_button_back"), 7)
-	# the upgrades menu is not ported yet: its Buy stars button's replacement, the cheats, stands in (ExtraScreens)
-	control.button("button_upgrades", func() -> void: f.transition_to(ExtraScreens.cheats(f, f._start_campaign_menu), 1))
+	control.button("button_upgrades", f.start_upgrade_menu)
 	control.button("button_mainmenu", _back)
 	screen.on_update = _update
 	screen.on_input = input

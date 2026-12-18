@@ -410,14 +410,18 @@ func _find_resource(c: Dictionary, ant := false) -> int:
 
 
 ## CreepSimulator::FindEnemyToFleeFrom -> Simulator::FindCreepToFleeFrom: a worker turns home from any
-## living enemy creep within its EnemySearchRadius (with "worker_upgrade2" only from those with def+0x10:
-## upgrades are not ported). First in the cell system's order.
+## living enemy creep within its EnemySearchRadius; with "worker_upgrade2" (Courage) only from Scary ones
+## (def+0x10). First in the cell system's order.
 func _find_enemy_to_flee_from(c: Dictionary) -> int:
 	var R: float = c.cd.search_radius
 	var mask := int(c.cd.target_mask)
+	# the flag FindCreepToFleeFrom gets: any enemy, unless a gatherer (def+8 == 1) has the Courage upgrade
+	var any := int(c.cd.owner) != 1 or not "worker_upgrade2" in sim.game.upgrades
 	var cands: Array = []
 	for o in sim.creeps:
 		if o == c or o.fresh or not o.get("alive", true) or o.get("zombie", false) or (int(o.cd.group) & mask) == 0:
+			continue
+		if not any and String(o.def.get("Scary", "false")) != "true":
 			continue
 		var dx := F32.sub(o.pos.x, c.pos.x)
 		var dy := F32.sub(o.pos.y, c.pos.y)
@@ -604,7 +608,7 @@ func _sub_gather_resource(c: Dictionary) -> int:
 ## The outlines come from data/bodies.json "_outlines" (tools/oracle/export_bodies.py); the aphid's is one
 ## point at its centre.
 func sub_creep_position(g: Dictionary, i: int) -> Vector2:
-	var ws := 1.0  # Simulator::GetWorkerStrength without upgrades
+	var ws := float(sim.worker_strength())  # Simulator::GetWorkerStrength
 	var places := int(F32.div(F32.add(F32.add(float(g.weight), -1.0), ws), ws))
 	var t := F32.div(float(i), float(places)) if places > 0 else 0.0
 	var ol: Variant = g.get("outline", null)

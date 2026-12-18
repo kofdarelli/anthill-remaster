@@ -28,6 +28,8 @@ var dur := 0.01666666753590107  # +0x68: 1 / FrameRate (60 in ingame.bin), float
 var kids: Array = []  # SpriteClock per instance of the definition, in the definition's instance order
 var name := ""  # the instance name (+0x134 holds the definition's; menu items are found by instance name)
 var pos: Variant = null  # +0x10/+0x14 set by a menu item (SpriteSetPosition): replaces the instance's position
+var scale: Variant = null  # SpriteSetScale (a Vector2): replaces the instance's scale
+var tint: Variant = null  # SpriteSetColor (a Color): replaces the instance's colour
 var all_kids := false  # +0x6c: update every visible child, in its frame range or not (an AbstractMenu's switch sprite)
 
 
@@ -178,6 +180,15 @@ func find_all(n: String, out: Array = []) -> Array:
 		if k.name == n:
 			out.append(k)
 		k.find_all(n, out)
+	return out
+
+
+## Every node below whose instance name begins with prefix.
+func find_prefix(prefix: String, out: Array = []) -> Array:
+	for k in kids:
+		if k.name.begins_with(prefix):
+			out.append(k)
+		k.find_prefix(prefix, out)
 	return out
 
 

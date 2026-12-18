@@ -17,12 +17,14 @@ var menus: LevelMenus = null
 var frame := 0
 
 
-## The level from its start (its loading overlay, then the game); with_menus: the pause and game over menus.
-static func make(name: String, with_menus := true, text := {}) -> LevelRun:
+## The level from its start (its loading overlay, then the game); with_menus: the pause and game over menus;
+## upgrades: the ones bought (World::InitializeStep1's UpdateOverrides: Upgrades.apply), none in the oracle checks.
+static func make(name: String, with_menus := true, text := {}, upgrades: Array = []) -> LevelRun:
 	var r := LevelRun.new()
 	r.level_name = name
 	r.vis = Visualizer.new()
 	var game := GameData.load_all()
+	Upgrades.apply(game, upgrades)
 	r.level = LevelData.load_level(name, game)
 	var rng := Randomizer.new()
 	var rs: Dictionary = r.level.geo.rand_level_ctor

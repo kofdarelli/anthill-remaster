@@ -59,7 +59,8 @@ func _init() -> void:
 			flow.save.persist = false
 			_boot_title(flow, root, level_name)
 			flow.frame = i + vis.boot_frames
-			flow.return_to_map(real_level, [sim.rng.z, sim.rng.w])
+			flow.save.level_won(real_level, sim.score)  # main.gd's _to_map: the won level's score (stars, units)
+			flow.return_to_map(real_level, [sim.rng.z, sim.rng.w], sim.won)
 			print("frame %d: back to the menus, randomizer %d %d" % [i, sim.rng.z, sim.rng.w])
 			d = flow.step()
 		for c in sim.creeps:

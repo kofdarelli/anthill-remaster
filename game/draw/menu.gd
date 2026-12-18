@@ -54,6 +54,10 @@ static func make(s: SceneFile, def: String, format := "iphone") -> GameMenu:
 		m.root.hold(f)
 		m.switch = m.root.first_child_in_order()
 	m.switch.all_kids = true
+	# SwitchMenuItem::FindMenuItems: a sprite named animation... (no menu item) starts playing, looping
+	# (menu_upgrades' animation_star; oracle level 0 frames 10738, 10740)
+	for n in m.switch.find_prefix("animation"):
+		n.do_play()
 	m.root.update(0.0)
 	m.switch.visible = false  # SwitchMenuItem's constructor: SpriteSetVisible(false) on its own sprite
 	return m

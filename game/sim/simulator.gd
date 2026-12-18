@@ -401,7 +401,7 @@ func attach_creep(c: Dictionary, r: Dictionary) -> void:
 		if g.strength == 0:
 			g.trail = c.trail
 			g.path_pos = c.path_pos
-		g.strength = maxi(g.strength + 1, 0)  # GetWorkerStrength: 1 without upgrades
+		g.strength = maxi(g.strength + worker_strength(), 0)  # GetWorkerStrength: 1, 2 with worker_upgrade1
 		g.target = 0
 		g.carrying = r.id
 		creep_sim._input(c, "subGatherResource")
@@ -484,6 +484,11 @@ func try_buy_ant(kind: String) -> bool:
 	if owned[kind] > 4:
 		signal_tutorial(kind + "_bought")
 	return true
+
+
+## Simulator::GetWorkerStrength: the worker definition's Strength (def+0x70; Backbone doubles it, Upgrades.apply).
+func worker_strength() -> int:
+	return Upgrades.worker_strength_of(game.creeps.get("worker", {}))
 
 
 ## Simulator::CreateCreep

@@ -63,6 +63,8 @@ var _world_age := 0
 var loading_done := false  # the menu world's InitializationQueue
 var _world_load_at := 0
 var campaign: CampaignScreens = null
+var upgrades: UpgradeScreen = null
+var current_territory := -1  # the CurrentTerritory setting: the territory of the level started last
 
 # The level (state 4): started by Menus::StartGame
 var level_name := ""
@@ -374,15 +376,30 @@ func _start_main_menu() -> void:
 	transition_to(m, 1, func() -> void: world_t = Vector2(1, 0))
 
 
-## Menus::StartCampaignMenu: CampaignMenu with its CampaignControlMenu (game/flow/campaign_screens.gd), method 1.
+## Menus::StartCampaignMenu: CampaignMenu with its CampaignControlMenu (game/flow/campaign_screens.gd), method 1;
+## the territory of the level played last (the CurrentTerritory setting, set by StartGame) opens at once, and the
+## setting is cleared.
 func _start_campaign_menu() -> void:
 	campaign = CampaignScreens.new(self)
+	if current_territory >= 0:
+		campaign._open_territory(current_territory)
+		current_territory = -1
 	transition_to(campaign.screen, 1)
+
+
+## Menus::StartUpgradeMenu: UpgradeMenu (game/flow/upgrade_screen.gd), method 1. Its Back is StartCampaignMenu, its
+## Buy stars the shop (Menus::SelectProduct), in the port the cheats, whose Back comes back here.
+func start_upgrade_menu() -> void:
+	upgrades = UpgradeScreen.new(self, _start_campaign_menu,
+		func() -> void: transition_to(ExtraScreens.cheats(self, start_upgrade_menu), 1))
+	# its activation moves the menu world's camera as the main menu's does (oracle: view 1, 0 at 10738)
+	transition_to(upgrades.screen, 1, func() -> void: world_t = Vector2(1, 0))
 
 
 ## Menus::StartGame (from the MapMenu's level button): a System transition to the level.
 func start_game(level: String) -> void:
 	level_name = level
+	current_territory = _territory_of(level)
 	start_transition(func() -> void:
 		state = 4
 		if on_start_level.is_valid():
@@ -392,9 +409,10 @@ func start_game(level: String) -> void:
 ## Back from a level (the System's transition has switched to the menus; it fades in): Menus::StartLoadingMenu, the
 ## boot's LoadingMenu (menu_loader2) while the menu world loads again, drawing from the shared randomizer the level
 ## left (rng_state: z, w; oracle, level 0 won: loading menu at level frame 10680, the menu world's Level 12 updates
-## later, StartPostLoadingMenu at 10734). After it the original opens the upgrades menu (StartUpgradeMenu); that
-## menu is not ported, so the campaign menu comes with the level's territory open.
-func return_to_map(level: String, rng_state: Array = []) -> void:
+## later, StartPostLoadingMenu at 10734). Then Menus::StartPostLoadingMenu: after a won level (the GotoUpgradeScreen
+## setting) the upgrades menu (oracle: made at 10734, drawn from 10735), else the campaign menu with the level's
+## territory open (CurrentTerritory).
+func return_to_map(level: String, rng_state: Array = [], won := false) -> void:
 	state = 1
 	_switched_now = true  # System::UpdateTransition switched in this frame: alpha 1 still (oracle 10682)
 	fade_state = 1
@@ -407,15 +425,15 @@ func return_to_map(level: String, rng_state: Array = []) -> void:
 	loading_done = false
 	world_t = Vector2.ZERO
 	_world_load_at = frame
+	current_territory = _territory_of(level)
 	if rng_state.size() == 2:
 		rng.set_state(int(rng_state[0]), int(rng_state[1]))
-	transition_to(_loading_menu(true, "", _after_return.bind(level)), 0)
+	transition_to(_loading_menu(true, "", start_upgrade_menu if won else _start_campaign_menu), 0)
 
 
-func _after_return(level: String) -> void:
-	campaign = CampaignScreens.new(self)
+func _territory_of(level: String) -> int:
 	var camp := Campaign.get_campaign()
 	for i in camp.territories.size():
 		if level in camp.territories[i].levels:
-			campaign._open_territory(i)
-	transition_to(campaign.screen, 1)
+			return i
+	return -1

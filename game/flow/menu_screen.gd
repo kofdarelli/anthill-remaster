@@ -22,6 +22,12 @@ var order: Array = []  # the LabelMenuItems in the menu's item order
 var labels := {}  # item -> [font, text, SetText alignment]
 var item_draws := {}  # other items drawn in the item walk (PathMenuItem::Draw): item -> Callable(vis)
 var buttons := {}  # ButtonMenuItem -> {points, pressed, disabled, visible}
+var disabled_items := {}  # items set disabled (AbstractMenuItem::SetEnabled(false)): no Draw, no Input
+## labels hidden by SpriteSetVisible only: LabelMenuItem::Draw still lays them out, in colour 0, in the box the
+## hidden sprite was left with (its polygon is no longer updated: oracle, menu_upgrades' locked columns keep the
+## intro's first frame's place, then the idle clip's); item -> that Rect2
+var ghosts := {}
+var ghost_anim := -1  # the switch clip (GameMenu.anim) the ghost boxes were taken in
 var actions := {}  # ButtonMenuItem -> Callable (fired on release)
 var panel := ""  # the PanelMenuItem, if any
 var panel_grow := 0.0  # half its border (PanelMenuItem+0x5c / 2)
@@ -70,12 +76,30 @@ func hide(item: String) -> void:
 		buttons[item].hidden = true
 
 
+## AbstractMenuItem::SetEnabled: the item's sprite shown or hidden with it; a disabled item neither draws (its
+## LabelMenuItem::Draw returns) nor takes input.
+func set_enabled(item: String, v: bool) -> void:
+	menu.set_visible(item, v)
+	if v:
+		disabled_items.erase(item)
+	else:
+		disabled_items[item] = true
+	if buttons.has(item):
+		buttons[item].hidden = not v
+
+
 func start_intro() -> void:
 	menu.start_animation(GameMenu.INTRO)
 
 
 func update(dt: float) -> void:
 	menu.update(dt)
+	if not ghosts.is_empty() and menu.anim != ghost_anim:
+		# the switch now shows another clip, with its own copy of the content: its hidden labels keep the box of
+		# that copy's first update (oracle, menu_upgrades: the intro's first frame to 10752, the idle place from 10760)
+		ghost_anim = menu.anim
+		for it in ghosts:
+			ghosts[it] = menu.item_box(it)
 	if on_update.is_valid():
 		on_update.call(dt)
 
@@ -148,9 +172,9 @@ func draw(vis: Visualizer) -> void:
 			if item_draws.has(item):
 				item_draws[item].call(vis)
 				continue
-			if not labels.has(item) or not _shown(item):
+			if not labels.has(item) or disabled_items.has(item) or (not _shown(item) and not ghosts.has(item)):
 				continue
 			var l: Array = labels[item]
-			vis._label_at(menu.item_box(item), BmFont.get_font(l[0]), l[1], l[2], menu.item_color(item), SCREEN2)
+			vis._label_at(ghosts[item] if ghosts.has(item) else menu.item_box(item), BmFont.get_font(l[0]), l[1], l[2], menu.item_color(item), SCREEN2)
 	if post_draw.is_valid():
 		post_draw.call(vis)

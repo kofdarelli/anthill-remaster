@@ -14,6 +14,7 @@ var path := "user://progress.json"
 var unlocked := {"level0": true}
 var best := {}  # level name -> best score
 var cheats := {"stars_tier1": false, "stars_tier2": false}  # the two star packs the shop sold
+var upgrades: Array = []  # the upgrades bought, in the order bought (SessionSystem+0x18)
 var persist := true  # false in tests: nothing written
 
 
@@ -29,6 +30,9 @@ static func load_from(p: String) -> SaveData:
 				s.best[String(k)] = int(d.best[k])
 			for k in d.get("cheats", {}):
 				s.cheats[String(k)] = bool(d.cheats[k])
+			for k in d.get("upgrades", []):
+				if Upgrades.table().has(String(k)) and not String(k) in s.upgrades:
+					s.upgrades.append(String(k))
 	return s
 
 
@@ -39,7 +43,7 @@ func save() -> void:
 	if f == null:
 		push_error("cannot write " + path)
 		return
-	f.store_string(JSON.stringify({"version": VERSION, "unlocked": unlocked.keys(), "best": best, "cheats": cheats}, "  "))
+	f.store_string(JSON.stringify({"version": VERSION, "unlocked": unlocked.keys(), "best": best, "cheats": cheats, "upgrades": upgrades}, "  "))
 	f.close()
 
 
@@ -72,7 +76,7 @@ func stars(level: String) -> int:
 
 
 ## The stars the cheats add on top of the stars won by play: the shop's two packs (menu_upgrades_buystars_button1,
-## button2: 20 and 45 stars). For the upgrades menu's star count, once it is ported.
+## button2: 20 and 45 stars; SessionSystem::GetBonusStars reads the BoughtStarsTier1 / Tier2 settings the same way).
 func bonus_stars() -> int:
 	return (20 if cheats.get("stars_tier1", false) else 0) + (45 if cheats.get("stars_tier2", false) else 0)
 
@@ -85,3 +89,59 @@ func level_won(level: String, score: int) -> void:
 	for c in lv.get("connections", []):
 		unlocked[String(c)] = true
 	save()
+
+
+## SessionSystem::GetUnlockedStarsCount: the stars of every level with a score, plus the bonus stars.
+func unlocked_stars() -> int:
+	var n := 0
+	for lv in best:
+		n += stars(lv)
+	return n + bonus_stars()
+
+
+## SessionSystem::GetUsedStarsCount: the cost of every upgrade bought.
+func used_stars() -> int:
+	var n := 0
+	for u in upgrades:
+		n += int(Upgrades.get_def(u).get("cost", 0))
+	return n
+
+
+## SessionSystem::GetFreeStarsCount: the upgrades menu's "Available:" number.
+func free_stars() -> int:
+	return unlocked_stars() - used_stars()
+
+
+func has_upgrade(u: String) -> bool:
+	return u in upgrades
+
+
+## SessionSystem::IsAvailableUpgrade: no required upgrade, or the required one bought.
+func is_available(u: String) -> bool:
+	var d := Upgrades.get_def(u)
+	if d.is_empty():
+		return false
+	return d.required == "" or d.required in upgrades
+
+
+## SessionSystem::CanBuyUpgrade: not bought, available, and no more stars than are free.
+func can_buy(u: String) -> bool:
+	return not has_upgrade(u) and is_available(u) and int(Upgrades.get_def(u).cost) <= free_stars()
+
+
+## SessionSystem::BuyUpgrade (then Save).
+func buy(u: String) -> bool:
+	if not can_buy(u):
+		return false
+	upgrades.append(u)
+	save()
+	return true
+
+
+## SessionSystem::IsUnitIntroduced: a level with a score above 0 lists the unit in its IntroducedUnitTypes.
+func is_unit_introduced(unit: String) -> bool:
+	var camp := Campaign.get_campaign()
+	for lv in best:
+		if best_score(lv) > 0 and unit in camp.levels.get(lv, {}).get("units", []):
+			return true
+	return false

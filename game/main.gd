@@ -59,7 +59,7 @@ func _ready() -> void:
 ## continues over it (Visualizer's transition) and its clocks count from the boot frame it starts on.
 func _load_level(name: String) -> void:
 	level_name = name
-	run = LevelRun.make(name, not standalone, flow.text if flow != null else {})
+	run = LevelRun.make(name, not standalone, flow.text if flow != null else {}, [] if standalone else save.upgrades)
 	sim = run.sim
 	world = run.world
 	level = run.level
@@ -85,16 +85,17 @@ func _start_level(name: String) -> void:
 ## The won screen's Continue: the best score and the levels it opens are saved, then the System's transition to
 ## the menus, which open on the level's map.
 func _to_map() -> void:
-	if sim.won:
+	var won := sim.won
+	if won:
 		save.level_won(level_name, sim.score)
-	_leave()
+	_leave(won)
 
 
-func _leave() -> void:
+func _leave(won := false) -> void:
 	var rs := [sim.rng.z, sim.rng.w]  # the shared randomizer goes on into the menus
 	sim = null
 	world = null
-	flow.return_to_map(level_name, rs)
+	flow.return_to_map(level_name, rs, won)
 
 
 func _restart() -> void:

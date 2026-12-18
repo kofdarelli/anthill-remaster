@@ -13,6 +13,8 @@ var bodies: Dictionary = {}
 ## {"owner": def+8 (1 = gatherer), "group": def+0x1c bits, "target_mask": def+0x20, "preferred": [types],
 ## "search_radius": def+0x60}.
 var creep_defs: Dictionary = {}
+## The upgrades bought (Upgrades.apply has rewritten the unit table for them; Courage is read where it acts).
+var upgrades: Array = []
 
 
 static func load_all() -> GameData:
@@ -46,4 +48,9 @@ static func _table(rel: String) -> Dictionary:
 
 
 static func num(d: Dictionary, key: String, default: float = 0.0) -> float:
-	return F32.r(float(d[key])) if d.has(key) and String(d[key]) != "" else default
+	if not d.has(key):
+		return default
+	var v: Variant = d[key]
+	if v is String:
+		return F32.r(float(v)) if v != "" else default
+	return F32.r(float(v))  # a number Upgrades.apply wrote
