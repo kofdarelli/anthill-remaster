@@ -512,6 +512,22 @@ edges in red, alpha from MathTools::Interpolate(+0x100 x k, 2); level 0 never sh
 the hive is hit for its oracle frames); ui_top still drawn as a static sprite (its constructor runs intro then idle
 in the same frame; equal so far). Blend flag 4's meaning (the painters ignore it).
 
+### The won screen (next; findings so far)
+
+GameWonMenu (ctor 0x345c84, game.c 167468-168528; Update 0x343f64, Draw 0x344adc) is made at level frame 10477
+on the sprite `menu_levelwon` (Sprites/ingame.bin), intro at once, idle at 10507. Its only layout is the ipad one:
+`$129$` (menu_levelwon_ipad) spans the root's frames 0..19, so at the "iphone" label (9) the switch is the ipad
+copy (GameMenu.make already picks it). Content (`menu_levelwon_content`, scene units / 2): panel_levelwon
+(PanelMenuItem: the 9-slice `menubg_*` TextureFills drawn before the menu's quads, oracle rect 83,32 .. 390,276),
+sunburst, two brown boxes, title star, label_title (map_title font), pen stroke, the bomber close-up (z 3),
+button_continue and button_playagain (labels idle 0 / active 9 / disabled 20), label_message, label_score,
+label_scoretext, label_{resources,kills,bonus}{,text}, label_stars0..3 and label_starpos0..3 (where the star
+sprites stand). Draw order at 10520 (oracle ops 281-): PrimitiveBatch(identity) rect (-11, -11, 491, 332) colour
+0xbf000000 (label_black's alpha), menu mark "Warmup", the nine fills, AbstractMenu::Draw quads, the labels, then
+GameWonMenu's own Begin and the star quads. Ctor facts: +0xd0 = -1 (shown score), +0xd4 = 100 (count-up speed),
++0xcc = the target score (sum of the parts), SetText alignments 7 (values) and 3 (texts); +0xa0 / +0xa4 the two
+buttons, disabled until the +0xc8 timer runs out. Oracle frames: `build/oracle/draws/level0_{10480,10520,10600,10670}.json`.
+
 ## Not ported yet
 
 Drawing details listed above (the won screen, the damage flash), obstacle pushes in ActiveTrailInput (level 0's only polygon is the world rim; a warning is printed if reached),
