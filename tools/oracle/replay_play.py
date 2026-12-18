@@ -126,6 +126,28 @@ if trace_ids:
             E.uc.hook_add(UC_HOOK_CODE, thook(n), begin=E.sym[n], end=E.sym[n])
     a = E.sym["_ZN3imf15BehaviorMachine5InputERKSs"]; E.uc.hook_add(UC_HOOK_CODE, tihook, begin=a, end=a)
 
+# --input: what the input layer hands the simulation, for porting it: the camera's first 0x80 bytes after each
+# frame ("cam", floats), the GameInput TrailSimulator::Input gets ("gi", hex of 0xa0 bytes, when it changes),
+# and the trail drawing calls with their points
+inputs_on = "--input" in sys.argv
+if inputs_on:
+    EVENTS.update({
+        "_ZN3imf14TrailSimulator16ActiveTrailInputERKNS_9fpVector2E": lambda: ["ActiveTrailInput", fv(R(1))],
+        "_ZN3imf10BuildTrail8AddPointERKNS_9fpVector2E": lambda: ["AddPoint", fv(R(1))],
+        "_ZN3imf14TrailSimulator19AddSubdividedPointsERNS_10BuildTrailERKNS_9fpVector2E": lambda: ["AddSubdividedPoints", fv(R(2))],
+        "_ZN3imf10BuildTrail11ReleaseDrawEv": lambda: ["ReleaseDraw"],
+        "_ZN3imf10BuildTrail10ResumeDrawEv": lambda: ["ResumeDraw"],
+        "_ZN3imf10BuildTrail11RemovePointEv": lambda: ["RemovePoint"],
+        "_ZN3imf14TrailSimulator12ReleaseTrailEv": lambda: ["ReleaseTrail"],
+        next(n for n in E.sym if "9Simulator15CreateTrailMenu" in n): lambda: ["CreateTrailMenu", fv(R(1))],
+        "_ZN3imf6Camera14SetFocusTargetERKNS_9fpVector2Ef": lambda: ["SetFocusTarget", fv(R(1)), emu.i2f(R(2))],
+        "_ZN3imf14TrailSimulator29DisplaySelectedTrailInterfaceEv": lambda: ["DisplaySelectedTrailInterface"],
+    })
+    last_gi = [None]
+    def gi_hook(uc, ad, s_, _):
+        cur["gi"] = bytes(E.uc.mem_read(uc.reg_read(emu.REGS[1]), 0xa0)).hex()
+    a = E.sym["_ZN3imf14TrailSimulator5InputERKNS_9GameInputE"]; E.uc.hook_add(UC_HOOK_CODE, gi_hook, begin=a, end=a)
+
 def ehook(fn):
     def f(uc, ad, s, _):
         try: cur["ev"].append(fn())
@@ -200,6 +222,12 @@ while f < min(frames, last):
            "flags": tut_flags(), "tsys": tut_state(),
            # TrailSimulator (Simulator+0x30): +4 the build trail, +8 the selected trail (entity ids, 0 = none)
            "trs": [E.r32(E.r32(E.r32(g.sim + 0x30) + o) + 0x10) if E.r32(E.r32(g.sim + 0x30) + o) else 0 for o in (4, 8)]}
+    if inputs_on:
+        cam = E.r32(g.world + 0x5c)
+        row["cam"] = [E.rf(cam + o) for o in range(0, 0x80, 4)]
+        gi = cur.pop("gi", None)
+        if gi is not None and gi != last_gi[0]:
+            row["gi"] = gi; last_gi[0] = gi
     if f == 0:
         # CellSystem (Simulator+0x28): +4/+8 cell size, +0xc/+0x10 columns/rows, +0x14/+0x18 origin, +0x24 the
         # padding added to query radii
