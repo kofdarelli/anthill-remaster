@@ -136,6 +136,12 @@ const RANDOMLY := ["RandomDirector", "RandomTurnLeft", "RandomTurnRight"]
 
 
 func _input(c: Dictionary, ev: String) -> void:
+	_input_inner(c, ev)
+	if c.state in WOBBLY:
+		c.wob = c.state  # the MoveWobbly sub-machine's own state
+
+
+func _input_inner(c: Dictionary, ev: String) -> void:
 	var s: String = c.state
 	if c.machine in ["Worker", "Soldier", "Spitter", "WorkerGroup"]:
 		_input_ant(c, ev)
@@ -150,12 +156,15 @@ func _input(c: Dictionary, ev: String) -> void:
 			# Termite (oracle trace of creep 730, rows 7560-7600): the HiveHunter machine plus, on every
 			# heartbeat, FindPreferredEnemy; notFoundEnemy goes back to the state it left.
 			if c.machine == "Termite":
-				if s == "FindPreferredEnemy":
+				var outer: bool = s == "FindPreferredEnemy" or (s == "Attack" and c.get("outer_attack", false))
+				if outer and ev == "movebeat":
 					# the hive-hunting sub-machine keeps its state and still takes its own inputs (oracle row
-					# 8026, termite 734: heartbeat and movebeat in MoveTarget -> back in WobblyDirector)
-					var b: String = c.get("before_find_enemy", "")
-					if b in WOBBLY and ev == "movebeat":
+					# 8026, termite 734: heartbeat and movebeat in MoveTarget -> back in WobblyDirector), also
+					# while the outer machine attacks (row 8531, termite 730)
+					if String(c.get("before_find_enemy", "")) in WOBBLY:
 						c.before_find_enemy = "WobblyDirector"
+						c.wob = "WobblyDirector"
+				if s == "FindPreferredEnemy":
 					if ev == "foundEnemy":
 						c.state = "Attack"
 						c.outer_attack = true
@@ -168,8 +177,12 @@ func _input(c: Dictionary, ev: String) -> void:
 					c.state = "FindPreferredEnemy"
 					return
 				if ev == "targetLost" and s == "Attack" and c.get("outer_attack", false):
+					# notFoundEnemy then resumes the sub-machine where it was, its target unchanged (oracle row
+					# 8531, termite 730: Attack -targetLost-> FindPreferredEnemy -> WobblyDirector, still
+					# targeting the dead firebeetle)
 					c.state = "FindPreferredEnemy"
-					c.before_find_enemy = "FindClosestHive"
+					if not c.has("before_find_enemy"):
+						c.before_find_enemy = "FindClosestHive"
 					return
 			# oracle: a fire beetle hit by a soldier while in MoveTarget goes hasAttacker -> FindAttacker ->
 			# foundAttacker -> Attack (row 4488, creep 148)
@@ -188,7 +201,10 @@ func _input(c: Dictionary, ev: String) -> void:
 					c.state = c.get("before_find_attacker", "FindClosestHive")
 			elif s == "FindClosestHive":
 				if ev == "foundHive":
-					c.state = "WobblyDirector"
+					# MoveWobbly is a sub-machine: entering it again resumes the state it was left in (oracle
+					# row 8377, termite 738: WobblyDirector -moveTarget-> MoveTarget -targetLost->
+					# FindClosestHive -foundHive-> MoveTarget)
+					c.state = c.get("wob", "WobblyDirector")
 				elif ev == "notFoundHive":
 					c.state = "RandomDirector"  # the MoveRandomly machine
 			elif s in RANDOMLY:
