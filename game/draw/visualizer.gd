@@ -19,6 +19,10 @@ extends RefCounted
 const CENTRE := Vector2(239.5, 160.0)  # the camera rect (-1, -1, 481, 322)'s centre
 const FOCAL := 161.0                   # the parallax camera's distance at zoom 1 (oracle: view z = -161 / zoom)
 const DOT_STEP := 10.0
+## The game's frames before a level's first (the logos, title and menus the oracle's run passes through): the
+## Toolbar's clock (UpdateInfo+4) counts from the game's start.
+const BOOT_FRAMES := 317  # oracle: Toolbar::Update gets (boot frame + 1) / 60; level frame 0 is boot frame 316
+const IDENTITY := [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]
 
 var ingame: SceneFile
 var levels: SceneFile
@@ -31,6 +35,18 @@ var _born := {}  # entity id -> frame first drawn (interfaces and menus: their c
 var _objs := {}
 var _dt := 0.0  # the frame time of the last update
 var _fx_order := HashOrder.new()  # the effect map's walk order (Visualizer::Draw)
+var _obj_order := HashOrder.new()  # the game object map's walk order (Visualizer+0x28: DrawBars)
+var _fl_order := HashOrder.new()  # the floater map's walk order (Visualizer+0xd0: DrawFloaters)
+var _floaters := {}  # floater id -> {layout entries, bounds}
+var _banner_text := ""  # ToolbarBanner's text (Toolbar::Show*Banner)
+var _simple_text := ""  # ToolbarSimpleBanner's text (the countdown)
+var _time_left := 0  # Toolbar+0xf0: the last whole second SetTimeLeft showed
+var _last_wave := -1
+var _itf_clocks := {}  # trail menu id -> SpriteClock
+var _itf_new := {}
+var _arrow_on := {}
+var _close_clock: SpriteClock = null  # the tutorial menu's button_close (button_continue_popup)
+var _tut_last := {}  # the tutorial menu's last state: text, character, close button
 var _handle: SpriteClock = null  # the build trail's end marker (VisualBuildTrail+8)
 var _handle_id := 0
 var _text := {}
@@ -79,14 +95,93 @@ func _begin(view: Array, who: String) -> void:
 func _quads(quads: Array, view2: Array, flags := 0) -> void:
 	for q in quads:
 		ops.append(["quad", _batch, q[0], c32(q[4]), [q[1].position.x, q[1].position.y, q[1].size.x, q[1].size.y],
-			[q[2].x, q[2].y], flags, m16(q[3]), view2])
+			[q[2].x, q[2].y], q[6] if q.size() > 6 else flags, m16(q[3], q[5] if q.size() > 5 else 0.0), view2])
 
 
-func _sprite(def: String, label: String, xf: Transform2D, age: int, out: Array, color := Color.WHITE) -> void:
+## Visualizer::DrawBars (0x2c6d34): for each game object (the map's walk order) whose entity has a bar kind
+## (Entity+0x38: 1 red - the hive and the creeps -, 2 green - the resources) and health below its maximum: a black
+## bar 1.5 x its radius wide and 2 high, its top-left at (x - 0.75 r, y + 0.75 r), and over it the coloured part,
+## health / maximum of the width.
+func _bars() -> void:
+	for id in _obj_order.keys():
+		if not _objs.has(id):
+			continue
+		var o: Dictionary = _objs[id]
+		var e: Dictionary = o.entity
+		var mx := float(e.get("maxhp", 0.0))
+		if not (0.0 < mx):
+			continue
+		if o.kind == "creep" and String(e.def.get("Owner", "")) == "ants":
+			continue  # the player's ants have no bar (Entity+0x38 = 0)
+		var kind := 2 if o.kind == "res" else 1
+		var f := F32.div(float(e.hp), mx)
+		if not (f < 1.0):
+			continue
+		var w := F32.mul(float(e.radius), 1.5)
+		var x := F32.add(float(e.pos.x), F32.mul(w, -0.5))
+		var y := F32.add(float(e.pos.y), F32.mul(w, 0.5))
+		ops.append(["prect", [x, y, w, 2.0], 0xff000000])
+		ops.append(["prect", [x, y, F32.mul(f, w), 2.0], 0xff0000ff if kind == 1 else 0xff00ff00])
+
+
+## Visualizer::UpdateFloaters (0x2cfbb8): a floater's text laid out once (CreateSimpleLinear in the screen rect,
+## top-left, the Visualizer's font white_small_bold), drawn scale x big, centred on the floater's position.
+func _update_floaters(sim: Simulator) -> void:
+	var seen := {}
+	for f in sim.floaters:
+		seen[f.id] = true
+		if not _floaters.has(f.id):
+			var font := BmFont.get_font("white_small_bold")
+			var ents := font.create_simple_linear(String(f.text), Rect2(0, 0, 480, 320), 8)
+			_floaters[f.id] = {"ents": ents, "bounds": font.bounds(ents), "font": font}
+			_fl_order.insert(int(f.id))
+		_floaters[f.id].f = f
+	for id in _floaters.keys():
+		if not seen.has(id):
+			_floaters.erase(id)
+			_fl_order.erase(id)
+
+
+## Visualizer::DrawFloaters (0x2c7418): white, its alpha from the share of the time gone (k = 1 - left / total):
+## 5 k up to 0.2, 1 up to 0.6, then 1 - ((k - 0.6) x 2.5)^2.
+func _draw_floaters(view: Array, view2: Array) -> void:
+	_begin(view, "Visualizer::DrawFloaters")
+	for id in _fl_order.keys():
+		if not _floaters.has(id):
+			continue
+		var v: Dictionary = _floaters[id]
+		var f: Dictionary = v.f
+		var k := 1.0 - F32.div(float(f.left), float(f.time))
+		var a := 1.0
+		if k < 0.0:
+			a = 0.0
+		elif k < 0.20000000298023224:
+			a = F32.mul(k, 5.0)
+		elif k < 0.6000000238418579:
+			a = 1.0
+		else:
+			var u := 1.0 if k >= 1.0 else F32.mul(F32.add(k, -0.6000000238418579), 2.500000238418579)
+			a = 1.0 - F32.mul(u, u)
+		var b: Rect2 = v.bounds
+		var s := float(f.scale)
+		var tx := F32.add(F32.sub(float(f.pos.x), b.position.x), F32.mul(F32.mul(b.size.x, -0.5), s))
+		var ty := F32.add(F32.sub(float(f.pos.y), b.position.y), F32.mul(F32.mul(b.size.y, -0.5), s))
+		ops.append(["font", "Visualizer::DrawFloaters"])
+		var c := Color(a, a, a, a) if a > 0.0 else Color(0, 0, 0, 0)
+		_quads(v.font.draw(v.ents, Transform2D(Vector2(s, 0), Vector2(0, s), Vector2(tx, ty)), _premul(c)), view2)
+
+
+## A colour whose c32 gives each channel int(a x 255) (the floaters' Color4B: white x a, truncated).
+static func _premul(c: Color) -> Color:
+	return Color(1, 1, 1, c.a) if c.a > 0.0 else Color(0, 0, 0, 0)
+
+
+func _sprite(def: String, label: String, xf: Transform2D, age: int, out: Array, color := Color.WHITE, ctl := {}) -> void:
 	var r := SpriteDraw.label_range(ingame, def, label) if label != "" else Vector2i(0, 0)
-	SpriteDraw.flatten(ingame, def, r.x, xf, color, age, out)
+	SpriteDraw.flatten(ingame, def, r.x, xf, color, age, out, ctl)
 
 
+const _DEPTH := {"@depth": true}
 const DRAW_GROUPS := {"dirt": 0, "ground": 1, "air": 2}
 
 
@@ -139,7 +234,17 @@ func _update_objects(world: GameWorld) -> void:
 		if not seen.has(id):
 			if _objs[id].kind == "fx":
 				_fx_order.erase(id)
+			else:
+				_obj_order.erase(id)
 			_objs.erase(id)
+	# Visualizer::EntityAdded for the game objects (hive, resources, creeps) in the order they were made
+	var fresh := []
+	for id in _objs:
+		if _objs[id].fresh and _objs[id].kind != "fx":
+			fresh.append(id)
+	fresh.sort()
+	for id in fresh:
+		_obj_order.insert(id)
 	for id in _objs:
 		var o: Dictionary = _objs[id]
 		o.fresh = false
@@ -243,7 +348,8 @@ func _draw_group(group: int, out: Array) -> void:
 				col = Color(a, a, a, a)
 		elif o.kind == "creep":
 			sc = GameData.num(e.def, "SpriteScale", 1.0)
-		SpriteDraw.flatten_clock(ingame, o.clock, Transform2D(rot, Vector2(sc, sc), 0.0, e.pos), col, out)
+		# an effect's quads stand at its bitmap's depth (oracle: the splat marks' z = 1); the game objects' at 0
+		SpriteDraw.flatten_clock(ingame, o.clock, Transform2D(rot, Vector2(sc, sc), 0.0, e.pos), col, out, _DEPTH if o.kind == "fx" else {})
 
 
 func _age(id: int) -> int:
@@ -279,8 +385,10 @@ func build(world: GameWorld, level: LevelData, at_frame: int) -> Dictionary:
 		build_statics(level.xml.value("Sprite", "level1"))
 	ops.append(["static", "ground", 1, view])
 	_update_objects(world)
-	# World::Draw: Visualizer::Draw(group 0: dirt), the creep trails under the ground creeps, Draw(1: ground),
-	# the parallax layers, Draw(2: air)
+	_update_floaters(sim)
+	# World::Draw (0x2bbe..): Visualizer::Draw(group 0: dirt), the creep trails under the ground creeps,
+	# Draw(1: ground), the parallax layers, DrawShadows, Draw(2: air) through the parallax effect, Draw(3) with an
+	# identity view, the creep trails' second pass, the build trails, DrawBars, DrawInterfaces, DrawFloaters
 	_begin(view, "World::Draw")
 	var q := []
 	_draw_group(0, q)
@@ -298,12 +406,25 @@ func build(world: GameWorld, level: LevelData, at_frame: int) -> Dictionary:
 	_quads(q, view2)
 	# parallax layers
 	var centre := (CENTRE - t) / z
-	ops.append(["static", "parallax", 1, [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -centre.x, -centre.y, -FOCAL / z, 1.0]])
-	_begin(view, "World::Draw")
+	var depth := FOCAL / z
+	ops.append(["static", "parallax", 1, [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -centre.x, -centre.y, -depth, 1.0]])
+	_begin(view, "World::Draw (DrawShadows)")
+	# the air group: QuadBatch::Begin(identity view, the parallax effect): its sprites stand 1 unit above the ground
+	# (model z = 1) and AddEntry's matrix is System::UpdateProjection's perspective x the parallax view
+	_begin(IDENTITY, "World::Draw")
 	q = []
 	_draw_group(2, q)
-	_quads(q, view2)
-	# build trail, interfaces
+	var persp := [320.0, 0.0, 0.0, 0.0, 0.0, 320.0, 0.0, 0.0, -480.0, -320.0, -1.0, -1.0,
+		-320.0 * centre.x + 480.0 * depth, -320.0 * centre.y + 320.0 * depth, depth, depth]
+	for e in q:
+		if e.size() > 5:
+			e[5] = 1.0
+		else:
+			e.append(1.0)
+	_quads(q, persp)
+	_begin(IDENTITY, "World::Draw")
+	_begin(view, "Visualizer::DrawCreepTrailsInternal")
+	# build trail
 	_begin(view, "Visualizer::DrawBuildTrails")
 	q = []
 	var ts: TrailSim = sim.trail_sim
@@ -315,48 +436,107 @@ func build(world: GameWorld, level: LevelData, at_frame: int) -> Dictionary:
 		# draws and "active" (a pulsing clip) while it waits (Visualizer::UpdateBuildTrails)
 		if _handle != null:
 			var s := ts.bt_reach
-			SpriteDraw.flatten_clock(ingame, _handle, Transform2D(0.0, Vector2(s, s), 0.0, ts.end_point()), Color.WHITE, q)
+			SpriteDraw.flatten_clock(ingame, _handle, Transform2D(0.0, Vector2(s, s), 0.0, ts.end_point()), Color.WHITE, q, {"@depth": true})
 	_quads(q, view2)
+	# health bars (PrimitiveBatch, world view)
+	ops.append(["pbegin", 1, view])
+	_bars()
 	_begin(view, "Visualizer::DrawInterfaces")
 	q = []
 	var tut: Tutorial = sim.tutorial
+	var itf_seen := {}
 	for itf in sim.interfaces:
 		var s := 1.0 / z
 		var xf := Transform2D(0.0, Vector2(s, s), 0.0, itf.pos)
 		if itf.kind == "trail_menu":
-			var ctl := {}
+			var ctl := {"@depth": true, "@items": true}
+			var states := {}
 			for k in ["worker", "soldier", "spitter"]:
-				ctl["button_" + k] = "idle" if sim.unit_enabled(k) else "inactive"
+				states["button_" + k] = "idle" if sim.unit_enabled(k) else "inactive"
 				ctl["button_%s/label_arrow" % k] = k in _flag_targets(tut, "BlinkTrailMenu")
-			ctl["button_cancel"] = "idle"
-			SpriteDraw.flatten(ingame, "trailmenu", 0, xf, Color.WHITE, _age(itf.id), q, ctl)
+			states["button_cancel"] = "idle"
+			# its sprite tree plays from its creation (PlayAll), each button held on its state's frame; the arrows'
+			# clips run on their float clocks (the oracle's arrow is a frame behind an integer count by frame 1500)
+			itf_seen[itf.id] = true
+			if not _itf_clocks.has(itf.id):
+				var c := SpriteClock.make(ingame, "trailmenu")
+				c.play_all()
+				_itf_clocks[itf.id] = c
+			var clk: SpriteClock = _itf_clocks[itf.id]
+			var insts: Array = ingame.defs["trailmenu"].instances
+			for i in insts.size():
+				if states.has(insts[i].name):
+					clk.kids[i].hold(SpriteDraw.label_range(ingame, insts[i].def, states[insts[i].name]).x)
+					# an arrow shown (BlinkTrailMenu) starts its clip over
+					var bi: Array = ingame.defs[insts[i].def].instances
+					for j in bi.size():
+						if String(bi[j].name).begins_with("label_arrow"):
+							var key := "%d/%s" % [itf.id, insts[i].name]
+							var on: bool = ctl.get("%s/label_arrow" % insts[i].name, false)
+							if on and not _arrow_on.get(key, false):
+								clk.kids[i].kids[j].play_all()
+							_arrow_on[key] = on
+			if _itf_new.get(itf.id, true):
+				_itf_new[itf.id] = false
+			else:
+				clk.update(_dt)
+			SpriteDraw.flatten_clock(ingame, clk, xf, Color.WHITE, q, ctl)
 		elif itf.kind == "delete":
-			SpriteDraw.flatten(ingame, "button_delete", 0, xf, Color.WHITE, _age(itf.id), q)
+			SpriteDraw.flatten(ingame, "button_delete", 0, xf, Color.WHITE, _age(itf.id), q, {"@depth": true})
 	_quads(q, view2, 4)
-	# menus (screen units)
+	for id in _itf_clocks.keys():
+		if not itf_seen.has(id):
+			_itf_clocks.erase(id)
+			_itf_new.erase(id)
+	_draw_floaters(view, view2)
+	# TutorialSystem::Draw -> TutorialMenu::Draw: the black panel behind the message (a PrimitiveBatch with the
+	# ScreenScaleX matrix; its view is an uninitialised stack matrix in the original), then the menu
+	# Once the tutorial is over the menu stays drawn where its outro leaves it (content 75 up, off the screen) with
+	# no text typed (oracle: frames 8400, 9573, 10400). TODO: the intro / outro in between (the menu's sprite clocks).
+	var tm := {}
 	if tut.menu_shown and tut.steps.has(tut.step):
-		_begin(screen2, "AbstractMenu::Draw (TutorialMenu)")
+		var c := tut.chr if tut.chr != Tutorial.NONE else int(_tut_last.get("chr", -1))
+		tm = {"text": String(_text.get(tut.steps[tut.step].key, "")), "chr": c, "close": tut.next_enabled(),
+			"count": tut.shown, "dy": 0.0, "slide": tut.slide}
+		_tut_last = tm.duplicate()
+	elif not _tut_last.is_empty():
+		tm = _tut_last.duplicate()
+		tm.count = 0
+		tm.dy = -75.0
+		tm.slide = 0.0
+	if _close_clock != null and (tut.menu_shown or not _tut_last.is_empty()):
+		_close_clock.update(_dt)
+	if not tm.is_empty():
 		q = []
-		var root := Vector2(240.0 + 3.0517578125e-05, 160.0)
-		_tutorial_menu(tut, root, q)
-		_quads(q, screen2)
-	_begin(screen2, "AbstractMenu::Draw (Toolbar)")
+		var root := Vector2(240.0 + 3.0517578125e-05, 160.0 + tm.dy)
+		var bg := _tutorial_menu(tm, root, q)
+		ops.append(["pbegin", 1, [2.000000238418579, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]])
+		ops.append(["pview", IDENTITY])
+		ops.append(["prect", [bg.position.x, bg.position.y, bg.size.x, bg.size.y], 0xff000000])
+		_begin(IDENTITY, "AbstractMenu::Draw (TutorialMenu)")
+		_quads(q.filter(func(e): return e is Array), screen2)
+		for lb in q.filter(func(e): return e is Dictionary):
+			_label_at(lb.box, BmFont.get_font("white_small"), lb.text, 7, Color.WHITE, screen2, lb.count)
+	# UserInterface::Draw -> Toolbar::Draw: the toolbar menu and its text fields, the top-right menu (ui_top), the
+	# banner (ToolbarBanner: its black band and text) and the simple banner (the last ten seconds' countdown)
+	_begin(view, "UserInterface::Draw")
+	_toolbar(sim, screen2, tut.has_flag("HideToolbar"))
+	_begin(IDENTITY, "AbstractMenu::Draw (ui_top)")
 	q = []
-	# a hidden toolbar (HideToolbar) still draws its text fields, in colour 0 (oracle, frame 300: the 12 labels'
-	# glyphs at their places, transparent) and none of its sprites
-	_toolbar(sim, q, tut.has_flag("HideToolbar"))
-	_sprite("ui_top", "iphone", Transform2D(0.0, Vector2(240, 160)), frame, q)
+	_sprite("ui_top", "iphone", Transform2D(0.0, Vector2(240, 160)), frame, q, Color.WHITE, {"@depth": true})
 	_quads(q, screen2)
+	_begin(IDENTITY, "Toolbar::Draw")
+	_banners(sim, screen2)
 	return {"level": level.name, "frame": frame, "screen": [480, 320], "pixels": [960, 640],
 		"statics": statics, "ops": ops}
 
 
 ## TutorialMenu: menu_popup's iphone layout at its root, only the current character's close-up, the button_close
 ## moved to x = 481 - 32, and the message typed so far in the label_popup_text box.
-func _tutorial_menu(tut: Tutorial, root: Vector2, out: Array) -> void:
-	var st: Dictionary = tut.steps[tut.step]
+func _tutorial_menu(m: Dictionary, root: Vector2, out: Array) -> Rect2:
+	var bg := Rect2()
 	var chars := ["worker", "soldier", "spitter", "bomber", "queen"]
-	var want: String = "label_character_" + (chars[tut.chr] if tut.chr < chars.size() else "")
+	var want: String = "label_character_" + (chars[m.chr] if m.chr >= 0 and m.chr < chars.size() else "")
 	var pop := "menu_popup"
 	var f := ingame.label_frame(pop, "iphone")
 	for inst in ingame.defs[pop].instances:
@@ -372,18 +552,34 @@ func _tutorial_menu(tut: Tutorial, root: Vector2, out: Array) -> void:
 					var n: String = item.name
 					if n.begins_with("label_character_") and n != want:
 						continue
-					if n == "button_yes" or n == "button_no" or n == "label_popup_bg":
+					if n == "label_popup_bg":
+						bg = _shape_box(item.def, Transform2D(0.0, cpos + Vector2(item.x, item.y)))
 						continue
-					if n == "button_close" and not tut.next_enabled():
+					if n == "button_yes" or n == "button_no":
+						continue
+					if n == "button_close" and not m.close:
 						continue
 					var p: Vector2 = cpos + Vector2(item.x, item.y)
+					if n.begins_with("label_character_"):  # the close-up slides in from 88 units left (+0xa0)
+						p.x = F32.add(p.x, F32.mul(-88.0, F32.sub(1.0, m.slide)))
 					if n == "button_close":
 						p.x = 481 - 32
 					if n == "label_popup_text":
-						var text := String(_text.get(st.key, "")).to_utf8_buffer().slice(0, tut.shown).get_string_from_utf8()
-						out.append_array(BmFont.get_font("white_small").layout(text, p, 363.0, Color.WHITE, 0, 65.0))
+						out.append({"box": _shape_box(item.def, Transform2D(0.0, p)), "text": m.text, "count": m.count})
 						continue
-					SpriteDraw.flatten(ingame, item.def, 0, Transform2D(0.0, p), Color.WHITE, frame, out)
+					var n0 := out.size()
+					if n == "button_close":
+						# its pulse clip runs on the menu's clock, which stands still while the panel is hidden
+						if _close_clock == null:
+							_close_clock = SpriteClock.make(ingame, item.def)
+							_close_clock.play_all()
+							_close_clock.hold(0)
+						SpriteDraw.flatten_clock(ingame, _close_clock, Transform2D(0.0, p), Color.WHITE, out, {"@depth": true})
+						continue
+					SpriteDraw.flatten(ingame, item.def, 0, Transform2D(0.0, p), Color.WHITE, frame, out, {"@depth": true})
+					if SpriteDraw.is_bitmap(item.def) and out.size() > n0:
+						out[n0].append(float(item.depth))
+	return bg
 
 
 ## The `Target`s of a tutorial flag that is up (BlinkTrailMenu: a trail menu button; BlinkToolbar: an arrow).
@@ -396,19 +592,19 @@ func _flag_targets(tut: Tutorial, name: String) -> Array:
 
 
 ## The toolbar (menu "ui", iphone layout): each unit button idle, or disabled while its kind is locked, the arrow a
-## BlinkToolbar flag names; then its text fields (LabelMenuItem): the wave and food counters, and each enabled unit
-## button's count of ants in the hive and food price. A field's lines are centred in its box (the `bounds` shape);
-## the titles ("wave", "Food:") end at the box's right edge, the values start at its left, the counts are centred
-## (as the oracle's glyphs sit at frame 1500).
-func _toolbar(sim: Simulator, out: Array, hidden := false) -> void:
+## BlinkToolbar flag names; then its text fields (LabelMenuItem, in the menu's item order): each button's count of
+## ants in the hive and food price, the score (shown while no tutorial runs), the food and the wave counters.
+## SetText alignments (oracle log, tools/oracle/draw_frames.py): counts 0, titles 3, values 7, prices 6.
+func _toolbar(sim: Simulator, view2: Array, hidden := false) -> void:
 	var f := ingame.label_frame("ui", "iphone")
-	var ctl := {}
+	var ctl := {"@depth": true, "@items": true}
 	for k in ["worker", "soldier", "spitter", "bomber"]:
 		ctl["button_" + k] = "idle" if sim.unit_enabled(k) else "disabled"
 	for t in _flag_targets(sim.tutorial, "BlinkToolbar"):
 		ctl[t] = true
 	var root := Transform2D(0.0, Vector2(240, 160))
-	var start := out.size()
+	var out := []
+	_begin(IDENTITY, "AbstractMenu::Draw (Toolbar)")
 	if not hidden:
 		SpriteDraw.flatten(ingame, "ui", f, root, Color.WHITE, frame, out, ctl)
 	# the wave bar ($sym_465, 119 wide): cut to the current wave's elapsed share (spawn clock - its start) / its
@@ -420,53 +616,126 @@ func _toolbar(sim: Simulator, out: Array, hidden := false) -> void:
 		if float(wv.length) > 0.0:
 			share = clampf((sim.spawns.time - float(wv.start)) / float(wv.length), 0.0, 1.0)
 	# its colour (Toolbar::Update, item +0x9c): (0.63, 0, 0) - the oracle's 0xff0000a0 - and past 85 % a pulse
-	# towards orange: v = 0.5 + 0.5 sin(10 t), colour (v + (1 - v) 0.63, v / 4, 0). t is the update's running time
-	# (UpdateInfo+4); the port uses the frame count x 1/60 (not compared with the oracle's yet).
+	# towards orange: v = 0.5 + 0.5 sin(10 t), colour (v + (1 - v) 0.63, v / 4, 0). t is the time since the game
+	# started (UpdateInfo+4: the boot frame / 60); the port counts from the level's start plus BOOT_FRAMES.
 	var bar_col := Color(0.63, 0.0, 0.0, 1.0)
 	if share > 0.85:
-		var v := 0.5 + 0.5 * sin(10.0 * float(frame) / 60.0)
+		var v := 0.5 + 0.5 * sin(10.0 * float(frame + BOOT_FRAMES) / 60.0)
 		bar_col = Color(v + (1.0 - v) * 0.63, v * 0.25, 0.0, 1.0)
-	for i in range(start, out.size()):
+	for i in out.size():
 		var fr := Atlas.frame("$sym_465[4444]")
 		if out[i][1] == fr[1]:
 			out[i][1] = Rect2(fr[1].position, Vector2(fr[1].size.x * share, fr[1].size.y))
 			out[i][4] = bar_col
+	_quads(out, view2)
 	var boxes := {}
 	_find_boxes("ui", f, root, boxes)
 	var small := BmFont.get_font("white_small")
 	var bold := BmFont.get_font("white_small_bold")
-	var label_start := out.size()
-	# LabelMenuItem order as the oracle draws them: each button's count and price (a locked kind's in colour 0),
-	# then the food value and title, then the wave value and title
+	# a hidden toolbar (HideToolbar) still draws its text fields, in colour 0 (oracle, frame 300), a locked kind's too
+	var shown := Color(0, 0, 0, 0) if hidden else Color.WHITE
 	for k in ["worker", "soldier", "spitter", "bomber"]:
-		var c := Color.WHITE if sim.unit_enabled(k) else Color(0, 0, 0, 0)
-		_label(out, boxes, "button_%s/label_%s_unitcount" % [k, k], small, str(sim.owned.get(k, 0)), 1, c)
-		_label(out, boxes, "button_%s/label_%s_cost" % [k, k], bold, str(int(GameData.num(sim.game.creeps[k], "Cost", 0.0))), 0, c, true)  # the "+" is in the button art
+		var c := shown if sim.unit_enabled(k) else Color(0, 0, 0, 0)
+		_label(boxes, "button_%s/label_%s_unitcount" % [k, k], small, str(sim.owned.get(k, 0)), 0, c, view2)
+		_label(boxes, "button_%s/label_%s_cost" % [k, k], bold, str(int(GameData.num(sim.game.creeps[k], "Cost", 0.0))), 6, c, view2)
 	var n_waves: int = waves.size()
-	_label(out, boxes, "label_resources_text", bold, str(sim.food), 0)
-	_label(out, boxes, "label_resources", small, _text.get("game_ui_resources", "Food:"), 2)
-	_label(out, boxes, "label_wave", bold, "%d/%d" % [mini(sim.spawns.wave_index + 1, n_waves), n_waves], 0)
-	_label(out, boxes, "label_wave_text", small, _text.get("game_ui_wave", "wave"), 2)
-	if not sim.tutorial.menu_shown:  # the score shows where the tutorial panel is not (oracle: frame 10400)
-		_label(out, boxes, "label_score", BmFont.get_font("white_menu_medium"), str(sim.score), 0)
-		_label(out, boxes, "label_score_title", small, _text.get("game_ui_score", "Score:"), 2)
-	if hidden:
-		for i in range(label_start, out.size()):
-			out[i][4] = Color(0, 0, 0, 0)
+	if not sim.tutorial.menu_shown:  # Toolbar::ShowScore(not TutorialSystem::IsActive)
+		_label(boxes, "label_score", BmFont.get_font("white_menu_medium"), str(sim.score), 7, shown, view2)
+		_label(boxes, "label_score_title", small, _text.get("game_ui_score", "Score:"), 3, shown, view2)
+	_label(boxes, "label_resources_text", bold, str(sim.food), 7, shown, view2)
+	_label(boxes, "label_resources", small, _text.get("game_ui_resources", "Food:"), 3, shown, view2)
+	_label(boxes, "label_wave", bold, "%d/%d" % [mini(sim.spawns.wave_index + 1, n_waves), n_waves], 7, shown, view2)
+	_label(boxes, "label_wave_text", small, _text.get("game_ui_wave", "wave"), 3, shown, view2)
 
 
-## align: 0 left, 1 centred, 2 right; bottom: the line sits on the box's bottom (the prices) instead of centred.
-func _label(out: Array, boxes: Dictionary, key: String, font: BmFont, text: String, align: int, color := Color.WHITE, bottom := false) -> void:
+## The text field named `key` (an instance path's end) of a box table.
+func _label(boxes: Dictionary, key: String, font: BmFont, text: String, align: int, color: Color, view2: Array) -> void:
 	for path in boxes:
 		if path == key or String(path).ends_with("/" + key):
-			var b: Rect2 = boxes[path]
-			var w := font.text_width(text) + 0.5
-			var x := b.position.x if align == 0 else (b.end.x - w if align == 2 else b.position.x + (b.size.x - w) / 2)
-			if bottom:
-				out.append_array(font.layout(text, Vector2(x, b.end.y - font.line_height / 2), 0.0, color))
-			else:
-				out.append_array(font.layout(text, Vector2(x, b.position.y), 0.0, color, 0, b.size.y))
+			_label_at(boxes[path], font, text, align, color, view2)
 			return
+
+
+## LabelMenuItem: SetText lays the text out in its box (FontLayout::CreateMultiline, line alignment 0); Draw
+## (0x29b660) aligns it again in (0, 0, box size) and draws it, scale s, through the matrix
+## (lb.w / 2 - lb.x + box.x - lb.w / 2 s, lb.h / 2 - lb.y + box.y - lb.h / 2 s), lb the layout's bounds: a
+## QuadBatch::Begin (identity view), the font mark, a quad per glyph (the first `count`; -1 all).
+func _label_at(box: Rect2, font: BmFont, text: String, align: int, color: Color, view2: Array, count := -1, s := 1.0) -> void:
+	if text == "":
+		return
+	var ents := font.create_multiline(text, box, align, 0)
+	font.align_entries(ents, Rect2(Vector2.ZERO, box.size), align, 0)
+	var lb := font.bounds(ents)
+	var tx := F32.add(F32.add(F32.sub(F32.mul(lb.size.x, 0.5), lb.position.x), box.position.x), F32.mul(F32.mul(lb.size.x, -0.5), s))
+	var ty := F32.add(F32.add(F32.sub(F32.mul(lb.size.y, 0.5), lb.position.y), box.position.y), F32.mul(F32.mul(lb.size.y, -0.5), s))
+	_begin(IDENTITY, "LabelMenuItem::Draw")
+	ops.append(["font", "LabelMenuItem::Draw"])
+	_quads(font.draw(ents, Transform2D(Vector2(s, 0), Vector2(0, s), Vector2(tx, ty)), color, count), view2)
+
+
+## The screen box of a definition's `bounds` shape through a transform.
+func _shape_box(def: String, t: Transform2D) -> Rect2:
+	var pts := ingame.shape_points(def, "bounds")
+	if pts.size() < 3:
+		return Rect2(t.origin, Vector2.ZERO)
+	var r := Rect2(t * pts[0], Vector2.ZERO)
+	for q in pts:
+		r = r.expand(t * q)
+	return r
+
+
+## Toolbar's banners, driven as Simulator::Update drives them: ToolbarBanner shows "Final Wave" when the last wave
+## starts (Simulator::NewWave) and "20 seconds left" when the level's time left (SpawnSystem::GetTotalTimeLeft)
+## rounds to 20 (Toolbar::SetTimeLeft); ToolbarSimpleBanner (ui_banner2) counts the last ten seconds.
+## ToolbarBanner::Draw: a PrimitiveBatch (identity) rect over label_banner_bg's box in colour (0, 0, 0, its sprite
+## alpha), then the menu (ui_banner) and the simple banner's menu.
+## TODO: the banners' intro / outro animations (the menus' sprite clocks); drawn here in their resting state
+## before the first Show (ui_banner idle) and after the outro (its last frame, alpha 0).
+func _banners(sim: Simulator, view2: Array) -> void:
+	var waves: Array = sim.spawns.waves
+	if waves.size() > 0:
+		if sim.spawns.wave_index == waves.size() - 1 and _last_wave != sim.spawns.wave_index:
+			_banner_text = _text.get("game_ui_finalwave", "Final Wave")
+		_last_wave = sim.spawns.wave_index
+		var last: Dictionary = waves[waves.size() - 1]
+		var left := maxf(0.0, F32.sub(F32.add(float(last.start), float(last.length)), sim.spawns.time))
+		var n := int(ceilf(left) + 0.5)
+		if n == 20 and _time_left != 20:
+			_time_left = 20
+			_banner_text = _text.get("game_ui_shorttime", "20 seconds left")
+		if left <= 10.0 and n != _time_left and n != 0:
+			_time_left = n
+			_simple_text = str(n)
+	var root := Transform2D(0.0, Vector2(240, 160))
+	var shown := _banner_text != ""
+	var bg := _menu_item_box("ui_banner", "ui_banner_outro" if shown else "ui_banner_idle", "label_banner_bg", 28 if shown else 0, root)
+	ops.append(["pbegin", 1, IDENTITY])
+	ops.append(["prect", [bg.position.x, bg.position.y, bg.size.x, bg.size.y], 0])
+	_begin(IDENTITY, "AbstractMenu::Draw (ToolbarBanner)")
+	if shown:
+		var box := _menu_item_box("ui_banner", "ui_banner_outro", "label_banner", 28, root)
+		_label_at(box, BmFont.get_font("white_menu_big"), _banner_text, 0, Color(0, 0, 0, 0), view2)
+	_begin(IDENTITY, "AbstractMenu::Draw (ToolbarSimpleBanner)")
+	if _simple_text != "":
+		var box := _menu_item_box("ui_banner2", "ui_banner2_idle", "label_banner", 0, root)
+		_label_at(box, BmFont.get_font("white_menu_big"), _simple_text, 0, Color(0, 0, 0, 0), view2)
+
+
+## The box of a text field of a menu state (a child clip of the menu's sprite) at a frame of that clip: the
+## field's instance position plus its key's, its scale times its key's, over its `bounds` shape.
+func _menu_item_box(menu: String, state: String, item: String, f: int, root: Transform2D) -> Rect2:
+	for inst in ingame.defs[menu].instances:
+		if inst.def != state:
+			continue
+		var t := root * Transform2D(inst.rot, Vector2(inst.sx, inst.sy), 0.0, Vector2(inst.x, inst.y))
+		for it in ingame.defs[state].instances:
+			if it.name != item or f < it.start or f > it.end:
+				continue
+			var k := SceneFile.key_at(it.keys, f)
+			var pos := Vector2(it.x + k.get("x", 0.0), it.y + k.get("y", 0.0))
+			var sc := Vector2(it.sx * k.get("sx", 1.0), it.sy * k.get("sy", 1.0))
+			return _shape_box(it.def, t * Transform2D(it.rot + k.get("rot", 0.0), sc, 0.0, pos))
+	return Rect2()
 
 
 ## The screen boxes of the label_* text fields under a sprite (their `bounds` shape through the transforms), by

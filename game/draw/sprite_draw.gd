@@ -8,7 +8,8 @@
 ## the label `ctl` names for that instance (default: frame 0); one without labels plays on its own clock:
 ## frame = (age in frames) mod FrameCount. Instances named label_* are the places where code draws text or the
 ## tutorial arrows: skipped unless `ctl` names them. `ctl` keys: an instance name, or its path from the
-## flattened sprite ("button_soldier/label_arrow"), which wins.
+## flattened sprite ("button_soldier/label_arrow"), which wins; "@depth" (menus): a bitmap's quad gets its instance's
+## depth as model z (the oracle's menu quads: z 1, a closeup's 3).
 ## A quad is [texture path, Rect2 source (content units), origin Vector2, Transform2D model, Color].
 class_name SpriteDraw
 extends RefCounted
@@ -56,7 +57,10 @@ static func flatten(s: SceneFile, def_name: String, frame: int, xf: Transform2D,
 			cf = want
 		elif not child.is_empty() and child.frames > 1 and child.labels.is_empty():
 			cf = age % int(child.frames)
+		var n0 := out.size()
 		flatten(s, inst.def, cf, xf * local, c, age, out, ctl, ipath)
+		if ctl.has("@depth") and is_bitmap(inst.def) and out.size() > n0:
+			_mark(out[n0], inst, ipath, ctl)
 
 
 ## As flatten, with every node's frame from its clock (SpriteClock, the original's per-node Sprite clocks):
@@ -93,7 +97,23 @@ static func flatten_clock(s: SceneFile, node: SpriteClock, xf: Transform2D, colo
 		var rgba: Array = inst.rgba
 		var kc: Array = k.get("rgba", [1.0, 1.0, 1.0, 1.0])
 		var c := color * Color(rgba[0] * kc[0], rgba[1] * kc[1], rgba[2] * kc[2], rgba[3] * kc[3])
+		var n0 := out.size()
 		flatten_clock(s, node.kids[idx], xf * Transform2D(rot, sc, 0.0, pos), c, out, ctl, ipath)
+		if ctl.has("@depth") and is_bitmap(inst.def) and out.size() > n0:
+			_mark(out[n0], inst, ipath, ctl)
+
+
+## A menu's bitmap quad (ctl "@depth"): model z = its instance's depth (SpriteVisualizer::DrawSprite: the oracle's
+## menu quads have z 1, a close-up's 3), and the QuadBatch flag 4 under a menu item (button_*, progress_*: drawn by
+## the item, not the menu's sprite) when ctl has "@items" (the toolbar, the trail menus; not ui_top).
+static func _mark(q: Array, inst: Dictionary, ipath: String, ctl: Dictionary) -> void:
+	q.append(float(inst.depth))
+	if not ctl.has("@items"):
+		return
+	for part in ipath.split("/"):
+		if part.begins_with("button_") or part.begins_with("progress_"):
+			q.append(4)
+			return
 
 
 ## The frame range [start, end] of a label in a definition (end: the frame before the next label, or the last).

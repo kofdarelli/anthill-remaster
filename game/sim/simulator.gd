@@ -165,8 +165,15 @@ func _update_effects(dt: float) -> void:
 				e.alive = false
 		if not e.alive:
 			effects.erase(e)
+	# Floaters (drawing only): 1.5 s (Simulator::CreateFloater: +0x30 = +0x34 = 1.5), rising 5 units a second
+	# (oracle: y 522.3 -> 522.2167 after one update, the time left 1.4833), gone when the time runs out
 	for f in floaters.duplicate():
-		f.age = F32.add(f.age, dt)
+		var l := F32.sub(f.left, dt)
+		f.pos = Vector2(f.pos.x, F32.sub(f.pos.y, F32.mul(5.0, dt)))
+		if 0.0 < l:
+			f.left = l
+		else:
+			floaters.erase(f)
 
 
 ## Simulator::CreateEffectObject (behaviour 0: plays once, time -1) / CreateTempEffectObject (behaviour 1: lasts
@@ -180,8 +187,9 @@ func create_effect(name: String, pos: Vector2, rot: float, group: int, behavior:
 
 
 ## Simulator::CreateFloater(text key or number, position): a rising text (drawing only).
-func create_floater(text: String, pos: Vector2) -> void:
-	floaters.append({"id": new_id(), "text": text, "pos": pos, "age": 0.0})
+## Floater: +0x2c scale (2 from AddScore's), +0x30 / +0x34 time left / total (1.5 s).
+func create_floater(text: String, pos: Vector2, scale := 2.0) -> void:
+	floaters.append({"id": new_id(), "text": text, "pos": pos, "scale": scale, "left": 1.5, "time": 1.5})
 
 
 func all_waves_done() -> bool:
@@ -386,7 +394,7 @@ func add_score(type: int, amount: int, show := false, score_pos := Vector2.ZERO)
 	score += amount
 	events.append(["AddScore", type, amount])
 	if show:
-		create_floater("+%d" % amount, score_pos)  # the "+n" Floater is an entity
+		create_floater(str(amount), score_pos)  # the Floater is an entity; its text is the number (oracle: "5")
 
 
 ## CreepSimulator::ReturnAnt: an ant back home. What it carries is delivered (food and score, or the
@@ -401,7 +409,10 @@ func return_ant(c: Dictionary) -> void:
 		var value := int(GameData.num(rd, "Value", 0.0))
 		var sc := int(GameData.num(rd, "Score", 0.0))
 		food += value
-		add_score(1 if value > 0 else 3, sc, sc > 1, c.pos)  # (ValuePerSecond pieces, the milk larva: not ported)
+		# the floater stands at the hive's position (ReturnAnt: AddScore(..., creep+0x13c's entity +0x14, ...); a
+		# carrying group has no home of its own in the port, the oracle's floaters stand at the hive: 578.6, 522.3)
+		var at: Vector2 = home.pos if not home.is_empty() else (hive.pos if not hive.is_empty() else c.pos)
+		add_score(1 if value > 0 else 3, sc, sc > 1, at)  # (ValuePerSecond pieces, the milk larva: not ported)
 		carried.zombie = true
 	if not home.is_empty():
 		owned[c.type] = owned.get(c.type, 0) + 1
