@@ -366,7 +366,7 @@ func create_creep(type: String, pos: Vector2, cname: String) -> Dictionary:
 func hit_target(attacker: Dictionary, t: Dictionary, damage: float) -> void:
 	if not t.get("alive", true) or damage <= 0.0:
 		return
-	if t.get("type", 0) == 2 and attacker.has("home") and t.cat != 1:
+	if t.has("kind") and attacker.has("home") and t.cat != 1:
 		# an ant on a resource: a bite of a pool is a piece to carry (while the pool lasts); an artifact
 		# is taken whole
 		if t.cat == 2:
@@ -380,6 +380,9 @@ func hit_target(attacker: Dictionary, t: Dictionary, damage: float) -> void:
 			t.hp = left
 		else:
 			t.zombie = true
+		return
+	if t.has("cd"):
+		_hit_creep(attacker, t, damage)
 		return
 	var hp := F32.sub(t.hp, damage)
 	if hp <= 0.0:
@@ -400,13 +403,92 @@ func hit_target(attacker: Dictionary, t: Dictionary, damage: float) -> void:
 
 
 ## Simulator::KillTarget (hive and resources only, so far): the hive's destruction ends the level.
-func kill_target(_attacker: Dictionary, t: Dictionary) -> void:
+func kill_target(attacker: Dictionary, t: Dictionary) -> void:
+	events.append(["KillTarget", t.id])
 	t.hp = 0.0
-	t.alive = false
 	if t == hive:
+		t.alive = false
 		hive_destroyed_update = update_count
+	elif t.has("cd"):
+		# a creep: the ants score its ScoreOnKill (x Creep+0x12c, 1), its body (DeathResource) is left at
+		# its place and angle, its death and remains effects are entities with a random angle each
+		t.killed = true  # +0x91
+		t.alive = false  # (AddToZombieList: no longer found)
+		var td: Dictionary = t.def
+		if not attacker.is_empty() and String(attacker.def.get("Owner", "")) == "ants":
+			var sc := int(F32.add(F32.mul(GameData.num(td, "ScoreOnKill", 0.0), 1.0), 0.5))
+			add_score(0, sc, sc > 0)
+		var body := String(td.get("DeathResource", ""))
+		if body != "" and game.resources.has(body):
+			var b := create_resource(body, t.pos, t.rot, "")
+			events.append(["CreateResource", [b.pos.x, b.pos.y]])
+		for k in ["DeathEffect", "RemainsEffect"]:
+			if String(td.get(k, "")) != "":
+				rng.next_fp()
+				new_id()
+		t.zombie = true
 	else:
+		t.alive = false
 		_remove_resource(t)
+
+
+const DEFENSE := {"normal": 0, "armored": 1, "shell": 2, "base": 3}
+const ATTACK := {"normal": 0, "acid": 1, "bomb": 2, "bite": 3}
+
+
+## Simulator::HitTarget on a creep: it may evade (EvasionChance: a draw, the "game_evasion" floater and no
+## damage); acid on armour, bombs on shells and bites on bases do half. The creep hears "wasAttacked", and
+## "hasAttacker" when it can fight back (+0x88 = the attacker; BackupRadius > 0 calls for backup). A hit
+## that does not kill shows a "fightsplat" effect (an entity, with a random angle).
+func _hit_creep(attacker: Dictionary, t: Dictionary, damage: float) -> void:
+	var td: Dictionary = t.def
+	var ev := GameData.num(td, "EvasionChance", 0.0)
+	if ev > 0.0:
+		if rng.next_fp() <= ev:
+			new_id()
+			damage = 0.0
+	var atk: int = ATTACK.get(String(attacker.def.get("AttackType", "normal")) if not attacker.is_empty() else "normal", 0)
+	var dfn: int = DEFENSE.get(String(td.get("DefenseType", "normal")), 0)
+	var mult := 0.5 if (atk == dfn and atk != 0) else 1.0
+	var left := F32.sub(t.hp, F32.mul(mult, damage))
+	if not attacker.is_empty():
+		creep_sim._input(t, "wasAttacked")
+		if (int(t.cd.target_mask) & int(attacker.cd.group)) != 0:
+			creep_sim._input(t, "hasAttacker")
+			t.attacker = attacker.id
+			if GameData.num(td, "BackupRadius", 0.0) > 0.0:
+				_call_for_backup(t)
+		# (an attacker that is not a gatherer breaks up the group the creep carries in: DisbandGroup, not ported)
+	if damage > 0.0:
+		if left <= 0.0:
+			kill_target(attacker, t)
+		else:
+			t.hp = left
+			if int(t.cd.owner) != 2:
+				rng.next_fp()
+				new_id()
+
+
+## Simulator::CallForBackup: the creep's kind within its BackupRadius that are not busy with something they
+## can attack take on its target.
+func _call_for_backup(t: Dictionary) -> void:
+	var R := GameData.num(t.def, "BackupRadius", 0.0)
+	for o in creeps:
+		if not o.get("alive", true) or o.get("zombie", false) or (int(o.cd.group) & int(t.cd.group)) == 0:
+			continue
+		if GameData.num(o.def, "BackupRadius", 0.0) <= 0.0:
+			continue
+		var dx := F32.sub(o.pos.x, t.pos.x)
+		var dy := F32.sub(o.pos.y, t.pos.y)
+		var rr := F32.add(R, o.radius)
+		if not (F32.add(F32.mul(dx, dx), F32.mul(dy, dy)) < F32.mul(rr, rr)):
+			continue
+		var cur: int = o.get("target", 0)
+		if not hive.is_empty() and cur == hive.id and not creep_sim._can_attack_object(t, hive):
+			o.target = t.get("target", 0)
+			cur = o.target
+		if cur == 0:
+			o.target = t.get("target", 0)
 
 
 ## A snapshot in tools/oracle/record.py's format.

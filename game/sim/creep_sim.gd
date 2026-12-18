@@ -55,6 +55,7 @@ func on_creep_created(c: Dictionary) -> void:
 		"attached_creeps": [], "weight": 0, "strength": 0, "group": 0, "in_group": false,
 		# CreepDefinition+0x11, AvoidHive (default true): hives push the creep away; ants have it off
 		"pushed_by_hives": String(d.get("AvoidHive", "true")) != "false",
+		"cd": sim.game.creep_defs.get(c.type, {"owner": 0, "group": 0, "target_mask": 0, "preferred": [], "search_radius": 0.0}),
 	})
 	match c.machine:
 		"HiveHunter":
@@ -128,7 +129,16 @@ func _input(c: Dictionary, ev: String) -> void:
 				"turnRight": c.state = "RandomTurnRight"
 				"movebeat": c.state = "RandomDirector"
 		"HiveHunter":
-			if s == "FindClosestHive":
+			# oracle: a fire beetle hit by a soldier while in MoveTarget goes hasAttacker -> FindAttacker ->
+			# foundAttacker -> Attack (row 4488, creep 148)
+			if ev == "hasAttacker" and s != "FindAttacker" and s != "Attack":  # (oracle row 4818: stays in Attack)
+				c.state = "FindAttacker"
+			elif s == "FindAttacker":
+				if ev == "foundAttacker":
+					c.state = "Attack"
+				elif ev == "notFoundAttacker":
+					c.state = "FindClosestHive"
+			elif s == "FindClosestHive":
 				if ev == "foundHive":
 					c.state = "WobblyDirector"
 				elif ev == "notFoundHive":
@@ -181,8 +191,19 @@ func _input(c: Dictionary, ev: String) -> void:
 func _input_ant(c: Dictionary, ev: String) -> void:
 	match c.state:
 		"FollowPath":
-			if ev == "heartbeat" and c.machine == "Worker":
-				c.state = "FindResource"
+			if ev == "heartbeat":
+				if c.machine == "Worker":
+					c.state = "FindResource"
+				elif c.machine in ["Soldier", "Spitter"]:
+					c.state = "FindPreferredEnemy"  # the SearchAndDestroy sub-machine
+		"FindPreferredEnemy":
+			if ev == "foundEnemy":
+				c.state = "Attack"
+			elif ev == "notFoundEnemy":
+				c.state = "FollowPath"
+		"Attack":
+			if ev == "targetLost":
+				c.state = "FindPreferredEnemy"
 		"FindResource":
 			if ev == "foundResource":
 				c.state = "GatherResource"
@@ -212,6 +233,8 @@ func _run(c: Dictionary, dt: float) -> void:
 			"RandomDirector": r = _random_director(c)
 			"Attack": r = _attack(c, dt)
 			"FollowPath": r = _follow_path(c, dt)
+			"FindAttacker": r = _find_attacker(c)
+			"FindPreferredEnemy": r = _find_preferred_enemy(c)
 			"GatherResource": r = _gather_resource(c, dt)
 			"SubGatherResource": r = _sub_gather_resource(c)
 			_: r = 0
@@ -286,6 +309,61 @@ func _find_resource(c: Dictionary, ant := false) -> int:
 		c.cool6c = 0.0  # SetAttackTarget
 		c.has_wp = false
 		_input(c, "foundResource")
+	return 1
+
+
+## CreepSimulator::FindAttacker: back at whoever hit it (+0x88), unless it is busy with a hive (+0x7c).
+func _find_attacker(c: Dictionary) -> int:
+	if not c.seeking and not _entity(c.get("attacker", 0)).is_empty():
+		c.target = c.attacker
+		c.cool6c = 0.0
+		_input(c, "foundAttacker")
+	else:
+		_input(c, "notFoundAttacker")
+	return 1
+
+
+## CreepSimulator::FindPreferredEnemy -> Simulator::FindPreferredTargetCreep: among the creeps in the
+## groups it attacks within max(80, EnemySearchRadius) (CellSystem::GetCellObjects: centre distance < query
+## radius + their radius), in the order of its preferred types, the first living creep (not a worker_group,
+## def+8 = 2) that attacks a hive or is within EnemySearchRadius + its radius.
+## (The cell system's visiting order only matters for ties; here it is the creep list's order.)
+func _find_preferred_enemy(c: Dictionary) -> int:
+	var R: float = c.cd.search_radius
+	var q := maxf(R, 80.0)
+	var mask := int(c.cd.target_mask)
+	var cands: Array = []
+	for o in sim.creeps:
+		if o == c or o.fresh or not o.get("alive", true) or (int(o.cd.group) & mask) == 0:
+			continue
+		var dx := F32.sub(o.pos.x, c.pos.x)
+		var dy := F32.sub(o.pos.y, c.pos.y)
+		var d2 := F32.add(F32.mul(dx, dx), F32.mul(dy, dy))
+		var qr := F32.add(q, o.radius)
+		if d2 < F32.mul(qr, qr):
+			cands.append(o)
+	var pref: Array = c.cd.preferred
+	if not pref.is_empty():
+		var rank := func(o: Dictionary) -> int:
+			var i := pref.find(o.type)
+			return i if i >= 0 else pref.size()
+		cands.sort_custom(func(a, b): return rank.call(a) < rank.call(b))
+	for o in cands:
+		if int(o.cd.owner) == 2:
+			continue
+		var tgt := _entity(o.get("target", 0))
+		var ok: bool = not tgt.is_empty() and tgt == sim.hive
+		if not ok:
+			var dx := F32.sub(c.pos.x, o.pos.x)
+			var dy := F32.sub(c.pos.y, o.pos.y)
+			var rr := F32.add(o.radius, R)
+			ok = F32.add(F32.mul(dx, dx), F32.mul(dy, dy)) < F32.mul(rr, rr)
+		if ok:
+			c.target = o.id
+			c.cool6c = 0.0
+			_input(c, "foundEnemy")
+			return 1
+	_input(c, "notFoundEnemy")
 	return 1
 
 
@@ -550,6 +628,7 @@ func _move_away_from_obstacle(c: Dictionary, dt: float) -> int:
 ## CreepSimulator::Attack: hit the target when Simulator::AttackTarget allows it, otherwise close in on it.
 func _attack(c: Dictionary, dt: float) -> int:
 	var t := _entity(c.target)
+	c.on_path = false
 	var step := F32.mul(_move_speed(c), dt)
 	if t.is_empty():
 		_input(c, "targetLost")
@@ -575,7 +654,7 @@ func _attack_target(c: Dictionary, t: Dictionary, dt: float) -> bool:
 		return true
 	c.cool6c = 0.0
 	c.cool68 = c.attack_delay
-	var dmg: float = c.resource_damage if t.type == 2 else c.attack_damage
+	var dmg: float = c.resource_damage if t.has("kind") else c.attack_damage
 	# Simulator::Aim copies the shared randomizer onto the stack and draws from the copy, so the shared
 	# state does not advance (oracle: the global (z, w) is unchanged across the two NextFp calls).
 	var half := F32.mul(c.inaccuracy, -0.5)
@@ -782,7 +861,9 @@ func _entity(id: int) -> Dictionary:
 	# update worker 47's group was made, and turns to its place in the group one update later)
 	for c in sim.creeps:
 		if c.id == id:
-			return {} if c.fresh else c
+			# nor one killed this update (oracle row 4848: a soldier whose target another ant killed earlier
+			# in the update loses it at once)
+			return {} if c.fresh or c.get("zombie", false) else c
 	return {}
 
 
