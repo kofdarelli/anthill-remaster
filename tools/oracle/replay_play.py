@@ -17,7 +17,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 import boot, emu, record
 from unicorn import UC_HOOK_CODE
-from unicorn.arm_const import UC_ARM_REG_LR
+from unicorn.arm_const import UC_ARM_REG_LR, UC_ARM_REG_SP
 
 level = sys.argv[1]
 frames = int(sys.argv[2]) if len(sys.argv) > 2 and not sys.argv[2].startswith("--") else 10 ** 9
@@ -147,6 +147,40 @@ if inputs_on:
     def gi_hook(uc, ad, s_, _):
         cur["gi"] = bytes(E.uc.mem_read(uc.reg_read(emu.REGS[1]), 0xa0)).hex()
     a = E.sym["_ZN3imf14TrailSimulator5InputERKNS_9GameInputE"]; E.uc.hook_add(UC_HOOK_CODE, gi_hook, begin=a, end=a)
+
+# --ui: the buttons the input reaches (for porting their hit areas): each Button::Input (trail menu buttons, the
+# selected trail's delete button; CustomGameInput, world points) and ButtonMenuItem::Input (toolbar, tutorial
+# menu; GameInput, screen points) while a finger is down, lifts or taps: ["UI", kind, object, name, input bytes,
+# the object's first 0x80 bytes, its polygon (Button: the one at +0x54; floats +0x00..+0x14 and the points)]
+if "--ui" in sys.argv:
+    def ui_hook(kind):
+        def f(uc, ad, s_, _):
+            this, inp = R(0), R(1)
+            ib = bytes(E.uc.mem_read(inp, 0xa0 if kind == "Item" else 0x30))
+            active = (ib[0] or ib[0x24] or ib[0xc] or ib[0x18]) if kind == "Button" else (ib[0x84] or ib[0x90] or ib[0x10])
+            if not active: return
+            nm = next((x for x in (sstr(this + o) for o in range(0x20, 0x80, 4)) if x and x.replace("_", "").isalnum()), "")
+            ev = ["UI", kind, this, nm, ib.hex(), bytes(E.uc.mem_read(this, 0x80)).hex()]
+            for po in ((E.r32(this + 0x54),) if kind == "Button" else (this + 0x34, E.r32(this + 0x34))):
+                try: ev.append([[f32(po + o) for o in range(0, 0x14, 4)], vec8(po + 0x14)])
+                except Exception: ev.append(None)
+            cur["ev"].append(ev)
+        return f
+    for n, k in (("_ZN3imf6Button5InputERKNS_15CustomGameInputE", "Button"), ("_ZN3imf14ButtonMenuItem5InputERKNS_9GameInputE", "Item")):
+        E.uc.hook_add(UC_HOOK_CODE, ui_hook(k), begin=E.sym[n], end=E.sym[n])
+    # TutorialMenu::Input: its animation (0 = shown, takes input) and the label background area it tests a tap
+    # (sp + 0x10) or a finger down (sp) against, read right after GetLabelBackgroundArea returns
+    ti = E.sym["_ZN3imf12TutorialMenu5InputERKNS_9GameInputE"]
+    sp_ = lambda: E.uc.reg_read(UC_ARM_REG_SP)
+    for off, kind, so in ((0x18, "anim", None), (0x68, "tap", 0x10), (0xec, "down", 0)):
+        E.uc.hook_add(UC_HOOK_CODE, (lambda kind, so: lambda uc, ad, s_, _: cur["ev"].append(
+            ["TutMenu", kind, R(0)] if so is None else ["TutMenu", kind, [f32(sp_() + so + o) for o in (0, 4, 8, 12)]]))(kind, so),
+            begin=ti + off, end=ti + off)
+    EVENTS.update({
+        "_ZN3imf14TrailSimulator15TrailMenuResultERKSs": lambda: ["TrailMenuResult", sstr(R(1))],
+        "_ZN3imf7Toolbar8OnBuyAntERKNS_20ButtonActivationDataE": lambda: ["OnBuyAnt"],
+        "_ZN3imf14TutorialSystem13OnNextPressedEv": lambda: ["OnNextPressed"],
+    })
 
 def ehook(fn):
     def f(uc, ad, s, _):
