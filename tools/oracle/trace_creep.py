@@ -1,4 +1,4 @@
-"""Trace one creep of a level in the oracle: which CreepSimulator / PathFinder / Simulator creep functions
+"""Trace one creep of a level in the oracle: the events its behaviour machine gets, which CreepSimulator / PathFinder / Simulator creep functions
 run for it on each frame, the random draws made on that frame (with the caller), and its raw 0x140-byte
 state and the shared randomizer's (z, w) after every frame.
 
@@ -52,6 +52,11 @@ for n in names:
 for n in ("_ZN3imf10Randomizer6NextFpEv", "_ZN3imf10Randomizer6NextFpEf", "_ZN3imf10Randomizer6NextFpEff",
           "_ZN3imf10Randomizer4NextEii", "_ZN3imf10Randomizer4NextEi"):
     a = E.sym[n]; E.uc.hook_add(UC_HOOK_CODE, rhook(n[18:]), begin=a, end=a)
+def ihook(uc, ad, s_, _):
+    if target[0] is not None and uc.reg_read(emu.REGS[0]) == E.r32(target[0] + 0x58):
+        sp = E.r32(uc.reg_read(emu.REGS[1]))
+        calls.append([label(), "input " + bytes(E.uc.mem_read(sp, 32)).split(b"\0")[0].decode("latin1")])
+a = E.sym["_ZN3imf15BehaviorMachine5InputERKSs"]; E.uc.hook_add(UC_HOOK_CODE, ihook, begin=a, end=a)
 E.uc.ctl_flush_tb()
 base[0] = g.frame + 15  # matches the level-frame labels used for creep 9 (g.frame - 315 with the level started at 300)
 g.start_level(level)

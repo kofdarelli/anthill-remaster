@@ -97,6 +97,7 @@ func _timers(c: Dictionary, dt: float) -> void:
 # --- the behaviour machines ---------------------------------------------------------------------------------
 
 const WOBBLY := ["WobblyDirector", "MoveTarget", "TurnLeft", "TurnRight"]
+const RANDOMLY := ["RandomDirector", "RandomTurnLeft", "RandomTurnRight"]
 
 
 func _input(c: Dictionary, ev: String) -> void:
@@ -107,7 +108,21 @@ func _input(c: Dictionary, ev: String) -> void:
 				if ev == "foundHive":
 					c.state = "WobblyDirector"
 				elif ev == "notFoundHive":
-					c.state = "MoveRandomly"
+					c.state = "RandomDirector"  # the MoveRandomly machine
+			elif s in RANDOMLY:
+				# Oracle, after the hive died: a creep that lost it in MoveTarget goes notFoundHive ->
+				# RandomDirector -> turnLeft -> TurnLeft (creep 21, row 4537); one that lost it in Attack
+				# runs RandomDirector twice: its first turn event starts the sub-machine over (creep 9, row
+				# 4539). Probably the machine nesting (Attack sits in the outer HiveHunter machine); taken as
+				# observed until the machine graphs are dumped.
+				if s == "RandomDirector" and ev in ["turnLeft", "turnRight"] and c.get("from_attack", false):
+					c.from_attack = false
+					c.state = "RandomDirector"
+				else:
+					match ev:
+						"turnLeft": c.state = "RandomTurnLeft"
+						"turnRight": c.state = "RandomTurnRight"
+						"movebeat": c.state = "RandomDirector"
 			elif s in WOBBLY:
 				match ev:
 					"moveTarget": c.state = "MoveTarget"
@@ -118,6 +133,7 @@ func _input(c: Dictionary, ev: String) -> void:
 					"targetLost": c.state = "FindClosestHive"
 			elif s == "Attack" and ev == "targetLost":
 				c.state = "FindClosestHive"
+				c.from_attack = true
 		"ResourceHunter":
 			# Seen in the oracle (creep 19, a ladybug): FindClosestResource -> MoveTarget; every heartbeat
 			# FindResource (a near search) and, when that finds nothing, FindClosestResource again.
@@ -126,7 +142,7 @@ func _input(c: Dictionary, ev: String) -> void:
 					if ev == "foundResource":
 						c.state = "MoveTarget"
 					elif ev == "notFoundResource":
-						c.state = "FindClosestResource" if s == "FindResource" else "MoveRandomly"
+						c.state = "FindClosestResource" if s == "FindResource" else "NotPorted"
 				"MoveTarget":
 					match ev:
 						"heartbeat": c.state = "FindResource"
@@ -143,8 +159,9 @@ func _run(c: Dictionary, dt: float) -> void:
 			"FindResource": r = _find_resource(c)
 			"WobblyDirector": r = _wobbly_director(c, dt)
 			"MoveTarget": r = _move_target(c, dt)
-			"TurnLeft": r = _turn(c, dt, -1.0)
-			"TurnRight": r = _turn(c, dt, 1.0)
+			"TurnLeft", "RandomTurnLeft": r = _turn(c, dt, -1.0)
+			"TurnRight", "RandomTurnRight": r = _turn(c, dt, 1.0)
+			"RandomDirector": r = _random_director(c)
 			"Attack": r = _attack(c, dt)
 			_: r = 0
 		if r == 0:
@@ -220,6 +237,19 @@ func _wobbly_director(c: Dictionary, dt: float) -> int:
 		0: _input(c, "turnLeft")
 		1: _input(c, "turnRight")
 		_: _input(c, "moveTarget")
+	return 1
+
+
+## CreepSimulator::RandomDirector: like WobblyDirector, but only turns (Next(0, 2): 0 left, 1 right).
+func _random_director(c: Dictionary) -> int:
+	var dt := sim.current_dt
+	if _move_inside_world(c, dt) != 0 or _move_away_from_obstacle(c, dt) != 0:
+		return 0
+	c.movebeat = sim.rng.next_fp_range(0.699999988079071, 1.2000000476837158)
+	if sim.rng.next_int(0, 2) == 0:
+		_input(c, "turnLeft")
+	else:
+		_input(c, "turnRight")
 	return 1
 
 

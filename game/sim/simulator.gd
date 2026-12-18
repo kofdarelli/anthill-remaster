@@ -27,6 +27,7 @@ var hive_destroyed_update := -1
 ## Camera+0x38. The camera belongs to the drawing side, but its shake draws from the shared randomizer
 ## (two NextFp(-shake, shake) per frame while shaking), so the simulation must model it.
 var camera_shake := 0.0
+var current_dt := 0.0
 var creeps: Array = []  # Simulator+0x58
 var trails: Array = []
 var creep_sim: CreepSim
@@ -55,6 +56,11 @@ func load_level() -> void:
 
 func update() -> void:
 	var dt := 0.0 if update_count < HOLD_UPDATES else DT
+	# The lost screen: from the second update after the hive's destruction the game passes dt = 0, the
+	# same hold as at the start (oracle: every creep, timer and the randomizer stand still from row 4539).
+	if hive_destroyed_update >= 0 and update_count >= hive_destroyed_update + 2:
+		dt = 0.0
+	current_dt = dt
 	_update_camera_shake()
 	_update_spawn_system(dt)
 	if update_count == 0:
