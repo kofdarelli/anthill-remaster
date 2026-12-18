@@ -36,6 +36,11 @@ var post_draw: Callable  # ops after the labels (vis)
 var on_update: Callable  # the subclass's Update after the menu's (dt)
 var quad_filter: Callable  # changes the menu's quads before they are added (q): an item's clip area
 var paused_by_transition := true  # AbstractMenu::Update returns while the System fades (GameTime+8)
+## PC play (Pc): the button the keyboard points at, shown in its "active" (pressed) look; "" for none. Set only by
+## the arrow keys (MenuNav), so a mouse or touch player never sees it and the oracle's draw lists are unchanged.
+var focus := ""
+## PC play: the screen's own keyboard handling (OptionsScreen); (action) -> true when it used the key.
+var on_key: Callable
 
 
 static func make(s: SceneFile, def: String, label_order: Array) -> MenuScreen:
@@ -66,7 +71,17 @@ func set_disabled(item: String, v: bool) -> void:
 ## ButtonMenuItem::UpdateAnimation: the item held on "disabled", "active" (pressed) or "idle".
 func _anim(b: String) -> void:
 	var st: Dictionary = buttons[b]
-	menu.goto_and_stop(b, "disabled" if st.disabled else ("active" if st.pressed else "idle"))
+	menu.goto_and_stop(b, "disabled" if st.disabled else ("active" if st.pressed or b == focus else "idle"))
+
+
+## PC play: the keyboard's highlight moves to button `b` ("" clears it).
+func set_focus(b: String) -> void:
+	var old := focus
+	focus = b
+	if buttons.has(old):
+		_anim(old)
+	if buttons.has(b):
+		_anim(b)
 
 
 ## AbstractMenuItem::SpriteSetVisible(false) (and SetEnabled(false): the item neither draws nor takes input).

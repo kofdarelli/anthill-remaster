@@ -81,6 +81,15 @@ func bonus_stars() -> int:
 	return (20 if cheats.get("stars_tier1", false) else 0) + (45 if cheats.get("stars_tier2", false) else 0)
 
 
+## The original Options menu's Reset progress (Menus::ResetProgress -> SessionSystem::CheatResetProgress): the levels
+## and their scores and the upgrades bought go back to a new install's; the shop's star packs (here the cheats) stay.
+func reset_progress() -> void:
+	unlocked = {"level0": true}
+	best = {}
+	upgrades = []
+	save()
+
+
 ## A won level: its best score and the levels it opens (SessionSystem after GameWonMenu's Continue).
 func level_won(level: String, score: int) -> void:
 	if score > best_score(level) or not best.has(level):

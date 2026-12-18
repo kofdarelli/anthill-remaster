@@ -84,7 +84,7 @@ func _init(save_data: SaveData = null) -> void:
 
 
 func t(key: String) -> String:
-	return String(text.get(key, key))
+	return Pc.text(key, String(text.get(key, key)))
 
 
 func touch(kind: String, pts: Array) -> void:
@@ -365,15 +365,52 @@ func _start_main_menu() -> void:
 	m.label("label_gamecenter", "white_menu_medium", t("menu_main_button_gamecenter"), 7)
 	m.label("label_exit", "white_menu_medium", t("menu_main_button_exit"), 7)
 	m.label("label_facebook", "white_menu_medium", t("menu_main_button_facebook"), 3)
-	m.button("button_play", _start_campaign_menu)
-	for b in ["button_options", "button_credits", "button_facebook", "button_wantmore", "button_exit"]:
+	m.button("button_play", _play_pressed)
+	m.button("button_options", start_options_menu)
+	for b in ["button_credits", "button_facebook", "button_wantmore"]:
 		m.button(b)
+	m.button("button_exit", _exit_pressed)
 	m.button("button_gamecenter", func() -> void: transition_to(ExtraScreens.best_scores(self, _start_main_menu), 1))
 	m.hide("button_wantmore")
-	m.hide("button_exit")
+	if not Pc.on:
+		m.hide("button_exit")  # the store builds' "Return to Games Menu"; on the PC it quits the game
 	m.hide("label_lite_badge")
 	m.start_intro()
 	transition_to(m, 1, func() -> void: world_t = Vector2(1, 0))
+
+
+## Play: the campaign menu; on the PC the first time, the controls guide before it.
+func _play_pressed() -> void:
+	if Pc.on and not Pc.get_s("guide_seen"):
+		Pc.set_s("guide_seen", true)
+		transition_to(ControlsGuide.make(self, _start_campaign_menu, func() -> void: start_options_menu(2)), 1)
+		return
+	_start_campaign_menu()
+
+
+## The main menu's Exit (PC): the game closes.
+func _exit_pressed() -> void:
+	var ml := Engine.get_main_loop()
+	if ml is SceneTree:
+		(ml as SceneTree).quit()
+
+
+var options: OptionsScreen = null
+
+
+## Menus::StartOptionsMenu (method 1): the original's options menu; on the PC with its Picture and Keys pages (page:
+## the one to show). Its Back is Menus::StartMainMenu.
+func start_options_menu(page := 0) -> void:
+	options = OptionsScreen.make(self, _start_main_menu)
+	if page != 0:
+		options.show_page(page)
+	transition_to(options.screen, 1)
+
+
+## PC: the controls guide again (Options > Keys); its buttons lead back to the Keys page.
+func show_controls_guide() -> void:
+	var back := func() -> void: start_options_menu(2)
+	transition_to(ControlsGuide.make(self, back, back), 1)
 
 
 ## Menus::StartCampaignMenu: CampaignMenu with its CampaignControlMenu (game/flow/campaign_screens.gd), method 1;
