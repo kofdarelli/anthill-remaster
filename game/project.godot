@@ -1,0 +1,26 @@
+config_version=5
+
+[application]
+
+config/name="Anthill Remaster"
+config/version="0.1.0"
+config/features=PackedStringArray("4.7", "GL Compatibility")
+config/use_custom_user_dir=true
+config/custom_user_dir_name="AnthillRemaster"
+run/max_fps=0
+boot_splash/show_image=false
+boot_splash/bg_color=Color(0, 0, 0, 1)
+
+[display]
+
+window/size/viewport_width=960
+window/size/viewport_height=640
+
+[physics]
+
+common/physics_ticks_per_second=60
+
+[rendering]
+
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
