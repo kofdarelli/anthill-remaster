@@ -314,7 +314,11 @@ func _find_resource(c: Dictionary, ant := false) -> int:
 	var found := {}
 	# not while carrying, going home with a piece or in a group
 	var free: bool = c.carrying == 0 and not c.resume_skip and not c.in_group
-	for r in sim.resources if free else []:
+	# Simulator::FindResource walks CellSystem::GetCellObjects(circle, 0x20): resources in cell order
+	# (row, column, arrival in the cell), not creation order (oracle row 7242, worker 699)
+	var pool: Array = sim.resources.duplicate() if free else []
+	pool.sort_custom(func(a, b): return [a.cell.y, a.cell.x, a.cell_seq] < [b.cell.y, b.cell.x, b.cell_seq])
+	for r in pool:
 		if not r.alive or r.cat == 1:
 			continue
 		if r.cat == 2 and not ant and GameData.num(sim.game.resources[r.kind], "Value", 0.0) < 1.0:
@@ -823,6 +827,7 @@ func _set_position(c: Dictionary, p: Vector2) -> void:
 		var r := _entity(c.carrying)
 		if not r.is_empty():
 			r.pos = p
+			sim.update_cell(r)
 
 
 ## CreepSimulator::UpdateTargetRotation

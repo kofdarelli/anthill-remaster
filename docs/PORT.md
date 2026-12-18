@@ -97,7 +97,7 @@ python -I tools/compare_play.py level0                                 # first d
 Godot --headless --audio-driver Dummy --path game -s res://tests/spline_check.gd   # splines vs oracle dumps
 ```
 
-Matches the oracle up to frame 7241 of 10680 (ids, positions, rotations, health, random state, food,
+Matches the oracle up to frame 7377 of 10680 (ids, positions, rotations, health, random state, food,
 score). Ported for it, each step checked on the frame where it first mattered:
 
 - Trails: Catmull-Rom `Spline2D` with its arc-length table, the CreepTrail side path (out 8 to the left,
@@ -110,7 +110,7 @@ score). Ported for it, each step checked on the frame where it first mattered:
   score, score floaters), the 0.25 s statebeat and fleeing (FindEnemyToFleeFrom, Flee).
 - Soldiers: FindPreferredEnemy (FindPreferredTargetCreep with group masks and preferred types from
   `data/creep_defs.json`, candidates in the cell system's order: 256 x 256 cells, row, column, group bit,
-  arrival in the cell), Attack.
+  arrival in the cell), Attack. FindResource walks resources in the same cell order.
 - Fights: HitTarget on creeps (evasion, half damage for acid/armoured, bomb/shell, bite/base,
   wasAttacked / hasAttacker, CallForBackup, fightsplat effect), KillTarget (ScoreOnKill, body, death and
   remains effects), HiveHunter's FindAttacker, food bugs (MoveRandomly).
@@ -123,4 +123,4 @@ score). Ported for it, each step checked on the frame where it first mattered:
 The input layer (touches to camera, trail drawing, trail menu, toolbar, tutorial buttons) and the real
 TutorialSystem (the replay feeds their results as commands); the spitter and its projectiles; the
 remaining bug machines; healing resources, milk larvae, upgrades, DisbandGroup; waves won/lost and the
-level end. Level 0 from frame 7242 on (see the report of the current divergence in docs/PLAN.md).
+level end. Level 0 from frame 7378 on (see the report of the current divergence in docs/PLAN.md).

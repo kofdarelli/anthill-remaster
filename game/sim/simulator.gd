@@ -194,6 +194,7 @@ func create_resource(type: String, pos: Vector2, rot: float, rname: String) -> D
 	if game.bodies.has(type):
 		r.body_age = 0  # dt > 0 updates lived; the parts come on the body's "updates"-th
 	resources.append(r)
+	update_cell(r)
 	return r
 
 
