@@ -330,9 +330,10 @@ tutorial panel (a PrimitiveBatch mask, then menu_popup: magnifier, the character
 toolbar (`ui`: wave bar, unit buttons, labels) -> top ui (pause) -> toolbar banner mask.
 
 **Parallax.** The second static batch's view is (-camera centre, z = -161 / zoom) and its entries carry the
-layer's depth (`parallaxN` -> N: 0, 20, 35, 50; ground 1). Painting entry at centre + (p - c) x 161 /
-(161 / zoom - N) (161 = half the 322 high camera rect) puts the layers where the oracle's pictures show them;
-the exact projection matrix has not been read from the library yet.
+layer's depth (`parallaxN` -> N: 0, 20, 35, 50; ground 1). The projection is System::UpdateProjection's (0x1fb14c):
+a perspective matrix (H/W, 1, -1, w = -z) on the real 960 x 640 screen with y flipped, so an entry lands at
+(240, 160) + (p - c) x 160 / (161 / zoom - N) screen units (160 = H/2 = 320 pixels; the old inferred 161 and
+centre 239.5 were near misses).
 
 **Port.** `Visualizer.build(world, level, frame)` makes the same draw list from the port's state;
 `game/tests/draw_frames.gd` writes it for chosen frames (`build/port/draws/`); `game/main.tscn` runs level 0 live
@@ -347,19 +348,67 @@ and `Painter` draws the list in the window. Measured against the oracle (`python
   space (xadvance + 1) / 2, line breaking measured with the full xadvance, lines centred in the field's bounds,
   titles right-aligned, values left, counts centred, prices on the box's bottom; the "+" of a price is in the
   button art).
-- wave bar: exact (width = 119 x (spawn clock - wave start) / wave length, colour 0xff0000a0); score label
+- wave bar: exact (width = 119 x (spawn clock - wave start) / wave length, colour below); score label
   exact when the tutorial panel is down.
 - tutorial message: same glyphs and lines (white_small, 363 wide, centred in the 65 high box).
 
-Not matching yet: animation frames of creeps and aphids (the port's clocks are its own: nested clips without
-labels play from the entity's first drawn frame; SpriteSimulator::UpdateSpriteInternal not read), effects
-(fight clouds, death drops, splat marks), floaters (score numbers), health bars, the build trail marker's pulse,
-the creep trail order, the toolbar's labels while it is hidden (the oracle draws them), PrimitiveBatch masks.
-Blend flag 4 is ignored.
+**Sprite clocks** (`game/draw/sprite_clock.gd`, SpriteSimulator::UpdateSpriteInternal 0x32e07c). Every Sprite
+node keeps its own clock: playing (+0xe4) adds dt x speed (+0x84) to its time (+0x64); frame (+0x70) =
+floor(time / (1/60)); past its last frame (+0x74, the largest child end) it stops (play once, +0xe6; done +0xe5)
+or starts over with time = fmod(time, (last + 1) / 60); a node whose last frame is 0 does not advance. Then the
+visible children whose frame range holds the node's frame are updated, in reverse order; children out of range
+keep their time. A new sprite does not play; PlayAll starts the whole tree. Per entity (Visualizer::EntityAdded,
+UpdateGameObjects): the hive stands still; a resource plays (PlayAll, once with SpritePlayOnce); an effect plays
+(fightsplat once); a creep's root is held on its animation label's frame and the label's clip (the first child
+in range) plays looping, once for attack_once, at the creep's speed for walk. `tools/oracle/sprite_probe.py`
+dumps the original's trees; `tools/compare_anim.py` sets the labels side by side.
+
+**Creep animation** (Creep+0x148 StateMachine, label +0x164, speed +0x134; drawing only, no random draws). The
+first state is idle. CreepSimulator::UpdatePositionAndRotation triggers "idle" (MoveSpeed <= 0, step <= 0, or
+arrived and not turning) else "walk" at speed step / (MoveSpeed x dt), for the group's ants too;
+Simulator::AttackTarget triggers AttackAnimation ("attack") in the warm-up and fire branches. Level 0: the
+port's 1275 label changes equal the original's.
+
+**Draw order.** Visualizer::Draw(group) sorts the group's game objects by Entity+0x28 (creeps HeightPriority,
+resources -0.1 when made and the carrier's + 0.1 while carried: Simulator::UpdateResource), ties within 1e-5
+by id; then it walks the effect objects in the order of a boost::unordered_map keyed by id (bucket order, each
+bucket's newest first, rehash moving old buckets in order: `game/draw/hash_order.gd`; 53 buckets at frame
+10400). The frame-1500 "colourful bug instead of an orange ant" at (580, 330) was the spitterbeetle body part
+carried by worker_group 55: drawn last, above its carriers, because of the + 0.1.
+
+**Effects.** KillTarget: DeathEffect in the air group (plays once, DeathEffectScale), RemainsEffect in the dirt
+group for 90 s, each at angle NextFp(2 pi); HitTarget on a non-player creep: fightsplat (air, once). Simulator
+removes a played-once effect when the Visualizer marks its sprite done, a timed one when its time runs out. A
+timed effect fades: sprite rgba = time left (before this frame's decrement) / 90. Colours become Color4B by
+truncation (0.63 -> 0xa0).
+
+**Creep trails.** A cancelled trail retracts (RetractTrail: (0.2 + 0.7 x clamp((length - 100) / 2400)) s) and
+is dropped once retracted and walked by no creep; the port's extra 11-dot trail at frame 1500 was one.
+
+**Build trail marker.** The "handle" sprite at the end point, 1 / zoom big, held on "idle" while the finger draws
+and "active" (a looping pulse clip) while it waits (Visualizer::UpdateBuildTrails).
+
+**Wave bar colour.** Toolbar::Update sets it: (0.63, 0, 0) = 0xff0000a0, red; past 85 % of the wave it pulses,
+v = 0.5 + 0.5 sin(10 t), colour (v + (1 - v) x 0.63, v / 4, 0): orange (1, 0.25, 0) at the peak. render_draws.py was right; an orange bar in the window is the pulse (t: the port uses frame / 60, not
+compared).
+
+**Hidden toolbar.** Under HideToolbar the original still draws the toolbar's 12 text fields, in colour 0
+(transparent), and none of its sprites; the port does the same.
+
+Measured (`python -I tools/compare_draws.py level0 300,1500,5000,10400`), world quads matched / oracle:
+300 12/12 (before: 3), 1500 16/16 (5), 5000 66/66 (19 of 66 vs 35), 10400 79/79 (36 of 79 vs 45), every model
+and colour equal; creep trails 13/13 and 38/38 (before: the port drew 24 and 49); build trails exact (the
+marker was 1.15-1.95 off); frame 300 108 quads as the oracle's (83).
+
+Not matching yet: floaters (DrawFloaters: the score "+n" glyphs, one each at frames 5000 and 10400), health bars
+(the PrimitiveBatch prects after the build trails), PrimitiveBatch masks (tutorial pview, toolbar banner), the
+won screen's banner text and ui_banner menus at 10400, a 3.0 / 8.0 offset in some label glyphs, one space glyph
+(zero size) at 1500, layer 3 and the second DrawCreepTrailsInternal pass (empty in level 0). Blend flag 4 is
+ignored.
 
 ## Not ported yet
 
-Drawing details listed above (animation clocks, effects, floaters, health bars), obstacle pushes in ActiveTrailInput (level 0's only polygon is the world rim; a warning is printed if reached),
+Drawing details listed above (floaters, health bars, masks), obstacle pushes in ActiveTrailInput (level 0's only polygon is the world rim; a warning is printed if reached),
 the pause button and the other menus; the spitter and its projectiles; the
 remaining bug machines; healing resources, milk larvae, upgrades, DisbandGroup; the won and lost menus
 (the simulation side of both is ported: the freeze after the hive's destruction, the wavesDone freeze).
