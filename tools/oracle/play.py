@@ -115,7 +115,9 @@ class Bot:
 
     # ---- touches (all logged) --------------------------------------------------------------------
     def touch(self, kind, *pts):
-        self.rows.append({"frame": self.frame, "touch": kind, "points": [[round(x, 3), round(y, 3)] for x, y in pts]})
+        # the points exactly as the game gets them (System::Input* takes 32-bit floats), so a replay feeds the same bits
+        f32 = lambda v: struct.unpack("<f", struct.pack("<f", v))[0]
+        self.rows.append({"frame": self.frame, "touch": kind, "points": [[f32(x), f32(y)] for x, y in pts]})
         self.g.touch(kind, *pts)
 
     def tap(self, x, y, hold=2):

@@ -1,0 +1,201 @@
+"""Replay a play recording (play.py's <level>.play.jsonl) in the oracle, feeding the recorded touches on
+the recorded frames, and log what the simulation does on every frame: the shared randomizer's (z, w)
+after the frame, every random draw with the function that made it, and simulator-level events (trails
+built, ants bought, creeps made and killed, score, tutorial steps and signals).
+
+    .venv/Scripts/python.exe -B tools/oracle/replay_play.py level0 [frames] [--out build/oracle/level0.replay.jsonl]
+
+Each snapshot row of the recording is compared with the oracle's own snapshot on the same frame (the
+oracle is deterministic, so they must be identical; a difference means the replay is not faithful).
+Output: one line per frame {"f": frame, "rng": [z, w], "draws": [caller, ...], "ev": [[name, ...], ...],
+"creeps": [...], "other": {...} (as record.py), "res": food, "score": score, "tut": tutorial step}.
+Frame f is the frame number of play.py (0 = first in-game frame); the line describes the update that took
+the game from f to f + 1, i.e. the state recorded in snapshot row f + 1.
+"""
+import bisect, json, struct, sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).parent))
+import boot, emu, record
+from unicorn import UC_HOOK_CODE
+from unicorn.arm_const import UC_ARM_REG_LR
+
+level = sys.argv[1]
+frames = int(sys.argv[2]) if len(sys.argv) > 2 and not sys.argv[2].startswith("--") else 10 ** 9
+out = Path(sys.argv[sys.argv.index("--out") + 1]) if "--out" in sys.argv else emu.ROOT / f"build/oracle/{level}.replay.jsonl"
+rec = [json.loads(l) for l in open(emu.ROOT / f"build/oracle/{level}.play.jsonl")]
+touches, snaps = {}, {}
+for r in rec:
+    if "touch" in r: touches.setdefault(r["frame"], []).append((r["touch"], [tuple(p) for p in r["points"]]))
+    else: snaps[r["frame"]] = r
+last = max(snaps)
+
+g = boot.Game(); E = g.E
+_fn = sorted((a, n) for n, a in E.sym.items() if E.fsize.get(n, 0) > 0); _fa = [a for a, _ in _fn]
+def name_of(addr):
+    i = bisect.bisect_right(_fa, addr) - 1
+    return _fn[i][1] if i >= 0 else hex(addr)
+def f32(a): return struct.unpack("<f", struct.pack("<I", E.r32(a)))[0]
+def fv(a): return [f32(a), f32(a + 4)]
+def sstr(p): return record.std_str(E, p)
+def vec8(a):
+    b, e = E.r32(a), E.r32(a + 4)
+    return [fv(p) for p in range(b, e, 8)] if 0 <= e - b < 1 << 16 else []
+
+def vec16(a):
+    b, e = E.r32(a), E.r32(a + 4)
+    return [[f32(p), f32(p + 4), f32(p + 8), f32(p + 12)] for p in range(b, e, 16)] if 0 <= e - b < 1 << 18 else []
+seen_trails = set()
+
+def def_name(d):   # record.def_name without its address cache (an event hook must not fill that cache)
+    return next((s for s in (sstr(d + o) for o in range(0, 0x20, 4)) if s and s.isidentifier()), f"def@{d:#x}")
+
+cur = {"draws": [], "ev": []}; rng = [None]
+def rhook(n):
+    def f(uc, ad, s, _):
+        if rng[0] is None: rng[0] = uc.reg_read(emu.REGS[0])
+        cur["draws"].append(name_of(uc.reg_read(UC_ARM_REG_LR)))
+    return f
+for n in ("_ZN3imf10Randomizer6NextFpEv", "_ZN3imf10Randomizer6NextFpEf", "_ZN3imf10Randomizer6NextFpEff",
+          "_ZN3imf10Randomizer4NextEii", "_ZN3imf10Randomizer4NextEi"):
+    a = E.sym[n]; E.uc.hook_add(UC_HOOK_CODE, rhook(n), begin=a, end=a)
+
+R = lambda i: E.uc.reg_read(emu.REGS[i])
+EVENTS = {
+    "_ZN3imf14TrailSimulator14ConstructTrailERKSs": lambda: ["ConstructTrail", sstr(R(1)), E.r32(E.r32(R(0) + 4) + 0x80), vec8(E.r32(R(0) + 4) + 0x94)],
+    "_ZN3imf14TrailSimulator15TrailMenuResultERKSs": lambda: ["TrailMenuResult", sstr(R(1))],
+    "_ZN3imf14TrailSimulator10StartTrailERKNS_9fpVector2Ejf": lambda: ["StartTrail", fv(R(1)), R(2)],
+    "_ZN3imf14TrailSimulator16CancelCreepTrailEPNS_10CreepTrailE": lambda: ["CancelCreepTrail", E.r32(R(1) + 0x10)],
+    "_ZN3imf14TrailSimulator16CancelBuildTrailEv": lambda: ["CancelBuildTrail"],
+    "_ZN3imf14TrailSimulator11SelectTrailERKNS_9fpVector2EPNS_10CreepTrailE": lambda: ["SelectTrail", fv(R(1)), E.r32(R(2) + 0x10) if R(2) else 0],
+    "_ZN3imf14TrailSimulator18ClearSelectedTrailEv": lambda: ["ClearSelectedTrail"],
+    "_ZN3imf9Simulator9TryBuyAntERKSs": lambda: ["TryBuyAnt", sstr(R(1))],
+    "_ZN3imf9Simulator11CreateCreepERKNS_15CreepDefinitionERKNS_9fpVector2ERKSs": lambda: ["CreateCreep", def_name(R(1)), fv(R(2)), sstr(R(3))],
+    "_ZN3imf9Simulator10KillTargetERNS_18CreepAttackProfileERNS_10GameObjectE": lambda: ["KillTarget", E.r32(R(2) + 0x10)],
+    "_ZN3imf9Simulator14CreateResourceERKNS_18ResourceDefinitionERKNS_9fpVector2EfRKSs": lambda: ["CreateResource", fv(R(2))],
+    "_ZN3imf9Simulator8AddScoreENS_6Player13ScoreTypeEnumEiRKNS_9fpVector2Eb": lambda: ["AddScore", R(1), emu.s32(R(2))],
+    "_ZN3imf9Simulator16CreateProjectileENS_20ProjectileDefinition14ProjectileTypeERKNS_18CreepAttackProfileERKNS_10Projectile20ProjectileAttackDataERKNS_9fpVector2Ef": lambda: ["CreateProjectile", R(1)],
+    "_ZN3imf9Simulator11AttachCreepERNS_5CreepERNS_8ResourceE": lambda: ["AttachCreep", E.r32(R(1) + 0x10), E.r32(R(2) + 0x10)],
+    "_ZN3imf4Hive13RegisterTrailERKSsj": lambda: ["RegisterTrail", sstr(R(1)), R(2)],
+    "_ZN3imf4Hive15UnregisterTrailERKSsj": lambda: ["UnregisterTrail", sstr(R(1)), R(2)],
+    "_ZN3imf14TutorialSystem6SignalERKSs": lambda: ["Signal", sstr(R(1))],
+    "_ZN3imf14TutorialSystem8NewStateEv": lambda: ["NewState"],
+}
+def entity_hook(uc, ad, s_, _):
+    # every Entity takes the next id (Entity::Entity); log what kind and which constructor made it
+    cur["ev"].append(["Entity", uc.reg_read(emu.REGS[1]), name_of(uc.reg_read(UC_ARM_REG_LR))])
+for n in ("_ZN3imf6EntityC1ENS0_14EntityTypeEnumE", "_ZN3imf6EntityC2ENS0_14EntityTypeEnumE"):
+    if n in E.sym: E.uc.hook_add(UC_HOOK_CODE, entity_hook, begin=E.sym[n], end=E.sym[n])
+
+def iface_hook(uc, ad, s_, _):
+    # Interfaces (trail menu buttons, the selected-trail marker, ...) take entity ids too: log who makes them
+    cur["ev"].append(["Interface", uc.reg_read(emu.REGS[1]), name_of(uc.reg_read(UC_ARM_REG_LR))])
+for n in ("_ZN3imf9InterfaceC1ENS0_13InterfaceTypeERKSs", "_ZN3imf9InterfaceC2ENS0_13InterfaceTypeERKSs"):
+    if n in E.sym: E.uc.hook_add(UC_HOOK_CODE, iface_hook, begin=E.sym[n], end=E.sym[n])
+
+# --trace 16,17: for these creep ids, log every CreepSimulator / Simulator creep function run for them, the
+# events their behaviour machine gets, and their raw 0x1a0 bytes after each frame (row "trace")
+trace_ids = set(int(x) for x in sys.argv[sys.argv.index("--trace") + 1].split(",")) if "--trace" in sys.argv else set()
+def creep_id_of(p):
+    try: return E.r32(p + 0x10) if E.r32(p) == creep_vt[0] else None
+    except Exception: return None
+creep_vt = [None]
+def thook(n):
+    short = n.replace("_ZN3imf14CreepSimulator", "CS:").replace("_ZN3imf9Simulator", "S:")[:60]
+    def f(uc, ad, s_, _):
+        if creep_vt[0] is None: return
+        for r in (1, 2, 3):
+            cid = creep_id_of(uc.reg_read(emu.REGS[r]))
+            if cid in trace_ids:
+                cur["ev"].append(["T", cid, short]); return
+    return f
+def tihook(uc, ad, s_, _):
+    m = uc.reg_read(emu.REGS[0])
+    for c in trace_ptrs.values():
+        if m == E.r32(c + 0x58):
+            sp = E.r32(uc.reg_read(emu.REGS[1]))
+            cur["ev"].append(["T", E.r32(c + 0x10), "input " + bytes(E.uc.mem_read(sp, 32)).split(b"\0")[0].decode("latin1")])
+trace_ptrs = {}
+if trace_ids:
+    for n in E.sym:
+        if (n.startswith("_ZN3imf14CreepSimulator") or (n.startswith("_ZN3imf9Simulator") and ("Creep" in n or "Target" in n or "Attach" in n))) and E.fsize.get(n, 0) > 0:
+            E.uc.hook_add(UC_HOOK_CODE, thook(n), begin=E.sym[n], end=E.sym[n])
+    a = E.sym["_ZN3imf15BehaviorMachine5InputERKSs"]; E.uc.hook_add(UC_HOOK_CODE, tihook, begin=a, end=a)
+
+def ehook(fn):
+    def f(uc, ad, s, _):
+        try: cur["ev"].append(fn())
+        except Exception as ex: cur["ev"].append(["error", str(ex)])
+    return f
+for n, fn in EVENTS.items():
+    E.uc.hook_add(UC_HOOK_CODE, ehook(fn), begin=E.sym[n], end=E.sym[n])
+E.uc.ctl_flush_tb()
+
+# start the level exactly as play.py's Bot.start does
+while not g.menus or g.frame < 300: g.step()
+g.start_level(level); g.sim = None
+while g.state != 4 or not g.sim: g.step()
+cur["draws"].clear(); cur["ev"].clear()
+tut_sys = [None]
+a = E.sym["_ZN3imf14TutorialSystem6UpdateERKNS_8GameTimeE"]
+E.uc.hook_add(UC_HOOK_CODE, lambda uc, ad, s, _: tut_sys.__setitem__(0, uc.reg_read(emu.REGS[0])), begin=a, end=a); E.uc.ctl_flush_tb()
+
+tut_off = [-1]
+def tut_state():
+    # TutorialSystem internals for the port's tutorial: +0x8c the step's clock, +0x90 the typed-character clock,
+    # +0x98/+0x9c characters shown/total, +0x40 the step's flags still waiting [name, start, +8, type]
+    t = tut_sys[0]
+    if not t: return None
+    pend = [[record.std_str(E, a), E.rf(a + 4), E.rf(a + 8), E.r32(a + 0xc)] for a in range(E.r32(t + 0x40), E.r32(t + 0x44), 0x28)]
+    return [E.rf(t + 0x8c), E.rf(t + 0x90), emu.s32(E.r32(t + 0x98)), emu.s32(E.r32(t + 0x9c)), pend]
+def tut_flags():
+    # TutorialSystem+0x4c: the active flags, a vector of shared_ptr<FlagWrapper> (8 bytes each); the wrapper holds a
+    # float at +0 and the definition's Flag from +4 (its name string first)
+    if not tut_sys[0]: return []
+    b, e = E.r32(tut_sys[0] + 0x4c), E.r32(tut_sys[0] + 0x50)
+    return [[record.std_str(E, E.r32(a) + 4), E.rf(E.r32(a))] for a in range(b, e, 8)]
+bad = 0; f = 0; outf = open(out, "w")
+def check(frame):
+    global bad
+    want = snaps.get(frame)
+    if not want: return
+    creeps, other = record.snapshot(E, g.sim)
+    if creeps != want["creeps"] or other != want["other"]:
+        bad += 1
+        if bad <= 3:
+            print(f"frame {frame}: the replay differs from the recording", flush=True)
+            print("  oracle ", json.dumps([creeps, other])[:1500]); print("  recording", json.dumps([want["creeps"], want["other"]])[:1500])
+check(0)
+while f < min(frames, last):
+    for kind, pts in touches.get(f, []):
+        cur["ev"].append(["touch", kind, pts]); g.touch(kind, *pts)
+    g.step()
+    if tut_sys[0] and tut_off[0] < 0:   # the step name's std::string in TutorialSystem, found as play.py does
+        tut_off[0] = next((o for o in range(0, 0x100, 4) if record.std_str(E, tut_sys[0] + o)), -1)
+    for t in record.vec(E, g.sim + 0xa0):                # CreepTrails: dump each new one once, for the port's trail tests
+        tid = E.r32(t + 0x10)
+        if tid not in seen_trails:
+            seen_trails.add(tid)
+            cur["ev"].append(["TrailDump", tid, {"raw": bytes(E.uc.mem_read(t, 0xd8)).hex(), "input": vec8(t + 0x40),
+                "control": vec8(t + 0x4c), "table": vec16(t + 0x64), "side": vec8(t + 0x94)}])
+    if trace_ids:
+        b_, e_ = E.r32(g.sim + 0x4c), E.r32(g.sim + 0x50)
+        for p in range(b_, e_, 4):
+            c = E.r32(p); cid = E.r32(c + 0x10)
+            if creep_vt[0] is None: creep_vt[0] = E.r32(c)
+            if cid in trace_ids: trace_ptrs[cid] = c
+        for cid, c in list(trace_ptrs.items()):
+            if E.r32(c + 0x10) != cid: del trace_ptrs[cid]; continue
+            cur["ev"].append(["TS", cid, bytes(E.uc.mem_read(c, 0x1a0)).hex()])
+    creeps, other = record.snapshot(E, g.sim)
+    player = E.r32(g.sim + 0x18)
+    row = {"f": f, "rng": [E.r32(rng[0] + 8), E.r32(rng[0] + 4)] if rng[0] else None, "draws": cur["draws"][:], "ev": cur["ev"][:],
+           "creeps": creeps, "other": other, "res": emu.s32(E.r32(player)),
+           "score": emu.s32(E.call("_ZNK3imf6Player13GetTotalScoreEv", player)[0]),
+           "tut": record.std_str(E, tut_sys[0] + tut_off[0]) if tut_sys[0] and tut_off[0] >= 0 else "",
+           "flags": tut_flags(), "tsys": tut_state()}
+    outf.write(json.dumps(row, separators=(",", ":")) + "\n")
+    cur["draws"].clear(); cur["ev"].clear()
+    f += 1
+    check(f)
+outf.close()
+print(json.dumps({"frames": f, "snapshots_differing": bad, "out": str(out)}))

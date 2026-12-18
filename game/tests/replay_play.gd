@@ -1,0 +1,114 @@
+## Replay a played level (tools/oracle/play.py) in the port and write one row per frame, to compare with the
+## oracle's own replay of the same recording (tools/oracle/replay_play.py, build/oracle/<level>.replay.jsonl).
+##
+##   Godot --headless --audio-driver Dummy --path game -s res://tests/replay_play.gd -- level0 [frames] [commands]
+##
+## Input comes in one of two layers:
+##   commands  the simulator-level calls the oracle made on each frame (trail built from these points, ant
+##             bought, tutorial step entered), read from the oracle's replay log. This checks the simulation
+##             alone: trails, ants, fights, deaths, score.
+##   touches   (not yet) the recorded touches, through the port's input layer (InputHandler, camera, trail
+##             drawing, trail menu, toolbar, tutorial buttons), as the original gets them.
+## Writes ../build/port/<level>.play.jsonl: rows {"f", "rng", "creeps", "other", "res", "score", "tut", "ev"},
+## row f being the state after the update that follows frame f (the oracle log's convention).
+extends SceneTree
+
+
+func _init() -> void:
+	var args := OS.get_cmdline_user_args()
+	var level_name: String = args[0] if args.size() > 0 else "level0"
+	var frames: int = int(args[1]) if args.size() > 1 else 100000
+	var mode: String = args[2] if args.size() > 2 else "commands"
+	var game := GameData.load_all()
+	var level := LevelData.load_level(level_name, game)
+	if level == null:
+		quit(2)
+		return
+	var root := ProjectSettings.globalize_path("res://").path_join("..").simplify_path()
+	var feed := {}
+	if mode == "commands":
+		feed = _read_commands(root.path_join("build/oracle/%s.replay.jsonl" % level_name))
+		frames = mini(frames, int(feed.get("frames", frames)))
+	var rng := Randomizer.new()
+	var rs: Dictionary = level.geo.rand_level_ctor
+	rng.set_state(int(rs.z), int(rs.w))
+	var sim := Simulator.new(level, rng)
+	sim.load_level()
+	# the tutorial starts with the level: its first step and flags are already there for the load-frame update
+	for c in feed.get(0, []):
+		if c[0] in ["tut", "flags"]:
+			sim.command(c)
+	sim.update()  # the load-frame update; play.py's frame 0 is the state after it
+	var out_dir := root.path_join("build/port")
+	DirAccess.make_dir_recursive_absolute(out_dir)
+	var f := FileAccess.open(out_dir.path_join(level_name + ".play.jsonl"), FileAccess.WRITE)
+	for i in frames:
+		for c in feed.get(i, []):
+			sim.command(c)
+		sim.events.clear()
+		sim.update()
+		var row := sim.snapshot(i)
+		row.erase("frame")
+		row.erase("t")
+		row.f = i
+		row.ev = sim.events.duplicate()
+		f.store_line(JSON.stringify(row))
+	f.close()
+	print("replay_play %s (%s): %d frames, %d creeps made, %d random draws" % [level_name, mode, frames, sim.next_id, rng.draws])
+	quit(0)
+
+
+## The oracle's simulator-level calls, by frame: {frame: [command, ...], "frames": n}. A command is the event
+## array as the oracle logged it (["ConstructTrail", kind, hive id, points], ["TryBuyAnt", kind], ...), plus
+## ["tut", step] when the tutorial step the oracle shows changes.
+func _read_commands(path: String) -> Dictionary:
+	var out := {}
+	var fa := FileAccess.open(path, FileAccess.READ)
+	if fa == null:
+		push_error("no oracle replay log at " + path)
+		return out
+	var n := 0
+	var tut := ""
+	var flags: Array = []
+	const TAKE := ["ConstructTrail", "TryBuyAnt", "CancelCreepTrail", "CancelBuildTrail", "SelectTrail", "ClearSelectedTrail"]
+	while not fa.eof_reached():
+		var line := fa.get_line()
+		if line.is_empty():
+			continue
+		var r: Dictionary = JSON.parse_string(line)
+		var fr := int(r.f)
+		var cmds: Array = []
+		if String(r.get("tut", "")) != tut:
+			tut = String(r.tut)
+			cmds.append(["tut", tut])
+		var fl: Array = []
+		for x in r.get("flags", []):
+			fl.append(String(x[0]))
+		if fl != flags:
+			flags = fl
+			cmds.append(["flags", fl])
+		var ids := 0
+		var prev := ""
+		for e in r.ev:
+			if e[0] == "Entity" and int(e[1]) == 4:
+				ids += 1  # an Interface (trail menu button, selection marker): only its id matters here
+			elif e[0] == "CancelBuildTrail" and prev == "StartTrail":
+				pass  # StartTrail's own cancel; the port's PostUpdate does that part
+			elif e[0] == "ConstructTrail":
+				# the trail's spline goes through the build trail's spline points, which end on the trail's target
+				# (snapped to a resource by the drawing input); the oracle dumps them with the new CreepTrail
+				var pts: Array = e[3]
+				for d in r.ev:
+					if d[0] == "TrailDump":
+						pts = d[2]["input"]
+				cmds.append(["ConstructTrail", e[1], e[2], pts])
+			elif e[0] in TAKE:
+				cmds.append(e)
+			prev = String(e[0])
+		if ids > 0:
+			cmds.append(["ids", ids])
+		if not cmds.is_empty():
+			out[fr] = cmds
+		n = fr + 1
+	out["frames"] = n
+	return out

@@ -31,8 +31,8 @@ func on_creep_created(c: Dictionary) -> void:
 		"speedmul": 1.0,  # +0x130
 		"move_speed": GameData.num(d, "MoveSpeed", 0.0),  # def+0x7c
 		"turn_speed": 0.4,  # def+0x80 (TurnLeft/TurnRight), default (evidence B: definition read in the oracle)
-		"rot_speed": 3.0,  # def+0x84
-		"rot_speed_fast": 6.6,  # def+0x88, used when more than 45 degrees off
+		"rot_speed": GameData.num(d, "RotationSpeed", 3.0),  # def+0x84
+		"rot_speed_fast": GameData.num(d, "RotationSpeedFast", 6.6),  # def+0x88, used when more than 45 degrees off
 		"attack_radius": GameData.num(d, "AttackRadius", 0.0),  # def+0x90
 		"attack_damage": GameData.num(d, "AttackDamage", 0.0),  # def+0x94
 		"attack_delay": GameData.num(d, "AttackDelayTime", 0.5),  # def+0x98 (firebeetle: 0.5 read in the oracle)
@@ -43,12 +43,20 @@ func on_creep_created(c: Dictionary) -> void:
 		"state": "",
 		"fresh": true,
 		"seeking": false,
+		# trail walkers (ants): +0x8c trail id, +0x90 on the way out, +0x64 how far along the trail's side
+		# path, +0x188/+0x18c the waypoint it walks to, +0x80 the resource it carries
+		"trail": 0, "on_path": false, "path_pos": 0.0, "has_wp": false, "wp": Vector2.ZERO, "carrying": 0,
+		"resume_skip": false,  # +0x92
+		# CreepDefinition+0x11, AvoidHive (default true): hives push the creep away; ants have it off
+		"pushed_by_hives": String(d.get("AvoidHive", "true")) != "false",
 	})
 	match c.machine:
 		"HiveHunter":
 			c.state = "FindClosestHive"
 		"ResourceHunter":
 			c.state = "FindClosestResource"
+		"Worker", "Soldier", "Spitter", "WorkerGroup":
+			c.state = "FollowPath"
 		_:
 			c.state = ""  # not ported yet: the creep stands still
 
@@ -102,6 +110,9 @@ const RANDOMLY := ["RandomDirector", "RandomTurnLeft", "RandomTurnRight"]
 
 func _input(c: Dictionary, ev: String) -> void:
 	var s: String = c.state
+	if c.machine in ["Worker", "Soldier", "Spitter", "WorkerGroup"]:
+		_input_ant(c, ev)
+		return
 	match c.machine:
 		"HiveHunter":
 			if s == "FindClosestHive":
@@ -150,19 +161,44 @@ func _input(c: Dictionary, ev: String) -> void:
 						"targetLost": c.state = "FindClosestResource"
 
 
+## The ant machines (assembled in CreepSimulator's constructor; tools/machines.py and the event names read
+## from its map literals): FindAndGather = FollowPath -heartbeat-> FindResource -foundResource->
+## GatherResource -subGatherResource-> SubGatherResource; notFoundResource and doneGatherResource /
+## doneSubGatherResource lead back to FollowPath.
+func _input_ant(c: Dictionary, ev: String) -> void:
+	match c.state:
+		"FollowPath":
+			if ev == "heartbeat" and c.machine == "Worker":
+				c.state = "FindResource"
+		"FindResource":
+			if ev == "foundResource":
+				c.state = "GatherResource"
+			elif ev == "notFoundResource":
+				c.state = "FollowPath"
+		"GatherResource":
+			if ev == "doneGatherResource":
+				c.state = "FollowPath"
+			elif ev == "subGatherResource":
+				c.state = "SubGatherResource"
+		"SubGatherResource":
+			if ev == "doneSubGatherResource":
+				c.state = "FollowPath"
+
+
 func _run(c: Dictionary, dt: float) -> void:
 	for i in 8:
 		var r := 0
 		match c.state:
 			"FindClosestHive": r = _find_closest_hive(c)
 			"FindClosestResource": r = _find_closest_resource(c)
-			"FindResource": r = _find_resource(c)
+			"FindResource": r = _find_resource(c, c.home != 0 if c.has("home") else false)
 			"WobblyDirector": r = _wobbly_director(c, dt)
 			"MoveTarget": r = _move_target(c, dt)
 			"TurnLeft", "RandomTurnLeft": r = _turn(c, dt, -1.0)
 			"TurnRight", "RandomTurnRight": r = _turn(c, dt, 1.0)
 			"RandomDirector": r = _random_director(c)
 			"Attack": r = _attack(c, dt)
+			"FollowPath": r = _follow_path(c, dt)
 			_: r = 0
 		if r == 0:
 			return
@@ -207,13 +243,13 @@ func _find_closest_resource(c: Dictionary) -> int:
 
 ## CreepSimulator::FindResource: a resource within BaseRadius + 60 (Simulator::FindResource over the cell
 ## grid; with one candidate the grid order does not matter).
-func _find_resource(c: Dictionary) -> int:
+func _find_resource(c: Dictionary, ant := false) -> int:
 	var reach := F32.add(c.radius, 60.0)
 	var found := {}
 	for r in sim.resources:
 		if not r.alive or r.cat == 1:
 			continue
-		if r.cat == 2:  # bugs skip artifacts (the bool argument: definition type != 1)
+		if r.cat == 2 and not ant:  # bugs skip artifacts (the bool argument: definition type != 1)
 			continue
 		var dx := F32.sub(r.pos.x, c.pos.x)
 		var dy := F32.sub(r.pos.y, c.pos.y)
@@ -227,6 +263,62 @@ func _find_resource(c: Dictionary) -> int:
 		c.target = found.id
 		_input(c, "foundResource")
 	return 1
+
+
+## CreepSimulator::FollowPath: walk the trail's side path in 16-unit waypoints; past its end the ant is
+## home (ReturnAnt). A retracting trail or a carried load sends it onto the way back (SkipPath).
+func _follow_path(c: Dictionary, dt: float) -> int:
+	var t := sim.trail_sim.get_trail(c.trail)
+	if t.is_empty():
+		return 0
+	if not c.on_path:
+		if not c.has_wp:
+			_resume_path(c, t)
+	else:
+		if t.retracting:
+			_skip_path(c, t)
+		var need := true
+		if c.has_wp:
+			var dx := F32.sub(c.pos.x, c.wp.x)
+			var dy := F32.sub(c.pos.y, c.wp.y)
+			if F32.sqrt32(F32.mla(F32.mul(dx, dx), dy, dy)) >= 4.0:
+				need = false
+			else:
+				var side: Spline2D = t.side
+				var tot := side.total_length() if not side.table.is_empty() else 4.0
+				if c.path_pos > tot:
+					sim.return_ant(c)
+		if need:
+			var s := F32.add(c.path_pos, 16.0)
+			c.wp = (t.side as Spline2D).get_point(s)
+			c.has_wp = true
+			c.path_pos = s
+	if c.has_wp:
+		var step := F32.mul(_move_speed(c), dt)
+		var r := _update_position_and_rotation(c, dt, c.wp.x, c.wp.y, step, 0.0)
+		if r != 0 and not c.on_path:
+			c.has_wp = false
+			c.on_path = true
+			if c.carrying != 0:
+				_skip_path(c, t)
+	return 0
+
+
+## CreepSimulator::SkipPath: onto the way back, at the closest point of it.
+func _skip_path(c: Dictionary, t: Dictionary) -> void:
+	if c.path_pos < t.turn:
+		c.path_pos = TrailSim.closest_point_on_path(t, c.pos, 0.5, 1.0)
+
+
+## CreepSimulator::ResumePath: back onto the side path (the half it was on) at the closest point.
+func _resume_path(c: Dictionary, t: Dictionary) -> void:
+	if c.resume_skip:
+		_skip_path(c, t)
+	else:
+		var back: bool = c.path_pos >= t.turn
+		c.path_pos = TrailSim.closest_point_on_path(t, c.pos, 0.5 if back else 0.0, 1.0 if back else 0.5)
+	c.wp = (t.side as Spline2D).get_point(c.path_pos)
+	c.has_wp = true
 
 
 func _wobbly_director(c: Dictionary, dt: float) -> int:

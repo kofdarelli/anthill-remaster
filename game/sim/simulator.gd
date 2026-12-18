@@ -31,6 +31,18 @@ var current_dt := 0.0
 var creeps: Array = []  # Simulator+0x58
 var trails: Array = []
 var creep_sim: CreepSim
+var trail_sim: TrailSim
+var tutorial := Tutorial.new()
+## imf::Player: food (+0x00) and score.
+var food: int = 0
+var score: int = 0
+## Player+0x20: ants of each kind the player owns (bought, or given by the level); Player+0x3c: how many of
+## them are out of the hive now. The hive sends one out when fewer are out than owned.
+var owned: Dictionary = {}
+var out: Dictionary = {}
+## The tutorial step the level is in ("" without a tutorial), fed by the tutorial system or the replay.
+## Simulator-level events of the current update, for the replay logs (same names as the oracle's log).
+var events: Array = []
 
 
 func _init(level_data: LevelData, randomizer: Randomizer) -> void:
@@ -38,6 +50,7 @@ func _init(level_data: LevelData, randomizer: Randomizer) -> void:
 	game = level_data.game
 	rng = randomizer
 	creep_sim = CreepSim.new(self)
+	trail_sim = TrailSim.new(self)
 
 
 func new_id() -> int:
@@ -48,10 +61,18 @@ func new_id() -> int:
 ## Level load: the spawn schedule is rolled here, then the hive is built.
 func load_level() -> void:
 	spawns.build(level, rng)
+	food = int(level.start_resources)
 	# Hive fields as the oracle shows them for level 11: radius 60, 1500 hp, GameObjectType 1, goal 0
 	# (its index in the path finder's goals).
 	hive = {"id": new_id(), "pos": level.markers.get(level.hive_marker, Vector2.ZERO), "radius": 60.0,
-		"hp": 1500.0, "maxhp": 1500.0, "type": 1, "goal": 0, "alive": true}
+		"hp": 1500.0, "maxhp": 1500.0, "type": 1, "goal": 0, "alive": true,
+		"trails": {},  # Hive+0x9c kind -> CreepTrail ids
+		"timers": {},  # Hive+0x74 kind -> time since the last ant left
+		"next": {}}  # Hive+0x58 kind -> which of the kind's trails gets the next ant
+	for k in [["worker", "StartWorkers"], ["soldier", "StartSoldiers"], ["spitter", "StartSpitters"], ["bomber", "StartBombers"]]:
+		var n := int(level.xml.value(k[1], "0"))
+		if n > 0:
+			owned[k[0]] = n
 
 
 func update() -> void:
@@ -62,11 +83,72 @@ func update() -> void:
 		dt = 0.0
 	current_dt = dt
 	_update_camera_shake()
-	_update_spawn_system(dt)
-	if update_count == 0:
-		trails.append({"id": new_id()})  # the hive's first trail (imf::Trail is an Entity too)
+	# The level's pre-spawns come out on the load-frame update even under the tutorial's FreezeSpawnSystem
+	# (oracle, level 0: they exist at frame 0 while the flag is on and no build trail was made, so the flags
+	# were already set) - probably because the original places them while loading.
+	if update_count == 0 or not tutorial.has_flag("FreezeSpawnSystem"):
+		_update_spawn_system(dt)
+	_update_hive_spawning(dt)
 	creep_sim.update(dt)
+	_update_resources(dt)
+	destroy_zombies()
+	trail_sim.post_update()
 	update_count += 1
+
+
+## The hive part of Simulator::Update: per trail kind (in the hive map's bucket order), an ant leaves along the
+## kind's trails in turn, at an interval that spreads the owned ants over the round trip (at least
+## MinSpawnTime, at most 5 s, both divided among the trails).
+func _update_hive_spawning(dt: float) -> void:
+	if hive.is_empty() or not hive.alive:
+		return
+	for kind in Simulator.boost_order(hive.trails.keys(), 11):
+		var ids: Array = hive.trails[kind]
+		if ids.is_empty():
+			continue
+		var length := trail_sim.total_trail_length(kind)
+		var timer: float = F32.add(hive.timers.get(kind, 0.0), dt)
+		var d: Dictionary = game.creeps[kind]
+		var speed := GameData.num(d, "MoveSpeed", 0.0)
+		var min_spawn := GameData.num(d, "MinSpawnTime", 0.0)
+		var owned_n: int = owned.get(kind, 0)
+		var interval := F32.div(F32.div(length, speed), float(owned_n))
+		var n := float(ids.size())
+		var lo := F32.div(min_spawn, n)
+		if interval < lo:
+			interval = lo
+		var hi := F32.div(5.0, n)
+		if hi < interval:
+			interval = hi
+		if interval <= timer:
+			if out.get(kind, 0) < owned_n:
+				var i: int = hive.next.get(kind, 0)
+				if i < ids.size():
+					var t := trail_sim.get_trail(ids[i])
+					if not t.is_empty() and not t.retracting:
+						var c := create_creep(kind, hive.pos, "")
+						c.trail = t.id
+						c.on_path = true
+						c.rot = t.heading
+						c.heading = t.heading
+				hive.next[kind] = (i + 1) % ids.size()
+				timer = F32.sub(timer, interval)
+			else:
+				timer = interval
+		hive.timers[kind] = timer
+
+
+## boost::unordered_map iteration order for string keys: bucket by bucket (hash % buckets), newest first in a
+## bucket (boost::hash<std::string>: seed ^= c + 0x9e3779b9 + (seed << 6) + (seed >> 2)).
+static func boost_order(keys: Array, buckets: int) -> Array:
+	var tagged: Array = []
+	for i in keys.size():
+		var seed := 0
+		for c in String(keys[i]).to_utf8_buffer():
+			seed = (seed ^ ((c + 0x9e3779b9 + ((seed << 6) & 0xffffffff) + (seed >> 2)) & 0xffffffff)) & 0xffffffff
+		tagged.append([seed % buckets, -i, keys[i]])
+	tagged.sort()
+	return tagged.map(func(t): return t[2])
 
 
 ## The shake part of Camera::Update, which runs before Simulator::Update in Ingame::Update (oracle: its
@@ -87,18 +169,141 @@ func _update_spawn_system(dt: float) -> void:
 	while not spawns.due.is_empty():
 		var e: Dictionary = spawns.due[0]
 		if e.res:
-			var variant := rng.next_int(0, 6)
-			var rd: Dictionary = game.resources[e.type]
-			var hp := GameData.num(rd, "Health", 0.0)
-			# ResourceDefinition+0: 0 = a pool (aphids, larvae, earth), 2 = an artifact (emerald, ruby: Value 0),
-			# 1 = a carried piece (read from the oracle for level 11's pool and emerald; the rest inferred).
-			var cat := 0 if rd.has("PoolAmount") else (2 if String(rd.get("Value", "")) == "0" else 1)
-			resources.append({"id": new_id(), "kind": e.type, "pos": Vector2(e.x, e.y), "variant": variant,
-				"radius": GameData.num(rd, "BaseRadius", 0.0), "type": 2, "cat": cat, "hp": hp, "maxhp": hp,
-				"attached": 0, "alive": true})
+			# the rotation is a whole number of radians: float(Next(0, 6)) (UpdateSpawnSystem, evidence C)
+			var rot := float(rng.next_int(0, 6))
+			create_resource(e.type, Vector2(e.x, e.y), rot, e.name)
 		else:
 			create_creep(e.type, Vector2(e.x, e.y), e.name)
 		SpawnSystem.heap_pop(spawns.due)
+
+
+## Simulator::CreateResource
+func create_resource(type: String, pos: Vector2, rot: float, rname: String) -> Dictionary:
+	var rd: Dictionary = game.resources[type]
+	var hp := GameData.num(rd, "Health", 0.0)
+	# ResourceDefinition+0: 0 = a pool (aphids, larvae, earth), 2 = an artifact (emerald, ruby: Value 0),
+	# 1 = a carried piece (read from the oracle for level 11's pool and emerald; the rest inferred).
+	var cat := 0 if rd.has("PoolAmount") else (2 if String(rd.get("Value", "")) == "0" else 1)
+	var r := {"id": new_id(), "kind": type, "name": rname, "pos": pos, "rot": rot,
+		"radius": GameData.num(rd, "BaseRadius", 0.0), "type": 2, "cat": cat, "hp": hp, "maxhp": hp,
+		"attached": 0, "alive": true}
+	if game.bodies.has(type):
+		r.body_age = 0  # dt > 0 updates lived; the parts come on the body's "updates"-th
+	resources.append(r)
+	return r
+
+
+## Simulator::UpdateResource for every resource, then the sub-parts the bodies left are made (in that order,
+## after CreepSimulator and TrailSimulator in Simulator::Update). A body's sprite plays once; when it ends,
+## the Visualizer hands its child sprites back (Resource+0x58) and the body goes away.
+func _update_resources(dt: float) -> void:
+	var parts: Array = []
+	for r in resources.duplicate():
+		if not r.has("body_age") or dt <= 0.0:
+			continue
+		r.body_age += 1
+		var b: Dictionary = game.bodies[r.kind]
+		if r.body_age < int(b.updates):
+			continue
+		var c := F32.cosf(r.rot)
+		var s := F32.sinf(r.rot)
+		for p in b.parts:
+			var lx: float = p[1]
+			var ly: float = p[2]
+			var x := F32.add(r.pos.x, F32.sub(F32.mul(c, lx), F32.mul(s, ly)))
+			var y := F32.add(r.pos.y, F32.add(F32.mul(s, lx), F32.mul(c, ly)))
+			parts.append([String(p[0]), Vector2(x, y), F32.add(r.rot, float(p[3])), r.name])
+		_remove_resource(r)
+	for p in parts:
+		if game.resources.has(p[0]):
+			create_resource(p[0], p[1], p[2], p[3])
+			events.append(["CreateResource", [p[1].x, p[1].y]])
+
+
+func _remove_resource(r: Dictionary) -> void:
+	r.alive = false
+	resources.erase(r)
+	if String(r.get("name", "")) != "":
+		signal_tutorial(r.name + "_dead")
+
+
+func signal_tutorial(s: String) -> void:
+	events.append(["Signal", s])
+	tutorial.signal_event(s)
+
+
+## Simulator::AddScore(type, amount, pos, show)
+func add_score(type: int, amount: int) -> void:
+	score += amount
+	events.append(["AddScore", type, amount])
+
+
+## CreepSimulator::ReturnAnt: an ant back home. What it carries is delivered (food and score, or the
+## hive's health for a healing resource) and the ant goes back into the hive's pool (Player+0x20 + 1, which
+## the destruction of the creep takes off again), with the ants attached to it.
+func return_ant(c: Dictionary) -> void:
+	var home := entity(c.get("home", 0))
+	var carried := entity(c.get("carrying", 0))
+	if not carried.is_empty():
+		if not home.is_empty():
+			signal_tutorial(String(carried.kind) + "_collected")
+		var rd: Dictionary = game.resources[carried.kind]
+		var value := int(GameData.num(rd, "Value", 0.0))
+		var sc := int(GameData.num(rd, "Score", 0.0))
+		food += value
+		add_score(1 if value > 0 else 3, sc)
+		carried.zombie = true
+	if not home.is_empty():
+		owned[c.type] = owned.get(c.type, 0) + 1
+	for a in c.get("attached_creeps", []):
+		var ac := entity(a)
+		if not ac.is_empty():
+			return_ant(ac)
+	c.zombie = true
+
+
+func entity(id: int) -> Dictionary:
+	if id == 0:
+		return {}
+	if not hive.is_empty() and hive.id == id:
+		return hive
+	for c in creeps:
+		if c.id == id:
+			return c
+	for r in resources:
+		if r.id == id:
+			return r
+	return {}
+
+
+## Simulator::DestroyEntity for what went into the zombie list this update: a named entity signals
+## "<name>_dead"; an ant leaves the counts (Player+0x3c - 1, Player+0x20 - 1 but not below 0).
+func destroy_zombies() -> void:
+	for c in creeps.duplicate():
+		if c.get("zombie", false):
+			creeps.erase(c)
+			c.alive = false
+			if String(c.get("name", "")) != "":
+				signal_tutorial(c.name + "_dead")
+			if c.has("home"):
+				out[c.type] = out.get(c.type, 0) - 1
+				owned[c.type] = maxi(owned.get(c.type, 0) - 1, 0)
+	for r in resources.duplicate():
+		if r.get("zombie", false):
+			_remove_resource(r)
+
+
+## Simulator::TryBuyAnt(kind)
+func try_buy_ant(kind: String) -> bool:
+	var d: Dictionary = game.creeps[kind]
+	var cost := int(GameData.num(d, "Cost", 0.0))
+	if food < cost:
+		return false
+	food -= cost
+	owned[kind] = owned.get(kind, 0) + 1
+	if owned[kind] > 4:
+		signal_tutorial(kind + "_bought")
+	return true
 
 
 ## Simulator::CreateCreep
@@ -109,6 +314,10 @@ func create_creep(type: String, pos: Vector2, cname: String) -> Dictionary:
 		"id": new_id(), "type": type, "def": d, "name": cname, "pos": pos, "rot": 0.0,
 		"hp": hp, "maxhp": hp, "radius": GameData.num(d, "BaseRadius", 0.0),
 	}
+	if String(d.get("Owner", "")) == "ants" and not d.has("IsGroup"):
+		# an ant (def+0x18 == 1): its home is the closest hive, and it counts as out of the hive
+		c.home = hive.id if not hive.is_empty() else 0
+		out[type] = out.get(type, 0) + 1
 	creeps.append(c)
 	creep_sim.on_creep_created(c)
 	# Visualizer::EntityAdded (drawing side) picks a sprite variant from the shared randomizer.
@@ -149,7 +358,7 @@ func kill_target(_attacker: Dictionary, t: Dictionary) -> void:
 	if t == hive:
 		hive_destroyed_update = update_count
 	else:
-		resources.erase(t)
+		_remove_resource(t)
 
 
 ## A snapshot in tools/oracle/record.py's format.
@@ -161,4 +370,28 @@ func snapshot(frame: int) -> Dictionary:
 	for r in resources:
 		res.append([r.id, r.pos.x, r.pos.y])
 	return {"frame": frame, "t": snappedf(frame / 60.0, 0.0001), "creeps": cs, "draws": rng.draws, "rng": [rng.z, rng.w],
-		"other": {"0x64": [[hive.id, hive.pos.x, hive.pos.y]] if hive.alive else [], "0x70": res}}
+		"other": {"0x64": [[hive.id, hive.pos.x, hive.pos.y]] if hive.alive else [], "0x70": res},
+		"res": food, "score": score, "tut": tutorial.step}
+
+
+## A simulator-level command from the replay's command layer (see tests/replay_play.gd).
+func command(c: Array) -> void:
+	match String(c[0]):
+		"tut":
+			tutorial.step = String(c[1])
+		"flags":
+			tutorial.flags = c[1]
+		"ConstructTrail":
+			var pts: Array = []
+			for p in c[3]:
+				pts.append(Vector2(F32.r(p[0]), F32.r(p[1])))
+			trail_sim.construct_trail(String(c[1]), int(c[2]), pts)
+		"TryBuyAnt":
+			try_buy_ant(String(c[1]))
+		"CancelBuildTrail":
+			trail_sim.cancel_build_trail()
+		"ids":
+			for i in int(c[1]):
+				new_id()  # entities of the interface (trail menu buttons, markers) take ids too
+		_:
+			push_warning("command not ported: %s" % str(c))

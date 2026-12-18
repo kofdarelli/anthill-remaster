@@ -6,12 +6,18 @@ extends RefCounted
 
 var creeps: Dictionary = {}
 var resources: Dictionary = {}
+## Dead bugs' body resources (data/bodies.json, measured in the original by tools/oracle/export_bodies.py):
+## type -> {"updates": n, "parts": [[resource type, x, y, angle], ...]} in the body's own frame.
+var bodies: Dictionary = {}
 
 
 static func load_all() -> GameData:
 	var G := GameData.new()
 	G.creeps = _table("xml/GameData/creeps.json")
 	G.resources = _table("xml/GameData/resources.json")
+	var bf := FileAccess.open(LevelData.data_dir().path_join("bodies.json"), FileAccess.READ)
+	if bf:
+		G.bodies = JSON.parse_string(bf.get_as_text())
 	return G
 
 
