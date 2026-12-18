@@ -58,7 +58,7 @@ func on_creep_created(c: Dictionary) -> void:
 		"cd": sim.game.creep_defs.get(c.type, {"owner": 0, "group": 0, "target_mask": 0, "preferred": [], "search_radius": 0.0}),
 	})
 	match c.machine:
-		"HiveHunter":
+		"HiveHunter", "Termite":
 			c.state = "FindClosestHive"
 		"ResourceHunter":
 			c.state = "FindClosestResource"
@@ -146,7 +146,25 @@ func _input(c: Dictionary, ev: String) -> void:
 				"turnLeft": c.state = "RandomTurnLeft"
 				"turnRight": c.state = "RandomTurnRight"
 				"movebeat": c.state = "RandomDirector"
-		"HiveHunter":
+		"HiveHunter", "Termite":
+			# Termite (oracle trace of creep 730, rows 7560-7600): the HiveHunter machine plus, on every
+			# heartbeat, FindPreferredEnemy; notFoundEnemy goes back to the state it left.
+			if c.machine == "Termite":
+				if s == "FindPreferredEnemy":
+					if ev == "foundEnemy":
+						c.state = "Attack"
+						c.outer_attack = true
+					elif ev == "notFoundEnemy":
+						c.state = c.get("before_find_enemy", "FindClosestHive")
+					return
+				if ev == "heartbeat" and s != "FindAttacker" and not (s == "Attack" and c.get("outer_attack", false)):
+					c.before_find_enemy = s
+					c.state = "FindPreferredEnemy"
+					return
+				if ev == "targetLost" and s == "Attack" and c.get("outer_attack", false):
+					c.state = "FindPreferredEnemy"
+					c.before_find_enemy = "FindClosestHive"
+					return
 			# oracle: a fire beetle hit by a soldier while in MoveTarget goes hasAttacker -> FindAttacker ->
 			# foundAttacker -> Attack (row 4488, creep 148)
 			# The outer machine's Attack (reached by foundAttacker) ignores hasAttacker (row 4818, creep 158);
