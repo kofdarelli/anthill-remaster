@@ -870,9 +870,9 @@ func _find_creep_pushing_creep(me: Dictionary) -> Vector2:
 		var orr := F32.mul(o.radius, K)
 		# CalculatePush
 		var d := F32.sqrt32(F32.mla(F32.mul(qx, qx), qy, qy))
-		if not (o.mass > 0.0):
-			continue  # d / 0 is infinite (or NaN): a mass-less group never pushes
-		var ratio := F32.div(d, o.mass)
+		# CalculatePush: a mass-less pusher (a worker_group) has ratio 0 and wins, and then pushes with
+		# strength 0, i.e. it cancels the push (oracle row 5439, worker 359 next to group 455)
+		var ratio := F32.div(d, o.mass) if o.mass > 0.0 else 0.0
 		if ratio < best_ratio:
 			best_d = d
 			best_ratio = ratio

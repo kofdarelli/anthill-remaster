@@ -77,8 +77,50 @@ dt = 0.
   back; `F32.sinf` and so on do the same. Every float operation is rounded to float32 (`F32`), and
   `vmla` / `vmls` are two roundings (multiply, then add), not fused.
 
+## Level 0 status (player ants, fed the oracle's commands)
+
+`tools/oracle/play.py` recorded the touches of a won level 0 game (exact float32 touch points);
+`tools/oracle/replay_play.py level0` replays them in the oracle and logs per row the simulation events
+(ConstructTrail with the trail's spline dump, TryBuyAnt, CancelCreepTrail / CancelBuildTrail with the drawn
+length, SelectTrail, CreateCreep, KillTarget, AddScore, AttachCreep, Signal, every Entity made), the
+tutorial's step and flags, and the build / selected trail. `--trace id,id` adds the CreepSimulator calls,
+machine inputs and raw bytes of those creeps.
+
+The port does not read touches yet. `game/tests/replay_play.gd` turns the oracle's log into commands
+(the tutorial step and flags, trail construction and cancelling, buying, selection, and the ids taken by
+interface entities) and runs the simulation with them:
+
+```
+.venv/Scripts/python -B tools/oracle/replay_play.py level0            # oracle -> build/oracle/level0.replay.jsonl
+Godot --headless --audio-driver Dummy --path game -s res://tests/replay_play.gd -- level0 10680
+python -I tools/compare_play.py level0                                 # first divergence, with context
+Godot --headless --audio-driver Dummy --path game -s res://tests/spline_check.gd   # splines vs oracle dumps
+```
+
+Matches the oracle up to frame 6821 of 10680 (ids, positions, rotations, health, random state, food,
+score). Ported for it, each step checked on the frame where it first mattered:
+
+- Trails: Catmull-Rom `Spline2D` with its arc-length table, the CreepTrail side path (out 8 to the left,
+  a 9.6 turn point, back on the right), GetClosestPointOnPath, the hive's spawn loop over its trails in
+  boost hash order, the build trail (PostUpdate start, blocked by tutorial flags or a selected trail;
+  a drawn one retracts for 0.2 + 0.7 x clamp((len - 100) / 2400) s when cancelled), CancelCreepTrail.
+- Workers: FollowPath / SkipPath / ResumePath, FindResource (ResourceDefinition kinds as `Load` decides
+  them), GatherResource (bite a pool, walk to a piece's place), AttachCreep and worker_groups carrying
+  pieces along their outline (`data/bodies.json` `_outlines`), CarrySpeedMultiplier, ReturnAnt (food,
+  score, score floaters), the 0.25 s statebeat and fleeing (FindEnemyToFleeFrom, Flee).
+- Soldiers: FindPreferredEnemy (FindPreferredTargetCreep with group masks and preferred types from
+  `data/creep_defs.json`, candidates in the cell system's order: 256 x 256 cells, row, column, group bit,
+  arrival in the cell), Attack.
+- Fights: HitTarget on creeps (evasion, half damage for acid/armoured, bomb/shell, bite/base,
+  wasAttacked / hasAttacker, CallForBackup, fightsplat effect), KillTarget (ScoreOnKill, body, death and
+  remains effects), HiveHunter's FindAttacker, food bugs (MoveRandomly).
+- Pushing skips ants in groups, pairs that are both out on trails and killed creeps; a mass-less
+  worker_group touching a creep cancels its push (CalculatePush gives it ratio 0); creeps made or
+  killed in this update are not found by lookups.
+
 ## Not ported yet
 
-Creep-on-creep attacks, deaths and their bodies, the remaining 15 AI machines, projectiles, ants,
-trails, player input, score, waves won/lost, level end. Resource categories other than pool (0) and
-artifact (2) are inferred, not read.
+The input layer (touches to camera, trail drawing, trail menu, toolbar, tutorial buttons) and the real
+TutorialSystem (the replay feeds their results as commands); the spitter and its projectiles; the
+remaining bug machines; healing resources, milk larvae, upgrades, DisbandGroup; waves won/lost and the
+level end. Level 0 from frame 6822 on (see the report of the current divergence in docs/PLAN.md).
