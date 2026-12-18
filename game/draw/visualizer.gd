@@ -168,6 +168,9 @@ func _update_floaters(sim: Simulator) -> void:
 ## 5 k up to 0.2, 1 up to 0.6, then 1 - ((k - 0.6) x 2.5)^2.
 func _draw_floaters(view: Array, view2: Array) -> void:
 	_begin(view, "Visualizer::DrawFloaters")
+	# the oracle logs every floater's FontLayout::Draw before any of their glyph quads reach QuadBatch::AddEntry
+	# (frame 7030: font, font, font, then the three quads in the same walk order), so the quads wait for the walk's end
+	var glyphs := []
 	for id in _fl_order.keys():
 		if not _floaters.has(id):
 			continue
@@ -190,7 +193,8 @@ func _draw_floaters(view: Array, view2: Array) -> void:
 		var ty := F32.add(F32.sub(float(f.pos.y), b.position.y), F32.mul(F32.mul(b.size.y, -0.5), s))
 		ops.append(["font", "Visualizer::DrawFloaters"])
 		var c := Color(a, a, a, a) if a > 0.0 else Color(0, 0, 0, 0)
-		_quads(v.font.draw(v.ents, Transform2D(Vector2(s, 0), Vector2(0, s), Vector2(tx, ty)), _premul(c)), view2)
+		glyphs.append_array(v.font.draw(v.ents, Transform2D(Vector2(s, 0), Vector2(0, s), Vector2(tx, ty)), _premul(c)))
+	_quads(glyphs, view2)
 
 
 ## A colour whose c32 gives each channel int(a x 255) (the floaters' Color4B: white x a, truncated).
