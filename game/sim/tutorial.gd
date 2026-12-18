@@ -139,7 +139,7 @@ func menu_idle() -> bool:
 ## TutorialMenu::GetLabelBackgroundArea (screen): the message panel's background, which takes the touches on it.
 ## Constant in level 0's oracle run: (3.0517578125e-05, 0, 515, 72) on every touch it was asked for.
 func label_area() -> Rect2:
-	return Rect2(3.0517578125e-05, 0.0, 515.0, 72.0)
+	return UiLayout.get_layout().label_area  # TutorialMenu::GetLabelBackgroundArea: (3.05e-05, 0, 515, 72)
 
 
 func update(dt: float) -> void:

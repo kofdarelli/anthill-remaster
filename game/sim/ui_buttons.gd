@@ -1,23 +1,14 @@
 ## The in-game buttons the input reaches: imf::Button (trail menu buttons, the selected trail's delete button;
 ## world points, a polygon at Button+0x54) and imf::ButtonMenuItem (toolbar, tutorial menu; screen points,
-## a polygon at +0x34). Their hit areas come from data/ui.json (tools/oracle/export_ui.py: the original's
-## polygons, built from the sprite scene, which the port does not read yet).
+## a polygon at +0x34). Their hit areas come from the sprite scene (UiLayout); they equal the polygons the oracle
+## exported (tools/oracle/export_ui.py, data/ui.json) to 4e-5 (tests/ui_layout_check.gd).
 class_name UiButtons
 extends RefCounted
 
-static var _data := {}
-
-
-## data/ui.json: {"trail_menu": [{name, offset, points}], "delete_button": {points}, "items": {name: points}}.
+## The hit areas, built from the sprite scene (UiLayout: Sprites/ingame.bin):
+## {"trail_menu": [{name, offset, points}], "delete_button": {points}, "items": {name: points}, "label_area"}.
 static func data() -> Dictionary:
-	if _data.is_empty():
-		var root := ProjectSettings.globalize_path("res://").path_join("..").simplify_path()
-		var f := FileAccess.open(root.path_join("data/ui.json"), FileAccess.READ)
-		if f == null:
-			push_error("no data/ui.json (run tools/oracle/export_ui.py)")
-			return {}
-		_data = JSON.parse_string(f.get_as_text())
-	return _data
+	return UiLayout.get_layout()
 
 
 ## imf::Polygon::Intersects(p): the even-odd rule over the edges (each point against the one before it, the

@@ -87,7 +87,7 @@ func input() -> void:
 
 
 ## The menus' buttons (ButtonMenuItem): the toolbar's buy buttons and the tutorial menu's next button
-## (button_close), screen polygons from data/ui.json. Off in the replay's commands mode.
+## (button_close), screen polygons from the sprite scene (UiLayout). Off in the replay's commands mode.
 var ui_on := false
 var toolbar: Array = []
 var close_button := {}
