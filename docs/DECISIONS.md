@@ -31,6 +31,36 @@ for the owner (see `PLAN.md`, open questions).
 | 8 | Seeing the real game (evidence A) | BlueStacks on this PC, as for 9 Heroes. Not the owner's phone, not any online service. ADB and remote ADB stay off; the APK is installed with BlueStacks' own installer; nothing that buys, signs in, opens a leaderboard or rates is touched; BlueStacks muted; the emulator backup is never touched. If the 2013 32-bit ARM build does not run, fall back to code reading; no other emulators or downloads. Anthill is uninstalled and BlueStacks closed afterwards. |
 | 9 | Phone build | Debug key on this PC, like 9 Heroes. Target Android 16 (Galaxy Z Fold 6). Not installed on the phone; the owner decides later. |
 
+
+### What happened with BlueStacks (2026-12-18)
+
+BlueStacks (MSI App Player 5.21, instance Pie64) was started and reached its home screen, but it runs
+with administrator rights: Windows refused to let a normal program stop its process ("Access is denied"),
+and the clicks sent to its window had no effect (the Install APK button, the volume button and
+the close button all did nothing). Windows blocks input from a normal program into a program running as
+administrator, so it could not be driven from here. Anthill was therefore **not installed**, nothing
+was recorded, and the evidence for behaviour falls back to the original code run in the oracle (level B)
+and code reading (level C), as the owner's rule says. No other emulator was tried and nothing was
+downloaded. ADB access and remote ADB access are still "0" in bluestacks.conf, and that file still matches
+the 9 Heroes backup byte for byte. BlueStacks booted Android once, which may have written to its own
+disk image (Data.vhdx) even though no app was installed; the backup itself was not touched. The
+BlueStacks window had to be left open: the owner needs to close it.
+
+
+### Converted data stays out of git (2026-12-18)
+
+`data/` is made from the game's own files by the tools (`tools/convert_xml.py` and the converters that
+follow). It is the game's content in another format, so like `assets_original/` it is git-ignored and
+rebuilt on each machine; only the tools that make it are committed.
+
+### Level 20 does not load in the original (found 2026-12-18)
+
+`LevelData/level20.xml` line 44 reads `<<Wave Time="40">`. RapidXML, which the original uses, stops at
+a `<` that is not followed by an element name ("expected element name"). The converter records this
+in `original_parse_errors` and reads the file as if the stray `<` were not there. To be confirmed in the
+oracle (does the original fail to open level 20, and what does the player then see?) before it is listed
+as a fixed bug.
+
 ## Deliberate deviations from the original (bug fixes)
 
 None yet. Each entry will name: the original behaviour, the evidence, the fix, the test that shows both, and whether level balance changes.

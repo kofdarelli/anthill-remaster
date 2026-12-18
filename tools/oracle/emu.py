@@ -192,7 +192,7 @@ class Emu:
 
     # ---------------------------------------------------------------- C library (only what the probes need so far)
     def c_malloc(self): return self.malloc(self.arg(0))
-    c__Znwj = c__Znaj = c_malloc
+    c__Znwj = c__Znaj = c__ZnwjRKSt9nothrow_t = c__ZnajRKSt9nothrow_t = c_malloc
     def c_calloc(self):
         n = self.arg(0) * self.arg(1); a = self.malloc(n); self.uc.mem_write(a, b"\0" * n); return a
     def c_realloc(self):
@@ -236,18 +236,21 @@ class Emu:
     def c___errno(self): return self.errno
     def c_pthread_mutex_init(self): return 0
     c_pthread_mutex_lock = c_pthread_mutex_unlock = c_pthread_mutex_destroy = c_pthread_mutex_init
+    def run_inline(self, fn, args=(), ret=0):
+        """From inside an import handler, run guest function fn(*args) now, then return `ret` to the caller
+        of the import. Works by pushing [ret, caller's return address] and returning through a stub
+        (pop {r0, pc}). Used for pthread_once and for threads, which the oracle runs to completion at once."""
+        u = self.uc
+        if not hasattr(self, "inline_stub"):
+            self.inline_stub = self._import("inline-return"); self.hooks["inline-return"] = lambda e: None
+            u.mem_write(self.inline_stub, struct.pack("<I", 0xE8BD8001))                 # pop {r0, pc}
+        sp = u.reg_read(SP) - 8; self.w32(sp, ret); self.w32(sp + 4, u.reg_read(LR)); u.reg_write(SP, sp)
+        for r, x in zip(REGS, args): u.reg_write(r, x & 0xFFFFFFFF)
+        u.reg_write(LR, self.inline_stub); u.reg_write(PC, fn)
     def c_pthread_once(self):
-        """Run the init routine once, inside the guest: push the caller's return address, jump to the routine,
-        and come back through a stub (mov r0,#0; ldr pc,[sp],#4) so pthread_once returns 0."""
         ctl, fn = self.args(2)
         if self.r32(ctl): return 0
-        self.w32(ctl, 1); u = self.uc
-        if not hasattr(self, "once_stub"):
-            self.once_stub = self._import("once-return"); self._import("once-pad")
-            self.hooks["once-return"] = self.hooks["once-pad"] = lambda e: None
-            u.mem_write(self.once_stub, struct.pack("<II", 0xE3A00000, 0xE49DF004))
-        sp = u.reg_read(SP) - 4; self.w32(sp, u.reg_read(LR)); u.reg_write(SP, sp)
-        u.reg_write(LR, self.once_stub); u.reg_write(PC, fn); return None
+        self.w32(ctl, 1); self.run_inline(fn, (), 0); return None
     def c_pthread_key_create(self):
         self.nkey = getattr(self, "nkey", 0) + 1; self.w32(self.arg(0), self.nkey); return 0
     def c_pthread_setspecific(self):
@@ -264,6 +267,11 @@ class Emu:
         p, sz, n = self.args(3); self.log.append(bytes(self.uc.mem_read(p, sz * n)).decode("utf8", "replace")); return n
     def c_fputs(self): self.log.append(self.cstr(self.arg(0)).decode("utf8", "replace")); return 1
     def c_fputc(self): return self.arg(0)
+    def c_printf(self): self.log.append("printf: " + self.cstr(self.arg(0)).decode("utf8", "replace")); return 0
+    def c_atol(self):
+        import re
+        m = re.match(rb"\s*([+-]?\d+)", self.cstr(self.arg(0))); return int(m.group(1)) if m else 0
+    c_atoi = c_atol
     def c_setlocale(self):
         if not hasattr(self, "c_locale"): self.c_locale = self.put("C")
         return self.c_locale

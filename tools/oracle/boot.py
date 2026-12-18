@@ -1,10 +1,10 @@
 """Bring the original game code up in the oracle, step by step, as far as it goes.
 
-  .venv/Scripts/python.exe -B tools/oracle/boot.py
+  .venv/Scripts/python.exe -B tools/oracle/boot.py level0 1200
 
-Step 1: static constructors of the game's own source files (imf).
-Step 2: imf::FileHandler::Initialize with the fake Godot file layer (godot.py).
-Step 3: load GameData through the original loaders (CreepDefinitionTable::LoadDefinitions and the others).
+Runs the .init_array constructors, StringName::setup and AnthillMainLoop::init with the Godot stand-ins
+of godot.py, then steps imf::System::Update at 1/60 s: logos, loading, menus; then picks the level the
+way the campaign map does (Menus::StartGame).
 """
 import sys, time
 from pathlib import Path
@@ -41,22 +41,54 @@ def static_init(E, only=None):
     return ran, failed
 
 
+class Game:
+    """The original game, booted in the oracle: static constructors, Godot stand-ins, AnthillMainLoop::init.
+    step() runs one System::Update at a fixed 1/60 s (System::Draw is not run: it only draws)."""
+    DT = 1 / 60
+
+    def __init__(self, quiet=False):
+        self.E, self.G = new_emu(); E = self.E
+        ran, failed = static_init(E)
+        if failed: raise RuntimeError(f"static constructors failed: {failed[:3]}")
+        E.call("_ZN10StringName5setupEv")
+        self.ml = E.malloc(0x400); E.uc.mem_write(self.ml, bytes(0x400))
+        E.call("_ZN15AnthillMainLoop4initEv", self.ml)
+        self.frame = 0; self.state_addr = E.sym["_ZN3imf6System11systemStateE"]
+        self.menus = None
+        from unicorn import UC_HOOK_CODE
+        a = E.sym["_ZN3imf5Menus6UpdateERKNS_8GameTimeE"]
+        E.uc.hook_add(UC_HOOK_CODE, lambda uc, addr, size, _: setattr(self, "menus", uc.reg_read(emu.REGS[0])), begin=a, end=a)
+
+    @property
+    def state(self): return self.E.r32(self.state_addr)
+
+    def step(self, draw=False):
+        self.E.call("_ZN3imf6System6UpdateEf", self.DT)
+        if draw: self.E.call("_ZN3imf6System4DrawEv")
+        self.frame += 1
+
+    def start_level(self, name):
+        """What the campaign map does when a level is picked: imf::Menus::StartGame(level name)."""
+        if not self.menus: raise RuntimeError("the menus are not running yet")
+        self.E.call("_ZN3imf5Menus9StartGameESs", self.menus, std_string(self.E, name))
+
+
 def main():
-    t0 = time.time(); E, G = new_emu()
-    ran, failed = static_init(E)
-    print(f"static constructors: {len(ran)} ran, {len(failed)} failed")
-    for nm, why in failed[:15]: print("   failed:", nm, why)
-    E.call("_ZN3imf11FileHandler10InitializeERKSs", std_string(E, ""))
-    print("FileHandler::Initialize done; prefixes:", [G.gstring(E.r32(E.T.get(3)) and 0) for _ in ()] or "ok")
-    for cls, path in (("CreepDefinitionTable", "GameData/creeps.xml"), ("ResourceDefinitionTable", "GameData/resources.xml"),
-                      ("UpgradeDefinitionTable", "GameData/upgrades.xml"), ("TerritoryDefinitionTable", "GameData/territories.xml")):
-        err = std_string(E, ""); fn = f"_ZN3imf{len(cls)}{cls}15LoadDefinitionsERKSsRSs"
-        try:
-            r = E.call(fn, std_string(E, path), err)[0]
-            print(f"{cls}::LoadDefinitions({path}) -> {r}, error text {read_std_string(E, err)!r}")
-        except Exception as ex: print(f"{cls}: stopped: {ex}")
-    print("files:", [l for l in E.log if l.startswith(("open", "missing"))][:10])
-    print("Godot virtuals used:", G.used); print("errors:", E.errors[:10]); print(f"{time.time() - t0:.1f} s")
+    t0 = time.time(); level = sys.argv[1] if len(sys.argv) > 1 else "level0"; frames = int(sys.argv[2]) if len(sys.argv) > 2 else 600
+    g = Game(); E, G = g.E, g.G; print(f"booted in {time.time() - t0:.1f} s")
+    last = None; t1 = time.time(); started = False
+    try:
+        while g.frame < frames:
+            g.step()
+            if g.state != last: print(f"frame {g.frame}: System state {g.state} ({time.time() - t1:.1f} s)"); last = g.state
+            if g.menus and not started and g.frame > 300:
+                print(f"frame {g.frame}: Menus at {g.menus:#x}; StartGame({level})"); g.start_level(level); started = True
+    except Exception as ex: print(f"frame {g.frame}: stopped:", ex)
+    print(f"{g.frame} frames in {time.time() - t1:.1f} s")
+    opened = [l for l in E.log if l.startswith(("open", "missing"))]; print(f"files: {len(opened)}", opened[-8:])
+    print("log tail:", [l for l in E.log if not l.startswith(("open", "missing", "image"))][-8:])
+    print("Godot errors:", sorted(G.godot_errors.items(), key=lambda x: -x[1])[:8])
+    print("errors:", E.errors[3:12]); print(f"{time.time() - t0:.1f} s")
 
 
 if __name__ == "__main__":
