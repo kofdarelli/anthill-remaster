@@ -92,6 +92,8 @@ func _read_commands(path: String) -> Dictionary:
 		for e in r.ev:
 			if e[0] == "Entity" and int(e[1]) == 4:
 				ids += 1  # an Interface (trail menu button, selection marker): only its id matters here
+			elif e[0] == "ClearSelectedTrail" and prev == "Signal" and cmds.size() > 0 and cmds[-1][0] == "CancelCreepTrail":
+				pass  # CancelCreepTrail's own ClearSelectedTrail
 			elif e[0] == "CancelBuildTrail" and prev == "StartTrail":
 				pass  # StartTrail's own cancel; the port's PostUpdate does that part
 			elif e[0] == "ConstructTrail":

@@ -26,13 +26,16 @@ func on_creep_created(c: Dictionary) -> void:
 		"heading": 0.0,  # +0x30 the direction it moves in; the sprite turns towards it (+0x1c rot)
 		"target": 0,  # +0x78 attack target id
 		"beat": 0.0, "statebeat": 0.0, "movebeat": 0.0,  # +0x60 +0x98 +0x94
-		"cool68": 0.0, "cool70": 0.0,
+		"cool68": 0.0, "cool70": 0.0, "cool6c": 0.0,  # +0x6c: warm-up so far
+		"warmup": GameData.num(d, "AttackWarmupTime", 0.0),  # def+0x9c
 		"inside": false,  # +0xa4 has entered the playable area
 		"speedmul": 1.0,  # +0x130
 		"move_speed": GameData.num(d, "MoveSpeed", 0.0),  # def+0x7c
 		"turn_speed": 0.4,  # def+0x80 (TurnLeft/TurnRight), default (evidence B: definition read in the oracle)
 		"rot_speed": GameData.num(d, "RotationSpeed", 3.0),  # def+0x84
-		"rot_speed_fast": GameData.num(d, "RotationSpeedFast", 6.6),  # def+0x88, used when more than 45 degrees off
+		# def+0x88, used when more than 45 degrees off; RotationSpeed x 2.2 when not given (3 -> 6.6 for the
+		# bugs of level 11, 5 -> 11 for the worker in level 0's oracle)
+		"rot_speed_fast": GameData.num(d, "RotationSpeedFast", F32.mul(GameData.num(d, "RotationSpeed", 3.0), 2.200000047683716)),
 		"attack_radius": GameData.num(d, "AttackRadius", 0.0),  # def+0x90
 		"attack_damage": GameData.num(d, "AttackDamage", 0.0),  # def+0x94
 		"attack_delay": GameData.num(d, "AttackDelayTime", 0.5),  # def+0x98 (firebeetle: 0.5 read in the oracle)
@@ -47,6 +50,9 @@ func on_creep_created(c: Dictionary) -> void:
 		# path, +0x188/+0x18c the waypoint it walks to, +0x80 the resource it carries
 		"trail": 0, "on_path": false, "path_pos": 0.0, "has_wp": false, "wp": Vector2.ZERO, "carrying": 0,
 		"resume_skip": false,  # +0x92
+		# carrying in groups: a worker_group's ants (+0x104), how many it needs (+0xb8, the resource's
+		# Weight) and has (+0xbc); an ant's group (+0xc0) and whether it is in one (+0xb1)
+		"attached_creeps": [], "weight": 0, "strength": 0, "group": 0, "in_group": false,
 		# CreepDefinition+0x11, AvoidHive (default true): hives push the creep away; ants have it off
 		"pushed_by_hives": String(d.get("AvoidHive", "true")) != "false",
 	})
@@ -72,7 +78,7 @@ func update(dt: float) -> void:
 			continue
 		_timers(c, dt)
 		_run(c, dt)
-		if c.mass != 0.0:
+		if c.mass != 0.0 and not c.in_group:
 			var push := _find_creep_pushing_creep(c)
 			if push.x != 0.0 or push.y != 0.0:
 				c.pos = Vector2(F32.mla(c.pos.x, dt, push.x), F32.mla(c.pos.y, dt, push.y))
@@ -199,6 +205,8 @@ func _run(c: Dictionary, dt: float) -> void:
 			"RandomDirector": r = _random_director(c)
 			"Attack": r = _attack(c, dt)
 			"FollowPath": r = _follow_path(c, dt)
+			"GatherResource": r = _gather_resource(c, dt)
+			"SubGatherResource": r = _sub_gather_resource(c)
 			_: r = 0
 		if r == 0:
 			return
@@ -246,21 +254,30 @@ func _find_closest_resource(c: Dictionary) -> int:
 func _find_resource(c: Dictionary, ant := false) -> int:
 	var reach := F32.add(c.radius, 60.0)
 	var found := {}
-	for r in sim.resources:
+	# not while carrying, going home with a piece or in a group
+	var free: bool = c.carrying == 0 and not c.resume_skip and not c.in_group
+	for r in sim.resources if free else []:
 		if not r.alive or r.cat == 1:
 			continue
-		if r.cat == 2 and not ant:  # bugs skip artifacts (the bool argument: definition type != 1)
-			continue
+		if r.cat == 2 and not ant and GameData.num(sim.game.resources[r.kind], "Value", 0.0) < 1.0:
+			continue  # bugs skip artifacts (the bool argument: definition type != 1)
 		var dx := F32.sub(r.pos.x, c.pos.x)
 		var dy := F32.sub(r.pos.y, c.pos.y)
-		if F32.mla(F32.mul(dx, dx), dy, dy) < F32.mul(reach, reach):
-			found = r
-			break
+		if not (F32.mla(F32.mul(dx, dx), dy, dy) < F32.mul(reach, reach)):
+			continue
+		var g := _entity(r.get("group", 0))
+		if not g.is_empty() and int(GameData.num(sim.game.resources[r.kind], "Weight", 0.0)) <= g.strength:
+			continue  # already carried by enough ants
+		found = r
+		break
 	if found.is_empty():
 		c.seeking = false
 		_input(c, "notFoundResource")
 	else:
+		# (healing resources, ResourceDefinition+0x34, are only taken while the hive is hurt: not ported)
 		c.target = found.id
+		c.cool6c = 0.0  # SetAttackTarget
+		c.has_wp = false
 		_input(c, "foundResource")
 	return 1
 
@@ -302,6 +319,103 @@ func _follow_path(c: Dictionary, dt: float) -> int:
 			if c.carrying != 0:
 				_skip_path(c, t)
 	return 0
+
+
+## CreepSimulator::GatherResource: a pool is bitten (AttackTarget; HitTarget makes the piece and attaches
+## the ant to it), a loose piece is walked to (its group's next free place) and joined (AttachCreep).
+func _gather_resource(c: Dictionary, dt: float) -> int:
+	var r := _entity(c.target)
+	c.on_path = false
+	if r.is_empty():
+		return _done_gather(c)
+	if r.type == 2 and r.cat != 0:
+		var speed := _move_speed(c)
+		var g := _entity(r.get("group", 0))
+		var p: Vector2 = r.pos
+		if not g.is_empty():
+			if g.strength >= int(GameData.num(sim.game.resources[r.kind], "Weight", 0.0)):
+				return _done_gather(c)
+			p = sub_creep_position(g, (g.attached_creeps as Array).size())
+		if _update_position_and_rotation(c, dt, p.x, p.y, F32.mul(speed, dt), 0.0) != 0:
+			sim.attach_creep(c, r)
+		return 0
+	if c.carrying != 0 or c.resume_skip:
+		return _done_gather(c)
+	if c.has_wp:
+		if _can_attack_object(c, r):
+			c.has_wp = false
+			return 0
+		var step := F32.mul(_move_speed(c), dt)
+		if _update_position_and_rotation(c, dt, c.wp.x, c.wp.y, step, 0.0) != 0:
+			c.has_wp = false
+		return 0
+	if _attack_target(c, r, dt):
+		return 0
+	c.has_wp = true
+	c.wp = r.pos
+	return 0
+
+
+func _done_gather(c: Dictionary) -> int:
+	c.group = 0
+	_input(c, "doneGatherResource")
+	return 1
+
+
+## CreepSimulator::SubGatherResource: an ant in a group waits; the group moves it.
+func _sub_gather_resource(c: Dictionary) -> int:
+	if not _entity(c.group).is_empty() and c.in_group:
+		return 0
+	c.has_wp = false
+	_input(c, "doneSubGatherResource")
+	return 1
+
+
+## CreepSimulator::GetSubCreepPositionInGroup(i, group): the i-th place around the carried piece, at
+## i / (Weight / strength per ant) of the piece's outline (Resource+0x64, copied to the group at +0xc4).
+## The outlines come from data/bodies.json "_outlines" (tools/oracle/export_bodies.py); the aphid's is one
+## point at its centre.
+func sub_creep_position(g: Dictionary, i: int) -> Vector2:
+	var ws := 1.0  # Simulator::GetWorkerStrength without upgrades
+	var places := int(F32.div(F32.add(F32.add(float(g.weight), -1.0), ws), ws))
+	var t := F32.div(float(i), float(places)) if places > 0 else 0.0
+	var ol: Variant = g.get("outline", null)
+	var off := Vector2.ZERO
+	if ol != null and (ol.points as Array).size() >= 1:
+		off = polygon_point_at_length(ol, g.get("outline_rot", 0.0), F32.mul(t, float(ol.length)))
+	return Vector2(F32.add(off.x, g.pos.x), F32.add(off.y, g.pos.y))
+
+
+## Polygon::GetPointAtLength: along the outline's points (turned by its angle) from the first one.
+static func polygon_point_at_length(ol: Dictionary, ang: float, l: float) -> Vector2:
+	var per: float = ol.length
+	if l > 0.0:
+		l = F32.fmodf(l, per)
+	elif l < 0.0:
+		l = F32.sub(per, F32.fmodf(l, per))
+	var pts: Array = ol.points
+	var c := F32.cosf(ang)
+	var s := F32.sinf(ang)
+	var prev := _turned(pts[0], c, s, ang)
+	for k in range(1, pts.size()):
+		var cur := _turned(pts[k], c, s, ang)
+		var dx := F32.sub(cur.x, prev.x)
+		var dy := F32.sub(cur.y, prev.y)
+		var seg := F32.sqrt32(F32.mla(F32.mul(dx, dx), dy, dy))
+		if l <= seg and seg > 0.0:
+			var f := F32.div(l, seg)
+			return Vector2(F32.mla(prev.x, dx, f), F32.mla(prev.y, dy, f))
+		l = F32.sub(l, seg)
+		prev = cur
+	return prev
+
+
+static func _turned(p: Array, c: float, s: float, ang: float) -> Vector2:
+	var x := F32.r(p[0])
+	var y := F32.r(p[1])
+	if ang == 0.0:
+		return Vector2(x, y)
+	return Vector2(F32.sub(F32.mul(x, c), F32.mul(y, s)), F32.add(F32.mul(x, s), F32.mul(y, c)))
 
 
 ## CreepSimulator::SkipPath: onto the way back, at the closest point of it.
@@ -433,7 +547,7 @@ func _attack(c: Dictionary, dt: float) -> int:
 	if t.is_empty():
 		_input(c, "targetLost")
 		return 0
-	if _attack_target(c, t):
+	if _attack_target(c, t, dt):
 		return 0
 	# No territory (definition+0x64 = 0) and definition byte +0xd = 0 for the bugs ported so far.
 	_update_position_and_rotation(c, dt, t.pos.x, t.pos.y, step, 0.0)
@@ -443,11 +557,16 @@ func _attack(c: Dictionary, dt: float) -> int:
 ## Simulator::AttackTarget: in range and facing it, no cooldown left: start the cooldown (AttackDelayTime),
 ## aim (two draws from a copy of the randomizer) and hit (Simulator::HitTarget). Warm-up and ammunition are 0 for
 ## the bugs ported so far.
-func _attack_target(c: Dictionary, t: Dictionary) -> bool:
+func _attack_target(c: Dictionary, t: Dictionary, dt: float) -> bool:
 	if not _can_attack_object(c, t):
 		return false
+	c.has_wp = false
 	if c.cool68 > 0.0 or c.cool70 > 0.0:
 		return true
+	if c.cool6c < c.warmup:
+		c.cool6c = F32.add(c.cool6c, dt)
+		return true
+	c.cool6c = 0.0
 	c.cool68 = c.attack_delay
 	var dmg: float = c.resource_damage if t.type == 2 else c.attack_damage
 	# Simulator::Aim copies the shared randomizer onto the stack and draws from the copy, so the shared
@@ -464,7 +583,12 @@ func _attack_target(c: Dictionary, t: Dictionary) -> bool:
 # --- shared movement ----------------------------------------------------------------------------------------
 
 func _move_speed(c: Dictionary) -> float:
-	return F32.mul(F32.mul(c.speedmul, c.move_speed), 1.0)
+	var k := 1.0
+	if c.get("carrying", 0) != 0:
+		var r := _entity(c.carrying)
+		if not r.is_empty():
+			k = GameData.num(sim.game.resources[r.kind], "CarrySpeedMultiplier", 1.0)  # ResourceDefinition+0x14
+	return F32.mul(F32.mul(c.speedmul, c.move_speed), k)
 
 
 static func _safe_normalized(x: float, y: float) -> Vector2:
@@ -491,14 +615,33 @@ func _update_position_and_rotation(c: Dictionary, dt: float, tx: float, ty: floa
 	if dx == 0.0 and dy == 0.0:
 		dx = F32.cosf(c.rot)
 		dy = F32.sinf(c.rot)
+	var subs: Array = c.attached_creeps
+	if not subs.is_empty():
+		# a group goes at its strength's share of its speed
+		var share := F32.div(float(c.strength), float(c.weight))
+		if share < 0.0:
+			share = 0.0
+		step = F32.mul(step, minf(share, 1.0))
 	var arrived := 0
 	if l <= step:
-		c.pos = Vector2(tx, ty)
+		_set_position(c, Vector2(tx, ty))
 		arrived = 1
 	elif l <= stop_dist:
 		arrived = 1
 	else:
-		c.pos = Vector2(F32.mla(x, step, dx), F32.mla(y, step, dy))
+		_set_position(c, Vector2(F32.mla(x, step, dx), F32.mla(y, step, dy)))
+		if not subs.is_empty():
+			var carried := _entity(c.carrying)
+			if not carried.is_empty():
+				carried.rot = c.rot
+			c.outline_rot = c.rot  # +0xd4
+			for i in subs.size():
+				var sc := _entity(subs[i])
+				if sc.is_empty():
+					continue
+				sc.pos = sub_creep_position(c, i)
+				sc.heading = c.rot
+				sc.path_pos = c.path_pos
 	var t := _entity(c.target)
 	if not t.is_empty() and _can_attack_object(c, t):
 		var n := _safe_normalized(F32.sub(t.pos.x, x), F32.sub(t.pos.y, y))
@@ -506,7 +649,20 @@ func _update_position_and_rotation(c: Dictionary, dt: float, tx: float, ty: floa
 	else:
 		c.heading = F32.get_angle(dx, dy)
 	_update_target_rotation(c, dt)
+	for a in subs:
+		var sc := _entity(a)
+		if not sc.is_empty():
+			_update_target_rotation(sc, dt)
 	return arrived
+
+
+## Creep::SetPosition: a group carries its piece along.
+func _set_position(c: Dictionary, p: Vector2) -> void:
+	c.pos = p
+	if c.carrying != 0 and c.def.has("IsGroup"):
+		var r := _entity(c.carrying)
+		if not r.is_empty():
+			r.pos = p
 
 
 ## CreepSimulator::UpdateTargetRotation
@@ -544,7 +700,8 @@ func _find_creep_pushing_creep(me: Dictionary) -> Vector2:
 	var py := 0.0
 	var pmass := 0.0
 	for o in sim.creeps:
-		if o == me:
+		# not by an ant in a group, nor between two creeps both out on a trail (+0x90)
+		if o == me or o.in_group or (o.on_path and me.on_path):
 			continue
 		var ox: float = o.pos.x
 		var oy: float = o.pos.y
@@ -556,7 +713,9 @@ func _find_creep_pushing_creep(me: Dictionary) -> Vector2:
 		var orr := F32.mul(o.radius, K)
 		# CalculatePush
 		var d := F32.sqrt32(F32.mla(F32.mul(qx, qx), qy, qy))
-		var ratio := F32.div(d, o.mass) if o.mass > 0.0 else 0.0
+		if not (o.mass > 0.0):
+			continue  # d / 0 is infinite (or NaN): a mass-less group never pushes
+		var ratio := F32.div(d, o.mass)
 		if ratio < best_ratio:
 			best_d = d
 			best_ratio = ratio
@@ -612,9 +771,11 @@ func _entity(id: int) -> Dictionary:
 	for r in sim.resources:
 		if r.id == id:
 			return r
+	# a creep made this update is not found yet (oracle: worker 48 still walks to the body part in the
+	# update worker 47's group was made, and turns to its place in the group one update later)
 	for c in sim.creeps:
 		if c.id == id:
-			return c
+			return {} if c.fresh else c
 	return {}
 
 

@@ -124,3 +124,23 @@ func post_update() -> void:
 ## TrailSimulator::CancelBuildTrail / ClearBuildTrail: the build trail goes (into the zombie list).
 func cancel_build_trail() -> void:
 	build_trail = 0
+
+
+## TrailSimulator::CancelCreepTrail: the hive stops sending ants down the trail (Hive::UnregisterTrail) and
+## the trail retracts; the ants on it turn home (CreepSimulator::FollowPath -> SkipPath).
+func cancel_creep_trail(id: int) -> void:
+	var t := get_trail(id)
+	if t.is_empty() or t.retracting:
+		return
+	var h := sim.hive
+	if not h.is_empty() and h.id == t.hive:
+		var ids: Array = h.trails.get(t.kind, [])
+		ids.erase(id)
+	sim.signal_tutorial("trail_cancelled")
+	t.retracting = true
+	clear_selected_trail()
+
+
+## TrailSimulator::ClearSelectedTrail (the selection marker is the drawing side's).
+func clear_selected_trail() -> void:
+	sim.signal_tutorial("trail_deselected")

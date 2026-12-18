@@ -64,5 +64,28 @@ for nm in names:
         ok = ok and abs(p0[1] * c - p0[2] * s_ - p1[1]) < 1e-3 and abs(p0[1] * s_ + p0[2] * c - p1[2]) < 1e-3
     out[nm] = {"updates": n0, "parts": [[p[0], p[1], p[2], p[3]] for p in parts0], "rotates": ok}
     print(nm, n0, len(parts0), "rotation check", ok, flush=True)
+
+# Every resource's outline (Resource+0x64, a Polygon: +0 position, +8 scale, +0x10 angle, +0x14 the points
+# in the resource's own frame, +0x20 the same moved by position/scale/angle, +0x2c the length round it).
+# AttachCreep copies it into the worker_group, and GetSubCreepPositionInGroup spreads the carriers along it.
+def outline(res):
+    pg = E.r32(res + 0x64)
+    if not pg:
+        return None
+    def pts(o):
+        b, e = E.r32(pg + o), E.r32(pg + o + 4)
+        return [[E.rf(q), E.rf(q + 4)] for q in range(b, e, 8)]
+    return {"points": pts(0x14), "scale": [E.rf(pg + 8), E.rf(pg + 12)], "length": E.rf(pg + 0x2c)}
+
+
+outlines = {}
+all_names = [next((c["text"].strip() for c in r["children"] if c["tag"] == "Type"), "") for r in d["root"]["children"]]
+for nm in all_names:
+    rd = E.call("_ZN3imf23ResourceDefinitionTable13GetDefinitionERKSs", boot.std_string(E, nm))[0]
+    res = E.call("_ZN3imf9Simulator14CreateResourceERKNS_18ResourceDefinitionERKNS_9fpVector2EfRKSs", S, rd,
+                 E.put(struct.pack("<ff", 0.0, 0.0)), 0.0, boot.std_string(E, ""))[0]
+    outlines[nm] = outline(res)
+    print(nm, outlines[nm], flush=True)
+out["_outlines"] = outlines
 OUT.write_text(json.dumps(out, indent=1) + "\n", encoding="utf8")
 print("wrote", OUT)

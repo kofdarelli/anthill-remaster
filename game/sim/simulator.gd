@@ -181,9 +181,12 @@ func _update_spawn_system(dt: float) -> void:
 func create_resource(type: String, pos: Vector2, rot: float, rname: String) -> Dictionary:
 	var rd: Dictionary = game.resources[type]
 	var hp := GameData.num(rd, "Health", 0.0)
-	# ResourceDefinition+0: 0 = a pool (aphids, larvae, earth), 2 = an artifact (emerald, ruby: Value 0),
-	# 1 = a carried piece (read from the oracle for level 11's pool and emerald; the rest inferred).
-	var cat := 0 if rd.has("PoolAmount") else (2 if String(rd.get("Value", "")) == "0" else 1)
+	# ResourceDefinition+0 (ResourceDefinition::Load): 0 = a pool (aphids, larvae, earth); 1 = nothing to
+	# look for (Score +0x20 < 1 and ValuePerSecond +0x1c <= 0: a dead bug's body before it falls apart,
+	# earth); 2 = a piece to carry (aphid, body part) or an artifact (emerald, ruby: Value 0).
+	var cat := 0
+	if not rd.has("PoolAmount"):
+		cat = 1 if GameData.num(rd, "Score", 0.0) < 1.0 and GameData.num(rd, "ValuePerSecond", 0.0) <= 0.0 else 2
 	var r := {"id": new_id(), "kind": type, "name": rname, "pos": pos, "rot": rot,
 		"radius": GameData.num(rd, "BaseRadius", 0.0), "type": 2, "cat": cat, "hp": hp, "maxhp": hp,
 		"attached": 0, "alive": true}
@@ -232,10 +235,40 @@ func signal_tutorial(s: String) -> void:
 	tutorial.signal_event(s)
 
 
+## Simulator::AttachCreep(ant, resource): the ant joins the piece's worker_group (made on the first one,
+## standing on the piece, going back the way the first ant came).
+func attach_creep(c: Dictionary, r: Dictionary) -> void:
+	events.append(["AttachCreep", c.id, r.id])
+	var g := entity(r.get("group", 0))
+	var weight := int(GameData.num(game.resources[r.kind], "Weight", 0.0))
+	if g.is_empty():
+		g = create_creep("worker_group", r.pos, "")
+		events.append(["CreateCreep", "worker_group", [r.pos.x, r.pos.y], ""])
+		r.group = g.id
+		g.weight = weight
+		g.resume_skip = true
+		g.rot = r.rot
+		g.outline = game.bodies.get("_outlines", {}).get(r.kind, null)
+		g.outline_rot = 0.0
+	if g.strength < weight:
+		c.in_group = true
+		c.group = g.id
+		g.attached_creeps.append(c.id)
+		if g.strength == 0:
+			g.trail = c.trail
+			g.path_pos = c.path_pos
+		g.strength = maxi(g.strength + 1, 0)  # GetWorkerStrength: 1 without upgrades
+		g.target = 0
+		g.carrying = r.id
+		creep_sim._input(c, "subGatherResource")
+
+
 ## Simulator::AddScore(type, amount, pos, show)
-func add_score(type: int, amount: int) -> void:
+func add_score(type: int, amount: int, show := false) -> void:
 	score += amount
 	events.append(["AddScore", type, amount])
+	if show:
+		new_id()  # the "+n" Floater is an entity
 
 
 ## CreepSimulator::ReturnAnt: an ant back home. What it carries is delivered (food and score, or the
@@ -245,13 +278,12 @@ func return_ant(c: Dictionary) -> void:
 	var home := entity(c.get("home", 0))
 	var carried := entity(c.get("carrying", 0))
 	if not carried.is_empty():
-		if not home.is_empty():
-			signal_tutorial(String(carried.kind) + "_collected")
+		signal_tutorial(String(carried.kind) + "_collected")
 		var rd: Dictionary = game.resources[carried.kind]
 		var value := int(GameData.num(rd, "Value", 0.0))
 		var sc := int(GameData.num(rd, "Score", 0.0))
 		food += value
-		add_score(1 if value > 0 else 3, sc)
+		add_score(1 if value > 0 else 3, sc, sc > 1)  # (ValuePerSecond pieces, the milk larva: not ported)
 		carried.zombie = true
 	if not home.is_empty():
 		owned[c.type] = owned.get(c.type, 0) + 1
@@ -333,6 +365,21 @@ func create_creep(type: String, pos: Vector2, cname: String) -> Dictionary:
 func hit_target(attacker: Dictionary, t: Dictionary, damage: float) -> void:
 	if not t.get("alive", true) or damage <= 0.0:
 		return
+	if t.get("type", 0) == 2 and attacker.has("home") and t.cat != 1:
+		# an ant on a resource: a bite of a pool is a piece to carry (while the pool lasts); an artifact
+		# is taken whole
+		if t.cat == 2:
+			attach_creep(attacker, t)
+			return
+		var left := F32.sub(t.hp, damage)
+		if left > 0.0:
+			var pr := create_resource(String(game.resources[t.kind].get("PoolResourceType", "")), attacker.pos, 0.0, "")
+			events.append(["CreateResource", [pr.pos.x, pr.pos.y]])
+			attach_creep(attacker, pr)
+			t.hp = left
+		else:
+			t.zombie = true
+		return
 	var hp := F32.sub(t.hp, damage)
 	if hp <= 0.0:
 		kill_target(attacker, t)
@@ -390,6 +437,12 @@ func command(c: Array) -> void:
 			try_buy_ant(String(c[1]))
 		"CancelBuildTrail":
 			trail_sim.cancel_build_trail()
+		"CancelCreepTrail":
+			trail_sim.cancel_creep_trail(int(c[1]))
+		"ClearSelectedTrail":
+			trail_sim.clear_selected_trail()
+		"SelectTrail":
+			pass  # TrailSimulator::SelectTrail: the trail menu (its buttons' ids come as "ids")
 		"ids":
 			for i in int(c[1]):
 				new_id()  # entities of the interface (trail menu buttons, markers) take ids too
