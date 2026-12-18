@@ -92,6 +92,22 @@ The converter now reads element names the same way. Not a bug for the player; no
 - The upgrades menu is not ported yet; until it is, the campaign menu's Upgrades button opens the cheats. When the
   upgrades menu comes, its Buy stars button opens them instead and its star count adds `bonus_stars()`.
 
+## HD art (2026-12-18)
+
+- **A layer, not a change.** HD pictures are swapped in where textures load (`Atlas.texture`), reporting the
+  original's size, so the draw lists (paths, rects, order) are the same in both modes and the oracle checks need no
+  HD case. Default on for play, off under `-s` test scripts; `ANTHILL_HD` overrides; F2 switches while playing.
+- **4x, but 2x for the two big sheets** (ingame and levels, about 1800 px square): 4x would be 53 million pixels each.
+  2x is close to a 1440p window's own resolution (the 960 x 640 game at 2.25x); at 4K sprites are enlarged a little.
+  Everything else is 4x (about 4K). All with mipmaps: 0.36 GiB.
+- **Plain PNG, not packed.** Loading takes about 0.4 s per big sheet, once; 9 Heroes' BC7 packing can be added if
+  memory or load time matter (phone build).
+- **The same Real-ESRGAN copy as 9 Heroes**, referenced by path (`ESRGAN`), nothing installed. The recipe is 9 Heroes'
+  (copied into `tools/hd/`), with these changes for Anthill's art: fonts are pictures, not two-tone lettering; the
+  backdrops use the texture model only and no detail boost; tiled pieces wrap only along the axes they repeat in.
+- **Window stretch** (`canvas_items`, aspect kept): needed for HD to show at all in a larger window; at 960 x 640
+  nothing changes. Widescreen and layout stay for later.
+
 ## Deliberate deviations from the original (bug fixes)
 
 None yet. Each entry will name: the original behaviour, the evidence, the fix, the test that shows both, and whether level balance changes.

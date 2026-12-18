@@ -48,6 +48,13 @@ reference, every rule is compared with it, drawing is separate from the rules.
 
 ## Stage 2: HD remaster
 
+**Started (2026-12-18), the art layer:** every picture the game draws (98: sheets, font pages, menu bitmaps,
+backdrops, panel pieces) has an HD version in `assets_hd/` (`tools/hd/upscale.py`, 4x, 2x for the two big sheets;
+`tools/hd/check.py` all pass), swapped in at load by `Atlas.texture` with the original's size reported, so the draw
+lists and every Stage 1 test are unchanged. On for play, off in tests, `ANTHILL_HD=0/1`, F2 while playing. Side by
+side pictures in `build/shots/hd/`. Details and what still looks wrong: `PORT.md`, "HD art". Not yet: the CJK font
+pages, GPU packing, `ART_REVIEW.md` contact sheets, the modern-feel effects below.
+
 - Sample first: one ant, one enemy, one level ground with parallax, one menu, side by side with the
   original; fix the recipe, then run all.
 - `assets_hd/` with every picture at 4x, same names and frame layouts, made by one script (the 9 Heroes

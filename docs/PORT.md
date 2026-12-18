@@ -643,6 +643,71 @@ hit) sets Toolbar+0x100 to min(1, max(amount, c) x 10) x k when that is larger (
 Interpolate(flash x k2, 2) x k3 while it is above 0. The oracle does not hook ShadedQuad yet, so its draw lists do
 not show the flash; the constants (DAT_00381cd0..cd8, DAT_003853c0..c8) are still to be read.
 
+## HD art (Stage 2, started 2026-12-18: `tools/hd/`, `Atlas.hd`)
+
+A separate layer over the faithful port: the draw lists do not change, only the pixels the Painter samples.
+
+**Pictures.** The game draws from: the sheets `Sprites/ingame_0[4444]` (337 frames), `Sprites/ingame_0[8888]` (15),
+`Levels/levels_0[4444]` (42; level art and the menu world), the 8 Latin BMFont pages `Fonts/*.webp` (one page each,
+158 to 188 glyphs), 70 loose menu bitmaps `Menus/{loader,logos,menus}_$sym_N*.webp` (one symbol each), the tiled
+`Backdrops/dirt0[1-4]` (TextureFill), the nine panel pieces `Textures/menubg*` (tiled by the won screen, cheats and
+scores dialogs) and the trail dots `Textures/path_dot*`. All go through one function, `Atlas.texture(path)`
+(`game/draw/atlas.gd`); the Painter is the only caller that draws (`SceneFile` asks it for a loose picture's size).
+The CJK font pages (batang, moebius) are not made yet (language choice is Stage 3).
+
+**Making them.** `python tools/hd/upscale.py [names]` -> `assets_hd/<same path>.png` (git-ignored, like
+`assets_original/`), about 8 minutes on the RTX 3070 for all 98 (later runs reuse the cached model answers in `build/hd_cache`), then `python tools/hd/check.py` (ALL CHECKS PASS:
+size, frames in place, outlines within 1 px, nothing outside the frames, clean transparent edges, close to the
+original once shrunk, fine detail). Real-ESRGAN ncnn-vulkan and its two x4 models (`realesrgan-x4plus-anime` for
+lines, `realesrgan-x4plus` for texture) are the ones 9 Heroes uses, in that project's `build/tools/esrgan`; the path
+is the `ESRGAN` variable. Steps, per picture:
+- sheets are cut per frame (`.txt`), font pages per glyph (every `.fnt` naming the page), so a neighbour never bleeds
+  into a frame; art no frame lists is kept too;
+- colour and transparency go through the models separately; colours are spread under transparent pixels first;
+- tiled pictures are padded with their own opposite edge along the axes they repeat in (backdrops, the panel's middle,
+  the 8 x 8 fills: both; panel top / bottom: across; left / right: down; corners: none), so tiles meet without a seam;
+- the result is held to the original (shrunk, compared, the difference added back), crispened without halos;
+- out scale 4, or 2 for the two big sheets (`OUT`: 4x would be 53 million pixels each), area-shrunk with
+  premultiplied colour;
+- every fully transparent pixel finally takes the nearest visible colour (alpha stays 0), so linear filtering and
+  mipmaps never pull black into an edge.
+
+**Loading.** With `Atlas.hd` on, `Atlas.texture` loads the HD file, makes mipmaps and calls
+`ImageTexture.set_size_override(original size)`: the texture reports the original's size, Godot normalises source
+rects by it, so every rect (content units x 2), tile size and picture size is the same number as before and samples
+the same place, N times finer. A missing HD file, or one whose size is not a whole multiple, falls back to the
+original. The Painter draws HD art with `TEXTURE_FILTER_LINEAR_WITH_MIPMAPS` (the originals as before). Measured:
+the two big sheets load in about 0.4 s each (PNG decode and mipmaps), a font page or menu bitmap in 30 to 45 ms; all
+98 pictures with mipmaps take about 0.36 GiB.
+
+**On and off.** On for play; off under `-s` scripts (every draw-list, replay and chain test), so the checks are
+untouched (and they compare draw lists, which hold paths and rects, not pixels). `ANTHILL_HD=0` or `=1` decides over
+both (e.g. `ANTHILL_HD=0 godot --path game` plays the original art); F2 switches while playing.
+The window now uses `canvas_items` stretch with kept aspect (`project.godot`): a larger window draws the same picture
+at its own resolution (black bars if its shape differs), which is what lets the HD art show; 960 x 640 is unchanged.
+
+**Pictures to look at.** `godot --audio-driver Dummy --screen 1 --path game -s ../tools/hd/sides.gd -- OUT 3
+name=list.json ...` paints a port draw list (`build/port/draws/`) with the original art (left) and the HD art (right)
+at 2880 x 1920 each: `build/shots/hd/{logo,title,territory,map,level0_1500,level0_5000}_hd_side.png` (boot frames 100,
+360, 500, 560). The game window itself at 1920 x 1280, level 0 frame 1500, original then HD:
+`build/shots/hd/window/level0_1500_window_side.png`.
+
+**Found and fixed while looking.**
+- Font pages through 9 Heroes' lettering mode (fill and outline only) turned the soft drop shadow into grey blotches
+  (difference 24.9): the fonts here are white letters with a bevel and a soft shadow, so they take the picture mode
+  (difference 4 to 7, crisp letters, shadow kept).
+- The backdrops came out inked: the line model and the detail boost drew dark contours round every leaf of the
+  blurry ground. Backdrops (`SOFT`) take the texture model only, no boost, a third of the sharpening (difference
+  1.72 -> 0.18).
+- The panel corners and sides were first padded by wrapping both ways, which pulled their opaque side across the
+  transparent edge (outlines moved 6 to 12 px, 2.8 % fringe pixels); now each piece wraps only along the axis it
+  repeats in.
+
+**Still to judge.** The original pictures are RGBA4444 with ordered dither; held to the original, the HD art keeps a
+faint 4-pixel checker in flat dark areas of the backdrops. The panel's bottom side shows a step every tile in both
+modes (the original tile is not seamless). The aphids are a little paler in HD. Not packed for the GPU (BC7, as
+9 Heroes does) yet: plain PNG keeps the tools simple at 0.36 GiB.
+
 ## Not ported yet
 
 Drawing details listed above (the damage flash), obstacle pushes in ActiveTrailInput (level 0's only polygon is the world rim; a warning is printed if reached),
