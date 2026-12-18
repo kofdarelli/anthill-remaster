@@ -146,7 +146,7 @@ between frames; the next `System::Update` runs `World::Input(gi)` before `World:
 | InputHandler (tap, hold, slide, pan, pinch) | `game/sim/input_handler.gd` | camera matches to frame 788 |
 | Camera (SetTranslation clamps, fling, pinch zoom, focus glide, matrix and inverse) | `game/sim/camera.gd` | matches to frame 788 |
 | World::Input ("scrolled", "zoomed", Freeze* flags) | `game/sim/world.gd` | tutorial matches with these signals made by the port |
-| Simulator::Input / TrailSimulator::Input (drawing, edge scroll, selecting) | - | next: frame 789 is the first frame the drawing finger takes the input |
+| Simulator::Input / TrailSimulator::Input (drawing, edge scroll, selecting) | - | next (decoded below): frame 789 is the first frame the drawing finger takes the input |
 | trail menu, toolbar buy buttons, selected-trail delete button | - | still fed as commands |
 
 Check with the oracle's input log (`replay_play.py level0 --input` writes `build/oracle/level0.replay_in.jsonl`
@@ -176,8 +176,59 @@ Findings:
   stops under 0.5. The focus glide (tutorial CenterCamera) zooms first (step (2.2 - 2.2 (1-2|dz|)^2 + 0.2) dt),
   then moves with (620 - 600 (1-k)^2) dt, k = min(dist x 0.005, 1), unclamped (mode 1), and goes free
   when within 1.5 steps. The shake offset (Simulator's camera shake draws) is part of the matrix.
+- Camera::Update runs between the tutorial update and the simulation (Simulator.update calls
+  `camera_update`), with the frame's time; the build trail's reach (48 / zoom) uses the zoom after it.
+  InputHandler::PostUpdate gets the fixed 1/60 s.
 - All float literals must be the float32 values (0.7 is 0.699999988...): a double 0.7 made the fling
   velocity 1 ulp off.
+
+### Next layer: trail drawing (decoded, not ported yet)
+
+Read from the decompile and checked against the oracle's `--input` log; this is what the port needs next.
+
+- Frame order: `Simulator::Input(gi)` = CustomGameInput (down / up / tap / hold positions through
+  `camera.to_world`, i.e. the previous frame's matrix); unless all waves are done, the interfaces at
+  Simulator+0xac (trail menu buttons, the selected trail's delete button) get it first (TrailMenu::Input
+  asks each button; only a hit on a button consumes); else `TrailSimulator::Input`; then TryOrderAirstrike.
+- `TrailSimulator::Input` (0x390794; asm in build/trailsim_input.asm): returns 1 (consumed, so no camera pan)
+  as soon as the first part handles the touch, else goes on to the hold part.
+  1. If a trail is selected (+8) and this is a tap: ClearSelectedTrail, ReleaseTrail, return 1.
+  2. No build trail, or a hold-select pending (+0xc), or the build trail retracting (Trail+0x30): ReleaseTrail,
+     go to the hold part.
+  3. Build trail drawing (BuildTrail+0xb4 == 0): finger down -> ActiveTrailInput(finger - offset +0x88),
+     then edge scroll: e = ToScreen(GetEndPoint()), m = max(|e.y - 160|, |e.x - 240| / aspect); past
+     110.4 (= 480 x 0.23) and not FreezeScroll, ApplyTranslationDelta(min((m - 110.4)^2 x 0.0016, 5) x (e - centre) / m);
+     return 1. Finger up -> ReleaseTrail, hold part.
+  4. Build trail waiting (+0xb4 == 1) and down or tap within 48 / camera zoom (Trail+0x2c, set by PostUpdate
+     to 1 / zoom) of GetEndPoint(): when down, offset = finger - end point, ResumeDraw (state 0),
+     RemoveTrailInterface, return 1; a tap returns 1 after ReleaseTrail.
+  5. Hold part: on a hold (or while still down after one, +0xc set) remember the point (+0x10) and select the
+     nearest CreepTrail (not retracting, +0x88) whose spline's closest point is within 24 (squared < 576):
+     SelectTrail(point, trail), CancelBuildTrail, return 1; none found: ClearSelectedTrail, return 1.
+     Otherwise +0xc = 0, return 0. (A hold fires every frame, hence SelectTrail on frames 1069-1081.)
+- `ReleaseTrail`: only while drawing: ReleaseDraw (state 1); if the trail is long enough (+0xa0 clear)
+  the tutorial gets "trail_menu_shown" and Simulator::CreateTrailMenu opens at GetEndPoint(); else
+  CancelBuildTrail.
+- `ActiveTrailInput(p)` (0x3a0154): (a) push p out of obstacle polygons (PathFinder+0xc, 0x40 bytes each;
+  level 0 has one, 25 points) when the segment last point -> p crosses one; (b) ActiveTrailClampPoint: once
+  clamped (+0xa2) the point stays the clamp point (+0xa4); with 3+ points, if p comes within 10 of an
+  earlier segment (squared < 100) or the segment last -> p crosses one (all but the last segment), clamp to
+  the last point; when clamped and the last point is more than 5 from +0xa4, stop here; (c) with 2+ points,
+  if the drag turns away from the last segment by more than 1.335177 rad (+1e-5, GetSmallestAngleDelta of
+  the two GetAngle directions) and the line second-last -> p is clear of obstacles, RemovePoint; otherwise
+  if p is 32 or more from the last point and not clamped, AddSubdividedPoints(p): points every 32 along
+  last -> p, int(length x 0.03125) of them (x = last.x + i x dir.x x 32), none and stop if the line hits an
+  obstacle; (d) Trail::CreateSpline(points + [p]); +0xa0 (too short) = no point farther than the hive radius
+  (Hive+0x44, StartTrail's third argument) from the first; +0xa1 once long.
+- BuildTrail(pos, id, min length): state 1, +0xa0 = 1, first point = the hive. GetEndPoint = the spline's
+  point at (last table length - Trail+0x38) when that is positive, else the trail's position. The CreepTrail
+  that ConstructTrail makes uses points + [end point] (the oracle's TrailDump "input").
+- Oracle check: `ActiveTrailInput`, `AddSubdividedPoints`, `AddPoint`, `ResumeDraw`, `ReleaseDraw`,
+  `CreateTrailMenu` events of `build/oracle/level0.replay_in.jsonl` (no RemovePoint happens in level 0).
+- After that: the trail menu (TrailMenu buttons, ButtonSetting layout, TrailMenuResult -> ConstructTrail,
+  "trail_menu_done"), the toolbar buy buttons (Toolbar::Input 195555, OnBuyAnt 194312; taps at (287, 291)
+  buy a worker), DisplaySelectedTrailInterface's delete button (-> CancelCreepTrail), and the tutorial
+  menu's next button (TutorialMenu::Input 143363; the replay still detects a tap at (473, 52)).
 
 ## Not ported yet
 
