@@ -141,14 +141,17 @@ func _input(c: Dictionary, ev: String) -> void:
 			# foundAttacker -> Attack (row 4488, creep 148)
 			# The outer machine's Attack (reached by foundAttacker) ignores hasAttacker (row 4818, creep 158);
 			# the hive-hunting part's states, its own Attack included, answer it (row 5093, creep 168).
+			# notFoundAttacker goes back to where it was (row 6822, creep 457: Attack on the hive, busy with
+			# it (+0x7c), hit by an ant, FindAttacker -> notFoundAttacker -> Attack in the same update).
 			if ev == "hasAttacker" and s != "FindAttacker" and not (s == "Attack" and c.get("outer_attack", false)):
+				c.before_find_attacker = s
 				c.state = "FindAttacker"
 			elif s == "FindAttacker":
 				if ev == "foundAttacker":
 					c.state = "Attack"
 					c.outer_attack = true
 				elif ev == "notFoundAttacker":
-					c.state = "FindClosestHive"
+					c.state = c.get("before_find_attacker", "FindClosestHive")
 			elif s == "FindClosestHive":
 				if ev == "foundHive":
 					c.state = "WobblyDirector"

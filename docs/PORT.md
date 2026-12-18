@@ -97,7 +97,7 @@ python -I tools/compare_play.py level0                                 # first d
 Godot --headless --audio-driver Dummy --path game -s res://tests/spline_check.gd   # splines vs oracle dumps
 ```
 
-Matches the oracle up to frame 6821 of 10680 (ids, positions, rotations, health, random state, food,
+Matches the oracle up to frame 7241 of 10680 (ids, positions, rotations, health, random state, food,
 score). Ported for it, each step checked on the frame where it first mattered:
 
 - Trails: Catmull-Rom `Spline2D` with its arc-length table, the CreepTrail side path (out 8 to the left,
@@ -123,4 +123,4 @@ score). Ported for it, each step checked on the frame where it first mattered:
 The input layer (touches to camera, trail drawing, trail menu, toolbar, tutorial buttons) and the real
 TutorialSystem (the replay feeds their results as commands); the spitter and its projectiles; the
 remaining bug machines; healing resources, milk larvae, upgrades, DisbandGroup; waves won/lost and the
-level end. Level 0 from frame 6822 on (see the report of the current divergence in docs/PLAN.md).
+level end. Level 0 from frame 7242 on (see the report of the current divergence in docs/PLAN.md).
