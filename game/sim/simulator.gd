@@ -44,6 +44,8 @@ var out: Dictionary = {}
 var center_camera_request: Dictionary = {}
 ## The shake offset Camera::Update drew this frame (null when none); GameWorld hands it to the camera.
 var camera_shake_offset = null
+## GameWorld.update_camera, called by update() where World::Update runs Camera::Update.
+var camera_update: Callable
 var enabled_types: Dictionary = {}  # EnableUnitType triggers taken
 ## The tutorial step the level is in ("" without a tutorial), fed by the tutorial system or the replay.
 ## Simulator-level events of the current update, for the replay logs (same names as the oracle's log).
@@ -110,11 +112,15 @@ func update() -> void:
 	var eu := tutorial.take_flag("EnableUnitType")
 	if not eu.is_empty():
 		enabled_types[String(eu.data.get("Type", ""))] = true
+	var frame_dt := dt
 	var waves_done := all_waves_done()
 	if waves_done:
 		dt = 0.0
 	current_dt = dt
 	_update_camera_shake()
+	# World::Update runs Camera::Update here, between the tutorial and the simulator, with the frame's time
+	if camera_update.is_valid():
+		camera_update.call(frame_dt)
 	# The level's pre-spawns come out on the load-frame update even under the tutorial's FreezeSpawnSystem
 	# (oracle, level 0: they exist at frame 0 while the flag is on and no build trail was made, so the flags
 	# were already set) - probably because the original places them while loading.

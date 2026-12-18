@@ -29,6 +29,7 @@ func _init(simulator: Simulator) -> void:
 	camera.update_transform()
 	camera.set_center_at(sim.hive.pos)
 	camera.update(0.0)
+	sim.camera_update = update_camera
 
 
 func touch(kind: String, pts: Array) -> void:
@@ -82,7 +83,7 @@ func input() -> void:
 
 
 ## The camera part of World::Update, after the tutorial's update (Simulator.update takes the CenterCamera
-## flag into center_camera_request).
+## flag into center_camera_request and calls this before the simulation part).
 func update_camera(dt: float) -> void:
 	var cc: Dictionary = sim.center_camera_request
 	if not cc.is_empty():

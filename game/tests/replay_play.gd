@@ -37,7 +37,6 @@ func _init() -> void:
 	if mode == "touches":
 		world.simulator_input = func(_gi: Dictionary) -> bool: return false
 	sim.update()  # the load-frame update; play.py's frame 0 is the state after it
-	world.update_camera(sim.current_dt)
 	var out_dir := root.path_join("build/port")
 	DirAccess.make_dir_recursive_absolute(out_dir)
 	var f := FileAccess.open(out_dir.path_join(level_name + ".play.jsonl"), FileAccess.WRITE)
@@ -50,8 +49,7 @@ func _init() -> void:
 		for c in feed.get(i, []):
 			sim.command(c)
 		sim.update()
-		world.update_camera(sim.current_dt)
-		world.input_handler.post_update(sim.current_dt)
+		world.input_handler.post_update(Simulator.DT)  # System::Update's fixed frame time
 		var row := sim.snapshot(i)
 		row.erase("frame")
 		row.erase("t")
