@@ -1,0 +1,96 @@
+# Plan: Anthill remaster
+
+Phase 1 (this commit) is done: set-up, inventory (`RECON.md`), oracle proof, this plan. Nothing of the
+game is built yet. The method is the one that finished 9 Heroes: the original's own code is the
+reference, every rule is compared with it, drawing is separate from the rules.
+
+## Rules for the whole project
+
+1. Order: Stage 1 faithful port, then Stage 2 HD remaster, then Stage 3 comfort options. A stage starts
+   when the one before passes its finish line.
+2. `original/` and `assets_original/` are never changed, and never committed (git-ignored).
+3. Evidence for each checklist row, the strongest available, named in `docs/PARITY_CHECKLIST.md`:
+   - **A** seen in the running original (only if the owner later allows an emulator or phone recording;
+     at present none is allowed, so A is not available),
+   - **B** the original code ran in `tools/oracle` with the same inputs and the port gives the same result,
+   - **C** read in the code only, with the reason B was not practical.
+4. The simulation is a fixed-step plain-data model (no nodes, no drawing), 60 steps per second; the
+   drawing reads its state. Speed options run more steps, never longer ones.
+5. Every value comes from the original data files or from a recovered table with a `source` note
+   (function name and address). Original quirks are kept unless the owner decides otherwise.
+6. **New screens are built from the game's own art** (its panels, buttons, fonts, sunburst, pen strokes,
+   ant close-ups in `menus.bin` and `loader.bin`) and must look like part of the game. Never a generic look.
+7. Test windows open on the Arzopa (second monitor) and are silent (`--audio-driver Dummy`).
+8. Commit after each meaningful step; never push.
+
+## Stage 1: faithful port (Windows first, then the phone)
+
+| # | Milestone | Done when |
+|---|---|---|
+| 1.1 | **Tool set-up.** Own Python environment for the oracle (unicorn, capstone: needs the owner's yes to install, otherwise keep running the 9 Heroes one in place); Ghidra 12.0.4 (already on this PC) decompiles the `imf` functions into `build/decompiled` | decompiled C of all 1,711 game functions, searchable by name |
+| 1.2 | **Data converters** (Python, repeatable): levels and game data XML read the way RapidXML reads them -> `data/*.json`; `.bin` scenes -> symbol, timeline and shape tables; atlases cut into frames; fonts imported; Musepack -> Ogg | `tools/check_data.py` passes: counts, every referenced sprite, sound, position and text key exists; the scene reader is compared with the oracle's `BinXmlReader` on all 5 files (done for 2 in Phase 1) |
+| 1.3 | **Whole-level oracle.** Hook `FileHandler`, textures, sound and GL in Python; run static constructors; build `World` with the original code; step it with a fixed 1/60 s; feed recorded touches; record every entity each step (position, health, state, target, carried resource), the score, resources, wave, spawns and sounds | `level0` plays 60 s in the oracle without errors; a recording exists |
+| 1.4 | **Simulation port** in GDScript, system by system, each compared with oracle recordings before the next: random generator (done as a model), level loading and positions, spawn system and decks, path finding, cell grid and push, trails (drawing, splines, retract, trail menu), workers and resources, soldiers, spitters, bombers and airstrikes, each enemy AI machine, projectiles, splash, death explosions, hives, scoring, waves, win and loss, Infinity mode | `tools/run_tests.py`: every recording replays in the port with identical values on every step |
+| 1.5 | **Drawing** of the simulation from the original timelines and sheets at 480x320 logical size, iPhone or iPad layout by aspect ratio; camera scroll and pinch zoom | screenshots of chosen steps match the oracle's draw calls (sprite, frame, position) |
+| 1.6 | **Menus and flow**: logos, main menu, map and campaign screens, level loader with tips, upgrade screen, pause, options, game over, level won, survival result, credits, tutorial; settings and progress saved locally; services removed | each screen compared with the oracle's menu draw calls; save, load, reset work |
+| 1.7 | **Bot**: draws trails and buys ants by simple rules; plays every level to an end | all 35 levels and 10 minutes of Infinity without errors |
+| 1.8 | **Builds**: Windows build from a clean folder; Android build (arm64) for the Fold 6, installed by the owner | both start and play `level0` |
+
+## Stage 2: HD remaster
+
+- Sample first: one ant, one enemy, one level ground with parallax, one menu, side by side with the
+  original; fix the recipe, then run all.
+- `assets_hd/` with every picture at 4x, same names and frame layouts, made by one script (the 9 Heroes
+  Real-ESRGAN pipeline is on this PC). Checks: size ratio, transparent edges, anchors, frame counts.
+  Contact sheets inspected, weak results listed in `ART_REVIEW.md`.
+- Original/HD switch at any time. Stage 1 tests give identical results in both modes.
+- Modern feel, visual only and switchable: smooth motion at the display's rate (the Fold 6 runs 120 Hz),
+  soft shadows, light, particles for deaths and explosions, gentle screen shake.
+- Fonts: the original bitmap fonts scaled, or matching vector fonts if available locally.
+
+## Stage 3: comfort options
+
+1x, 2x, 3x speed (more steps, same results), pause anywhere, keys and mouse on PC (drag trails with the
+mouse, wheel zoom, rebindable keys), windowed/borderless/fullscreen, resolution and UI scale, volume
+sliders, several save files, larger touch targets and Fold-aware layout on the phone, language choice
+among the 13. All optional; with defaults the Stage 1 tests are identical.
+
+## Tests that prove parity
+
+| Test | What it compares |
+|---|---|
+| Unit models vs oracle | random generator, falloff, push (done), then each formula as it is ported |
+| Scene and data loading | node trees and every value the original reads from the `.bin` and XML files |
+| Recordings (`tests/golden`) | same level, seed, touches and 1/60 s steps: every entity's position, health, state and target, resources, score, wave, spawns, sounds, every step |
+| Screens | the oracle's draw calls (sprite, frame, position, text) at chosen steps vs the port's |
+| Bot | every level to an end without errors; Infinity mode for 10 minutes |
+| Modes | Original vs HD, 1x vs 3x: identical rule results |
+
+## Time estimate (agent working time, at the 9 Heroes pace)
+
+| Part | Estimate | Why |
+|---|---|---|
+| 1.1 to 1.3 tools, data, whole-level oracle | 2 to 4 days | the scene format is decoded; the Godot layer under the game must be faked |
+| 1.4 simulation | 4 to 7 days | continuous movement, trails, path finding and 19 AI machines; `CreepSimulator` alone is 161 kB of code |
+| 1.5 to 1.8 drawing, menus, bot, builds | 3 to 5 days | Flash-style timelines for every screen; two layouts |
+| Stage 2 | 2 to 3 days | 4 sheets and 70 menu pictures, fewer files than 9 Heroes |
+| Stage 3 | 1 to 2 days | tools exist from 9 Heroes |
+| **Total** | **about 12 to 21 days** | the largest risk is 1.3; if a whole level cannot run in the oracle, AI rules fall back to C (code reading) and the estimate grows |
+
+## Open questions for the owner
+
+1. **Evidence A.** No emulator or phone runs are allowed now. Can you later record a few levels on a
+   phone or allow an emulator? Otherwise everything rests on B and C.
+2. **map6** (levels 30 to 36) is marked for the free version and probably hidden in this build. Include
+   it as an extra campaign? (Recommended: yes.)
+3. **Stars** were also sold. Keep stars earned by play only (recommended), or add an option that gives
+   what the purchases gave?
+4. **Infinity mode leaderboard** (Scoreloop) is gone: local best scores instead? (Recommended.)
+5. **Original faults** (the misspelled `Inteval` that the original ignores, and any found later): keep the
+   original behaviour, as in 9 Heroes? (Recommended.)
+6. **Python packages**: may this project get its own unicorn + capstone (17 MB from pypi.org), or keep
+   running the 9 Heroes environment in place?
+7. **Music conversion** with the ffmpeg already installed on this PC (Musepack to Ogg): fine?
+8. **Phone build**: debug-signed APK that you install yourself, or a release key? Which Android version
+   is on the Fold 6 (sets the minimum SDK)?
+9. **Logos** (Image & Form, Thumbstar, Nordic Game) at start: keep as in the original?
