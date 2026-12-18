@@ -90,6 +90,16 @@ func update(dt: float) -> void:
 			var sc := _entity(a)
 			if not sc.is_empty():
 				sim.update_cell(sc)
+	# A carried piece takes its group's position only after every creep has moved (GameObject::SetPosition
+	# does not move it): an ant walking to a carried piece during the update sees it where it was at the
+	# start (oracle row 7378, worker 714 and group 713).
+	if true:
+		for c in sim.creeps:
+			if c.carrying != 0 and c.def.has("IsGroup"):
+				var r := _entity(c.carrying)
+				if not r.is_empty():
+					r.pos = c.pos
+					sim.update_cell(r)
 	for c in sim.creeps:
 		c.fresh = false
 
@@ -822,12 +832,7 @@ func _update_position_and_rotation(c: Dictionary, dt: float, tx: float, ty: floa
 
 ## Creep::SetPosition: a group carries its piece along.
 func _set_position(c: Dictionary, p: Vector2) -> void:
-	c.pos = p
-	if c.carrying != 0 and c.def.has("IsGroup"):
-		var r := _entity(c.carrying)
-		if not r.is_empty():
-			r.pos = p
-			sim.update_cell(r)
+	c.pos = p  # GameObject::SetPosition: the carried piece follows later, see update()
 
 
 ## CreepSimulator::UpdateTargetRotation
@@ -838,6 +843,7 @@ func _update_target_rotation(c: Dictionary, dt: float) -> int:
 	var delta := F32.smallest_angle_delta(r, c.heading)
 	var ad := absf(delta)
 	var turn: float = F32.mul(dt, c.rot_speed_fast) if ad > 0.7853981852531433 else F32.mul(dt, c.rot_speed)
+
 	if F32.mul(turn, 1.0099999904632568) >= ad:
 		c.rot = c.heading
 		return 0
