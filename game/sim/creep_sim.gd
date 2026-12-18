@@ -85,6 +85,11 @@ func update(dt: float) -> void:
 			var push := _find_creep_pushing_creep(c)
 			if push.x != 0.0 or push.y != 0.0:
 				c.pos = Vector2(F32.mla(c.pos.x, dt, push.x), F32.mla(c.pos.y, dt, push.y))
+		sim.update_cell(c)
+		for a in c.attached_creeps:
+			var sc := _entity(a)
+			if not sc.is_empty():
+				sim.update_cell(sc)
 	for c in sim.creeps:
 		c.fresh = false
 
@@ -342,6 +347,15 @@ func _find_preferred_enemy(c: Dictionary) -> int:
 		var qr := F32.add(q, o.radius)
 		if d2 < F32.mul(qr, qr):
 			cands.append(o)
+	# the cell system's order: cell row, cell column, group bit, then when the creep came into the cell
+	var key := func(o: Dictionary) -> Array:
+		var g := int(o.cd.group) & mask
+		var bit := 0
+		while g > 1 and (g & 1) == 0:
+			g >>= 1
+			bit += 1
+		return [o.cell.y, o.cell.x, bit, o.cell_seq]
+	cands.sort_custom(func(a, b): return key.call(a) < key.call(b))
 	var pref: Array = c.cd.preferred
 	if not pref.is_empty():
 		var rank := func(o: Dictionary) -> int:

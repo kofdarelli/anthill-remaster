@@ -236,6 +236,23 @@ func signal_tutorial(s: String) -> void:
 	tutorial.signal_event(s)
 
 
+## The cell grid (Simulator+0x28, CellSystem): 256 x 256 cells from (0, 0), 5 x 4 of them on level 0 (read in
+## the oracle). Queries visit the cells row by row, and in a cell the creeps in the order they came into it,
+## so each creep keeps its cell and when it entered it.
+const CELL := 256.0
+var cell_counter := 0
+
+
+func update_cell(c: Dictionary) -> void:
+	var cx := clampi(int(floorf(c.pos.x / CELL)), 0, 4)
+	var cy := clampi(int(floorf(c.pos.y / CELL)), 0, 3)
+	var cell := Vector2i(cx, cy)
+	if c.get("cell", Vector2i(-1, -1)) != cell:
+		c.cell = cell
+		cell_counter += 1
+		c.cell_seq = cell_counter
+
+
 ## Simulator::AttachCreep(ant, resource): the ant joins the piece's worker_group (made on the first one,
 ## standing on the piece, going back the way the first ant came).
 func attach_creep(c: Dictionary, r: Dictionary) -> void:
@@ -352,6 +369,7 @@ func create_creep(type: String, pos: Vector2, cname: String) -> Dictionary:
 		c.home = hive.id if not hive.is_empty() else 0
 		out[type] = out.get(type, 0) + 1
 	creeps.append(c)
+	update_cell(c)
 	creep_sim.on_creep_created(c)
 	# Visualizer::EntityAdded (drawing side) picks a sprite variant from the shared randomizer.
 	# One draw per creep, also with a single sprite (Next(1); oracle: the ladybug made at row 960).

@@ -200,6 +200,11 @@ while f < min(frames, last):
            "flags": tut_flags(), "tsys": tut_state(),
            # TrailSimulator (Simulator+0x30): +4 the build trail, +8 the selected trail (entity ids, 0 = none)
            "trs": [E.r32(E.r32(E.r32(g.sim + 0x30) + o) + 0x10) if E.r32(E.r32(g.sim + 0x30) + o) else 0 for o in (4, 8)]}
+    if f == 0:
+        # CellSystem (Simulator+0x28): +4/+8 cell size, +0xc/+0x10 columns/rows, +0x14/+0x18 origin, +0x24 the
+        # padding added to query radii
+        cs = E.r32(g.sim + 0x28)
+        row["cells"] = [E.rf(cs + 4), E.rf(cs + 8), E.r32(cs + 0xc), E.r32(cs + 0x10), E.rf(cs + 0x14), E.rf(cs + 0x18), E.rf(cs + 0x24)]
     outf.write(json.dumps(row, separators=(",", ":")) + "\n")
     cur["draws"].clear(); cur["ev"].clear()
     f += 1
