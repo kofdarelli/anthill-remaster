@@ -50,6 +50,13 @@ var enabled_types: Dictionary = {}  # EnableUnitType triggers taken
 ## The tutorial step the level is in ("" without a tutorial), fed by the tutorial system or the replay.
 ## Simulator-level events of the current update, for the replay logs (same names as the oracle's log).
 var events: Array = []
+## The camera (GameWorld's), for the input: World::ToWorldPosition / ToScreenPosition and the edge scroll.
+var camera: GameCamera = null
+## Simulator+0xac: the interfaces that take the input before the trail simulator (the trail menu, the
+## selected trail's delete button), in creation order: {"id", "kind", ...}.
+var interfaces: Array = []
+## The interfaces take their entity ids here (touches mode); the command layer feeds them as "ids" instead.
+var make_interfaces := false
 
 
 func _init(level_data: LevelData, randomizer: Randomizer) -> void:
@@ -562,6 +569,45 @@ func _call_for_backup(t: Dictionary) -> void:
 			o.target = t.get("target", 0)
 
 
+## Simulator::Input(gi): the interfaces first, then TrailSimulator::Input. True = consumed (no camera pan).
+## The GameInput's points go through the camera (CustomGameInput: World::ToWorldPosition).
+func input(gi: Dictionary) -> bool:
+	var cgi := {"down": gi.down, "began": gi.began, "down_pos": Vector2.ZERO, "up": gi.up, "up_pos": Vector2.ZERO,
+		"tap": gi.tap, "tap_pos": Vector2.ZERO, "hold": gi.hold, "hold_pos": Vector2.ZERO}
+	for k in ["down", "up", "tap", "hold"]:
+		if cgi[k]:
+			cgi[k + "_pos"] = camera.to_world(gi[k + "_pos"])
+	if all_waves_done():
+		return false
+	for itf in interfaces.duplicate():
+		if _interface_input(itf, cgi):
+			return true
+	return trail_sim.input(cgi)  # then TryOrderAirstrike on a tap (no airstrikes in level 0)
+
+
+## Simulator::CreateTrailMenu(pos): the TrailMenu interface and its four buttons (five entities).
+func create_trail_menu(pos: Vector2) -> int:
+	if not make_interfaces:
+		return -1
+	var itf := {"id": new_id(), "kind": "trail_menu", "pos": pos, "buttons": []}
+	for i in 4:
+		itf.buttons.append({"id": new_id()})
+	interfaces.append(itf)
+	return itf.id
+
+
+## Simulator::DestroyInterface.
+func destroy_interface(id: int) -> void:
+	for itf in interfaces:
+		if itf.id == id:
+			interfaces.erase(itf)
+			return
+
+
+func _interface_input(_itf: Dictionary, _cgi: Dictionary) -> bool:
+	return false
+
+
 ## A snapshot in tools/oracle/record.py's format.
 func snapshot(frame: int) -> Dictionary:
 	var cs: Array = []
@@ -584,6 +630,9 @@ func command(c: Array) -> void:
 			if tutorial.next_enabled():
 				tutorial.on_next_pressed()
 		"ConstructTrail":
+			if c[3] == null:
+				trail_sim.construct_trail_from_build(String(c[1]))
+				return
 			var pts: Array = []
 			for p in c[3]:
 				pts.append(Vector2(F32.r(p[0]), F32.r(p[1])))

@@ -17,7 +17,7 @@ var camera: GameCamera
 var input_handler := InputHandler.new()
 var zoom_total := 0.0  # World+0xec
 var scroll_total := 0.0  # World+0xf0
-## Simulator::Input(gi) -> consumed; the replay sets it while the simulator's input part is not ported.
+## Simulator::Input(gi) -> consumed (Simulator.input).
 var simulator_input: Callable
 
 
@@ -30,6 +30,8 @@ func _init(simulator: Simulator) -> void:
 	camera.set_center_at(sim.hive.pos)
 	camera.update(0.0)
 	sim.camera_update = update_camera
+	sim.camera = camera
+	simulator_input = sim.input
 
 
 func touch(kind: String, pts: Array) -> void:

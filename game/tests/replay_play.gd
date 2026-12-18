@@ -35,7 +35,7 @@ func _init() -> void:
 	sim.load_level()
 	var world := GameWorld.new(sim)
 	if mode == "touches":
-		world.simulator_input = func(_gi: Dictionary) -> bool: return false
+		sim.make_interfaces = true
 	sim.update()  # the load-frame update; play.py's frame 0 is the state after it
 	var out_dir := root.path_join("build/port")
 	DirAccess.make_dir_recursive_absolute(out_dir)
@@ -77,6 +77,7 @@ func _read_commands(path: String, mode: String) -> Dictionary:
 	const WORLD_SIGNALS := ["scrolled", "zoomed"]  # made by GameWorld in touches mode
 	const INPUT_SIGNALS := ["scrolled", "zoomed", "trail_menu_shown", "trail_menu_done"]
 	const TAKE := ["ConstructTrail", "TryBuyAnt", "CancelCreepTrail", "CancelBuildTrail", "SelectTrail", "ClearSelectedTrail"]
+	const DRAWN := ["CancelBuildTrail", "SelectTrail", "ClearSelectedTrail", "trail_menu_shown"]  # made by the port in touches mode
 	while not fa.eof_reached():
 		var line := fa.get_line()
 		if line.is_empty():
@@ -95,6 +96,10 @@ func _read_commands(path: String, mode: String) -> Dictionary:
 				pass  # SelectTrail's own ClearSelectedTrail
 			elif e[0] == "CancelBuildTrail" and prev == "StartTrail":
 				pass  # StartTrail's own cancel; the port's PostUpdate does that part
+			elif mode == "touches" and String(e[0]) in DRAWN:
+				pass
+			elif e[0] == "ConstructTrail" and mode == "touches":
+				cmds.append(["ConstructTrail", e[1], e[2], null])  # the port's own build trail's points
 			elif e[0] == "ConstructTrail":
 				# the trail's spline goes through the build trail's spline points, which end on the trail's target
 				# (snapped to a resource by the drawing input); the oracle dumps them with the new CreepTrail
@@ -105,12 +110,12 @@ func _read_commands(path: String, mode: String) -> Dictionary:
 				cmds.append(["ConstructTrail", e[1], e[2], pts])
 			elif e[0] in TAKE:
 				cmds.append(e)
-			elif e[0] == "Signal" and String(e[1]) in INPUT_SIGNALS and not (mode == "touches" and String(e[1]) in WORLD_SIGNALS):
+			elif e[0] == "Signal" and String(e[1]) in INPUT_SIGNALS and not (mode == "touches" and (String(e[1]) in WORLD_SIGNALS or String(e[1]) in DRAWN)):
 				cmds.append(["input", e[1]])
 			elif e[0] == "touch" and e[1] == "Ended" and e[2].size() == 1 and Vector2(e[2][0][0], e[2][0][1]).distance_to(Vector2(473, 52)) < 1.0:
 				cmds.append(["next"])
 			prev = String(e[0])
-		if ids > 0:
+		if ids > 0 and mode != "touches":
 			cmds.append(["ids", ids])
 		if not cmds.is_empty():
 			out[fr] = cmds

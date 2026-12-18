@@ -18,6 +18,9 @@ opt = lambda k, d: type(d)(sys.argv[sys.argv.index(k) + 1]) if k in sys.argv els
 tol, ctx, start = opt("--tol", 0.001), opt("--context", 3), opt("--from", 0)
 check_tut = "--no-tut" not in sys.argv
 check_cam = "--cam" in sys.argv  # oracle log from replay_play.py --input (<level>.replay_in.jsonl): camera too
+# with --cam, also the trail-drawing calls (names and float32 arguments, in order)
+DRAW = ("ActiveTrailInput", "AddSubdividedPoints", "AddPoint", "RemovePoint", "ResumeDraw", "ReleaseDraw",
+        "CreateTrailMenu", "SelectTrail", "TrailMenuResult")
 
 
 def rows(p):
@@ -66,6 +69,17 @@ def diff_row(a, b):
         if ca != cb:
             why.append(f"camera (trans, origin, zoom, base, mode, vel): oracle {ca}")
             why.append(f"                                               port   {cb}")
+    if check_cam and "cam" in a:
+        def dr(r):
+            out = []
+            for e in r.get("ev") or []:
+                if e[0] in DRAW:
+                    out.append([e[0]] + [[f32(x) for x in v] if isinstance(v, list) else v for v in e[1:]])
+            return out
+        da, db = dr(a), dr(b)
+        if da != db:
+            why.append(f"drawing: oracle {json.dumps(da)[:400]}")
+            why.append(f"         port   {json.dumps(db)[:400]}")
     if check_tut and "tsys" in b:
         ta, tb = a.get("tsys") or [0.0, 0.0, 0, 0, []], b["tsys"]
         fa = [[n, round(t, 4)] for n, t in a.get("flags", [])]; fb = [[n, round(t, 4)] for n, t in b.get("flags", [])]

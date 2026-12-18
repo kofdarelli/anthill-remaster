@@ -2,8 +2,9 @@
 ## (CreepTrail, Simulator+0xa0) and their registration at the hive (evidence C from the machine code; the
 ## splines are checked against the original's in tests/spline_check.gd).
 ##
-## The drawing input (StartTrail from a touch, ActiveTrailInput, the trail menu) is not ported yet: the
-## replay's command layer hands over the finished points (ConstructTrail) instead.
+## The drawing input (TrailSimulator::Input, ActiveTrailInput, ReleaseTrail, selecting by holding) is
+## ported from the machine code (docs/PORT.md, "trail drawing"); the replay's command layer can still hand
+## over the finished points (ConstructTrail) instead.
 class_name TrailSim
 extends RefCounted
 
@@ -15,9 +16,25 @@ var creep_trails: Array = []  # Simulator+0xa0
 
 
 var selected_trail := 0  # TrailSimulator+8: while a trail is selected (its menu up), no new build trail
-var build_retracting := false
+var build_retracting := false  # Trail+0x30
 var build_retract_time := 0.0  # Trail+0x34
 var build_drawn := 0.0
+## The build trail (imf::BuildTrail) while build_trail != 0:
+var bt_pos := Vector2.ZERO  # Trail+0x14: its hive
+var bt_points: Array = []  # +0x94: the drawn points, the hive first
+var bt_spline := Spline2D.new()  # Trail+0x3c: through the points and the finger
+var bt_state := 1  # +0xb4: 0 drawing, 1 waiting for the finger (at first, and once released)
+var bt_offset := Vector2.ZERO  # +0x88: finger - end point when the drawing resumed
+var bt_short := true  # +0xa0: no point farther than bt_min from the hive yet
+var bt_long_once := false  # +0xa1
+var bt_clamped := false  # +0xa2
+var bt_clamp := Vector2.ZERO  # +0xa4
+var bt_min := 0.0  # +0x90: the hive's radius (StartTrail's third argument)
+var bt_reach := 1.0  # Trail+0x2c: 1 / camera zoom, set by PostUpdate
+var bt_menu := 0  # Trail+0x84: the trail menu's interface id
+var hold_pending := false  # TrailSimulator+0xc: a hold selects; still down after it keeps selecting
+var hold_point := Vector2.ZERO  # TrailSimulator+0x10
+var selected_button := 0  # the selected trail's +0x84: its delete button (an interface id)
 
 
 func _init(simulator: Simulator) -> void:
@@ -47,13 +64,23 @@ func construct_trail(kind: String, hive_id: int, pts: Array) -> Dictionary:
 	var tn := side.get_tangent(0.0)
 	t.heading = F32.get_angle(tn.x, tn.y)
 	creep_trails.append(t)
-	build_trail = 0
+	clear_build_trail()
 	var h: Dictionary = sim.hive
 	if not h.trails.has(kind):
 		h.trails[kind] = []
 	(h.trails[kind] as Array).append(t.id)
 	sim.events.append(["RegisterTrail", kind, t.id])
 	return t
+
+
+## TrailSimulator::ConstructTrail(kind) from the build trail: its points and its end point.
+func construct_trail_from_build(kind: String) -> void:
+	if build_trail == 0:
+		push_warning("ConstructTrail without a build trail")
+		return
+	var pts := bt_points.duplicate()
+	pts.append(end_point())
+	construct_trail(kind, sim.hive.id, pts)
 
 
 ## Spline2D::GetClosestPoint(p, lo, hi): the table entry nearest p among those with lo <= length <= hi; its
@@ -117,41 +144,107 @@ func total_trail_length(kind: String) -> float:
 ## TrailSimulator::PostUpdate (end of Simulator::Update): with no build trail and new trails allowed, each hive
 ## gets a fresh one (StartTrail, a new entity).
 func post_update() -> void:
-	if build_trail != 0 or selected_trail != 0:
-		return
-	if sim.tutorial.has_flag("FreezeSimulatorInput") or sim.tutorial.has_flag("DisableNewTrail"):
-		return
-	if sim.hive.is_empty() or not sim.hive.alive:
-		return
+	if build_trail == 0:
+		if selected_trail != 0:
+			return
+		if not should_disable_main_trail() and not sim.hive.is_empty() and sim.hive.alive:
+			_start_trail(sim.hive.pos, float(sim.hive.radius))
+		if build_trail == 0:
+			return
+	bt_reach = inv_cam_zoom()
+
+
+## TrailSimulator::GetInvCamZoom.
+func inv_cam_zoom() -> float:
+	return F32.div(1.0, sim.camera.zoom) if sim.camera != null else 1.0
+
+
+## TrailSimulator::ShouldDisableMainTrail: the tutorial's FreezeSimulatorInput or DisableNewTrail.
+func should_disable_main_trail() -> bool:
+	return sim.tutorial.has_flag("FreezeSimulatorInput") or sim.tutorial.has_flag("DisableNewTrail")
+
+
+## TrailSimulator::StartTrail -> BuildTrail(pos, id, min length): waiting at the hive, its first point.
+func _start_trail(pos: Vector2, min_len: float) -> void:
 	build_trail = sim.new_id()
 	sim.events.append(["StartTrail"])
+	bt_pos = pos
+	bt_points = [pos]
+	sim.events.append(["AddPoint", [pos.x, pos.y]])  # the BuildTrail constructor's
+	bt_spline = Spline2D.new()
+	bt_state = 1
+	bt_offset = Vector2.ZERO
+	bt_short = true
+	bt_long_once = false
+	bt_clamped = false
+	bt_clamp = Vector2.ZERO
+	bt_min = min_len
+	bt_reach = 1.0
+	bt_menu = 0
+	build_retracting = false
+	build_retract_time = 0.0
+
+
+## TrailSimulator::ClearBuildTrail: into the zombie list.
+func clear_build_trail() -> void:
+	if build_trail == 0:
+		return
+	remove_trail_interface()
+	build_trail = 0
+	build_retracting = false
+
+
+## TrailSimulator::RemoveTrailInterface for the build trail: its trail menu goes.
+func remove_trail_interface() -> void:
+	if bt_menu != 0:
+		sim.destroy_interface(bt_menu)
+		bt_menu = 0
+
+
+## Trail::GetEndPoint: the spline's end (less the retracted part), else the trail's position.
+func end_point() -> Vector2:
+	var tab: Array = bt_spline.table
+	if tab.size() > 0:
+		var last: float = tab[tab.size() - 1][1]
+		if 0.0 < last:
+			return bt_spline.get_point(last)
+	return bt_pos
 
 
 ## TrailSimulator::CancelBuildTrail: a build trail drawn at least 0.01 long retracts first (Trail+0x30); an
 ## undrawn one goes at once (ClearBuildTrail: into the zombie list). drawn = its last point's length, or
 ## a negative number for no points.
-func cancel_build_trail(drawn := -1.0) -> void:
-	if build_trail != 0 and drawn >= 0.009999999776482582:
+func cancel_build_trail(drawn = null) -> void:
+	if build_trail == 0:
+		return
+	if drawn == null:
+		drawn = bt_spline.total_length() if bt_spline.table.size() > 0 else -1.0
+	if drawn >= 0.009999999776482582:
+		remove_trail_interface()
 		build_retracting = true
 		build_retract_time = 0.0
 		build_drawn = drawn
 		return
-	build_trail = 0
-	build_retracting = false
+	clear_build_trail()
 
 
 ## TrailSimulator::Update, the build trail's part: a retracting one is cleared when RetractTrail is done,
 ## after (0.2 + 0.7 x clamp((length - 100) / 2400, 0, 1)) seconds.
 func update(dt: float) -> void:
-	if build_trail == 0 or not build_retracting:
+	if build_trail == 0:
 		return
-	var f := F32.mul(F32.add(build_drawn, -100.0), 0.00041666667675599456)
-	f = clampf(f, 0.0, 1.0)
-	var dur := F32.mla(0.20000000298023224, f, 0.699999988079071)
-	build_retract_time = F32.add(dt, build_retract_time)
-	if dur <= build_retract_time:
-		build_trail = 0
-		build_retracting = false
+	if build_retracting:
+		var f := F32.mul(F32.add(build_drawn, -100.0), 0.00041666667675599456)
+		f = clampf(f, 0.0, 1.0)
+		var dur := F32.mla(0.20000000298023224, f, 0.699999988079071)
+		build_retract_time = F32.add(dt, build_retract_time)
+		if dur <= build_retract_time:
+			clear_build_trail()
+			return
+	if should_disable_main_trail():
+		clear_build_trail()
+	elif bt_short and bt_long_once and bt_state == 1:
+		cancel_build_trail()
 
 
 ## TrailSimulator::CancelCreepTrail: the hive stops sending ants down the trail (Hive::UnregisterTrail) and
@@ -183,3 +276,291 @@ func select_trail(id: int) -> void:
 	clear_selected_trail()
 	selected_trail = id
 	sim.signal_tutorial("trail_selected")
+
+
+## TrailSimulator::Input(gi) (0x3a0794; cgi = CustomGameInput, points in the world): drawing the build
+## trail, resuming it at its end, and selecting a CreepTrail by holding a finger on it. True = consumed.
+func input(cgi: Dictionary) -> bool:
+	var done := false
+	if selected_trail != 0 and cgi.tap:
+		clear_selected_trail()
+		release_trail()
+		return true
+	if build_trail == 0 or hold_pending or build_retracting:
+		release_trail()
+	else:
+		var down: bool = cgi.down
+		var tap: bool = not down and cgi.tap
+		var pt: Vector2 = cgi.down_pos if down else (cgi.tap_pos if tap else Vector2.ZERO)
+		if bt_state == 0:
+			if down:
+				active_trail_input(Vector2(F32.sub(pt.x, bt_offset.x), F32.sub(pt.y, bt_offset.y)))
+				_edge_scroll()
+				return true
+		elif bt_state == 1 and (down or tap):
+			var reach := F32.mul(bt_reach, 48.0)
+			var e := end_point()
+			var off := Vector2(F32.sub(pt.x, e.x), F32.sub(pt.y, e.y))
+			if F32.sqrt32(F32.mla(F32.mul(off.x, off.x), off.y, off.y)) < reach:
+				if down:
+					bt_offset = off
+					resume_draw()
+					remove_trail_interface()
+					return true
+				done = true
+		if not down:
+			release_trail()
+	if done:
+		return true
+	return _hold_select(cgi)
+
+
+## The hold part of TrailSimulator::Input: a hold (or the finger still down after one) selects the nearest
+## CreepTrail whose spline passes within 24 of the point.
+func _hold_select(cgi: Dictionary) -> bool:
+	var p: Vector2
+	if cgi.hold:
+		p = cgi.hold_pos
+	elif cgi.down and hold_pending:
+		p = cgi.down_pos
+	else:
+		hold_pending = false
+		return false
+	hold_pending = true
+	hold_point = p
+	var best := 3.4028234663852886e38
+	var found: Dictionary = {}
+	var at := Vector2.ZERO
+	for t in creep_trails:
+		if t.retracting:
+			continue
+		var c = _closest_point(t.main, p)
+		if c == null:
+			continue
+		var dx := F32.sub(p.x, c.x)
+		var dy := F32.sub(p.y, c.y)
+		var d2 := F32.mla(F32.mul(dx, dx), dy, dy)
+		if 576.0 <= d2:
+			continue
+		if d2 < best:
+			best = d2
+			found = t
+			at = c
+	if not found.is_empty():
+		sim.events.append(["SelectTrail", [at.x, at.y]])
+		select_trail(found.id)
+		cancel_build_trail()
+		return true
+	clear_selected_trail()
+	return true
+
+
+## Spline2D::GetClosestPoint(p, out): the table point nearest p (the first of equals), or null.
+static func _closest_point(s: Spline2D, p: Vector2):
+	var best := 3.4028234663852886e38
+	var at = null
+	for e in s.table:
+		var dx := F32.sub(e[2], p.x)
+		var dy := F32.sub(e[3], p.y)
+		var d := F32.sqrt32(F32.mla(F32.mul(dx, dx), dy, dy))
+		if d < best:
+			best = d
+			at = Vector2(e[2], e[3])
+	return at
+
+
+## The edge scroll after a drawing step: past 0.23 of the screen width from the centre (in y, or in x over
+## the aspect ratio) the camera moves towards the trail's end, faster the farther out, at most 5 a frame.
+func _edge_scroll() -> void:
+	var cam: GameCamera = sim.camera
+	if cam == null:
+		return
+	var e := cam.to_screen(end_point())
+	var cx := F32.sub(e.x, 240.0)
+	var cy := F32.sub(e.y, 160.0)
+	var my := absf(cy)
+	var m := absf(F32.div(cx, 1.5))
+	if m < my:
+		m = my
+	const EDGE := 110.4000015258789  # 480 x 0.23 in float32
+	if m <= EDGE or sim.tutorial.has_flag("FreezeScroll"):
+		return
+	var k := F32.sub(m, EDGE)
+	k = F32.mul(F32.mul(k, k), 0.0015999999595806003)
+	if k > 5.0:
+		k = 5.0
+	cam.apply_translation_delta(Vector2(F32.mul(k, F32.div(cx, m)), F32.mul(k, F32.div(cy, m))))
+
+
+## BuildTrail::ResumeDraw.
+func resume_draw() -> void:
+	if bt_state == 1:
+		bt_state = 0
+		sim.events.append(["ResumeDraw"])
+
+
+## TrailSimulator::ReleaseTrail: the finger left a trail being drawn. Long enough, the trail menu opens at its
+## end ("trail_menu_shown"); too short, it is cancelled.
+func release_trail() -> void:
+	if build_trail == 0 or bt_state != 0:
+		return
+	bt_state = 1
+	sim.events.append(["ReleaseDraw"])
+	if bt_short:
+		cancel_build_trail()
+		return
+	sim.signal_tutorial("trail_menu_shown")
+	var e := end_point()
+	sim.events.append(["CreateTrailMenu", [e.x, e.y]])
+	bt_menu = sim.create_trail_menu(e)
+
+
+## TrailSimulator::ActiveTrailInput(p) (0x3a0154): the finger at p while drawing.
+func active_trail_input(p: Vector2) -> void:
+	sim.events.append(["ActiveTrailInput", [p.x, p.y]])
+	var last: Vector2 = bt_points[bt_points.size() - 1]
+	var pp := p
+	# (a) a finger across an obstacle's edge is pushed back out (level 0's only polygon is the world's rim)
+	if _segment_hits_obstacle(last, pp):
+		push_warning("ActiveTrailInput: obstacle push not ported (%s -> %s)" % [last, pp])
+	# (b) ActiveTrailClampPoint
+	var out := pp
+	var clamped := false
+	if bt_clamped:
+		out = bt_clamp
+		clamped = true
+	else:
+		var n := bt_points.size()
+		if n >= 3:
+			var i := 0
+			while true:
+				var a: Vector2 = bt_points[i]
+				var b: Vector2 = bt_points[i + 1]
+				var c := _seg_closest(a, b, pp)
+				var dx := F32.sub(c.x, pp.x)
+				var dy := F32.sub(c.y, pp.y)
+				if F32.mla(F32.mul(dx, dx), dy, dy) < 100.0 or _seg_collides(last, pp, a, b):
+					clamped = true
+					break
+				i += 1
+				if n - 1 <= i + 1:
+					break
+			if clamped:
+				out = last
+				bt_clamped = true
+				bt_clamp = last
+	if clamped:
+		var dx := F32.sub(last.x, bt_clamp.x)
+		var dy := F32.sub(last.y, bt_clamp.y)
+		if 5.0 < F32.sqrt32(F32.mla(F32.mul(dx, dx), dy, dy)):
+			return
+	# (c) turning back removes the last point; 32 or more from it adds points every 32
+	var removed := false
+	if bt_points.size() >= 2:
+		var dx := F32.sub(pp.x, last.x)
+		var dy := F32.sub(pp.y, last.y)
+		var len := F32.sqrt32(F32.mla(F32.mul(dx, dx), dy, dy))
+		if len > 0.0:
+			var a1 := F32.get_angle(F32.div(dx, len), F32.div(dy, len))
+			var prev: Vector2 = bt_points[bt_points.size() - 2]
+			var ex := F32.sub(last.x, prev.x)
+			var ey := F32.sub(last.y, prev.y)
+			var el := F32.sqrt32(F32.mla(F32.mul(ex, ex), ey, ey))
+			var a2 := F32.get_angle(F32.div(ex, el), F32.div(ey, el)) if el > 0.0 else F32.get_angle(0.0, 0.0)
+			# MathTools::AngleWithinSegment(a, centre, 1.335177): |delta| <= width + 1e-5
+			var within := absf(F32.smallest_angle_delta(a1, a2)) <= F32.add(1.3351769447326660, 9.999999747378752e-06)
+			if not within and not _segment_hits_obstacle(prev, out):
+				bt_points.pop_back()
+				sim.events.append(["RemovePoint"])
+				removed = true
+	if not removed:
+		last = bt_points[bt_points.size() - 1]
+		var dx := F32.sub(out.x, last.x)
+		var dy := F32.sub(out.y, last.y)
+		if 32.0 <= F32.sqrt32(F32.mla(F32.mul(dx, dx), dy, dy)) and not bt_clamped:
+			if not _add_subdivided_points(out):
+				return
+	# (d) the spline through the points and the finger; long once a point is past the hive's radius
+	var pts := bt_points.duplicate()
+	pts.append(out)
+	bt_spline.generate(pts)
+	bt_short = true
+	var p0: Vector2 = bt_points[0]
+	for i in range(1, bt_points.size()):
+		var q: Vector2 = bt_points[i]
+		var qy := F32.sub(p0.y, q.y)
+		var qx := F32.sub(p0.x, q.x)
+		if bt_min < F32.sqrt32(F32.mla(F32.mul(qx, qx), qy, qy)):
+			bt_short = false
+			break
+	if not bt_short:
+		bt_long_once = true
+
+
+## TrailSimulator::AddSubdividedPoints: points every 32 from the last one towards p (none, and false, when
+## that line crosses an obstacle).
+func _add_subdivided_points(p: Vector2) -> bool:
+	var last: Vector2 = bt_points[bt_points.size() - 1]
+	if _segment_hits_obstacle(last, p):
+		return false
+	sim.events.append(["AddSubdividedPoints", [p.x, p.y]])
+	var dy := F32.sub(p.y, last.y)
+	var dx := F32.sub(p.x, last.x)
+	var len := F32.sqrt32(F32.mla(F32.mul(dx, dx), dy, dy))
+	var count := int(F32.mul(len, 0.03125))
+	if len > 0.0:
+		dy = F32.div(dy, len)
+		dx = F32.div(dx, len)
+	else:
+		dx = 0.0
+		dy = 0.0
+	dy = F32.mul(dy, 32.0)
+	dx = F32.mul(dx, 32.0)
+	for i in range(1, count + 1):
+		var q := Vector2(F32.mla(last.x, float(i), dx), F32.mla(last.y, float(i), dy))
+		bt_points.append(q)
+		sim.events.append(["AddPoint", [q.x, q.y]])
+	return true
+
+
+## fpLineSegment2::GetClosestPoint(p).
+static func _seg_closest(a: Vector2, b: Vector2, p: Vector2) -> Vector2:
+	var dx := F32.sub(b.x, a.x)
+	var dy := F32.sub(b.y, a.y)
+	var len := F32.sqrt32(F32.mla(F32.mul(dx, dx), dy, dy))
+	var ux := F32.div(dx, len) if len > 0.0 else 0.0
+	var uy := F32.div(dy, len) if len > 0.0 else 0.0
+	var t := F32.mla(F32.mul(F32.sub(p.x, a.x), ux), F32.sub(p.y, a.y), uy)
+	if t < 0.0:
+		return a
+	if len < t:
+		return b
+	return Vector2(F32.mla(a.x, t, ux), F32.mla(a.y, t, uy))
+
+
+## fpLineSegment2::Collides(other): the segments a-b and c-d cross.
+static func _seg_collides(a: Vector2, b: Vector2, c: Vector2, d: Vector2) -> bool:
+	var f3 := F32.sub(b.x, a.x)
+	var f2 := F32.sub(c.x, a.x)
+	var f4 := F32.sub(d.x, c.x)
+	var f1 := F32.sub(a.y, c.y)
+	var f7 := F32.sub(d.y, c.y)
+	var den := F32.mla(F32.mul(f3, f7), F32.sub(a.y, b.y), f4)
+	var u := F32.div(F32.mla(F32.mul(f1, f4), f2, f7), den)
+	if not (0.0 <= u and u <= 1.0):
+		return false
+	var g7 := F32.sub(b.y, a.y)
+	var v := F32.div(F32.mla(F32.mul(f3, f1), g7, f2), den)
+	return 0.0 <= v and v <= 1.0
+
+
+## LineCollidesWithObstacles: the segment crosses an edge of one of the path finder's polygons.
+func _segment_hits_obstacle(a: Vector2, b: Vector2) -> bool:
+	for poly in sim.level.geo.pf_init.get("polygons", []):
+		var n: int = poly.size()
+		for i in n:
+			var c := Vector2(poly[i][0], poly[i][1])
+			var d := Vector2(poly[(i + 1) % n][0], poly[(i + 1) % n][1])
+			if _seg_collides(a, b, c, d):
+				return true
+	return false
