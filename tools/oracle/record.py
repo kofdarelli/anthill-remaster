@@ -9,7 +9,7 @@ Boots the original (boot.Game), waits for the menus, picks the level the way the
    "other": {"0x58": n, "0x64": [[id, x, y], ...], ...}}
 Field offsets were read from the constructors (Entity::Entity, GameObject::GameObject, Creep::Creep):
   Entity +0x0C alive flag, +0x10 id, +0x14/+0x18 position, +0x1C rotation; GameObject +0x44 radius,
-  +0x48 hp, +0x4C max hp; Creep +0x138 CreepDefinition*. Simulator: +0x4C vector<Creep*>, and four
+  +0x48 max hp, +0x4C hp (Simulator::HitTarget lowers +0x4C; the hive warning shows +0x4C / +0x48); Creep +0x138 CreepDefinition*. Simulator: +0x4C vector<Creep*>, and four
   more entity vectors at +0x58, +0x64, +0x70, +0x7C (resources, hives, ... named as they are identified).
 Two runs give the same file (checked by --twice): the oracle is deterministic.
 """

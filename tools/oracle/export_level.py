@@ -39,6 +39,33 @@ def polygon(E, p):
     return [list(struct.unpack_from("<ff", raw, i)) for i in range(0, len(raw), 8)]
 
 
+def int_vec_map(E, header):
+    """gnustl std::map<int, fpVector2> given the address of its header node -> {key: [x, y]}."""
+    return {E.r32(n + 0x10): [record.f32(E, n + 0x14), record.f32(E, n + 0x18)] for n in rb_tree(E, header)}
+
+
+def pathfinder(E, pf):
+    """imf::PathFinder after the level's Init and GenerateDirectionsToGoals: goal positions (map at +0x44)
+    and the quadtree from +0x18. QuadNode: +0x08..+0x14 children (x<cx,y<cy / x>=cx,y<cy / x<cx,y>=cy /
+    x>=cx,y>=cy), +0x18 min, +0x20 max, +0x28 centre, +0x30 overlapped (blocked), +0x31 split,
+    +0x38 depth, +0x40 id, +0x4c map goal -> direction (only some leaves)."""
+    nodes = []
+    def walk(n):
+        i = len(nodes); nodes.append(None)
+        b = bytes(E.uc.mem_read(n + 0x30, 2))
+        d = {"id": E.r32(n + 0x40), "min": [record.f32(E, n + 0x18), record.f32(E, n + 0x1c)],
+             "max": [record.f32(E, n + 0x20), record.f32(E, n + 0x24)], "c": [record.f32(E, n + 0x28), record.f32(E, n + 0x2c)],
+             "blocked": b[0], "depth": E.r32(n + 0x38)}
+        if b[1]: d["kids"] = [walk(E.r32(n + o)) for o in (8, 0xc, 0x10, 0x14)]
+        else:
+            dirs = int_vec_map(E, n + 0x50)
+            if dirs: d["dirs"] = dirs
+        nodes[i] = d
+        return i
+    walk(E.r32(pf + 0x18))
+    return {"goals": int_vec_map(E, pf + 0x48), "nodes": nodes}
+
+
 def rand_state(E):
     r = E.r32(E.sym["_ZN3imf9MathTools11pRandomizerE"]); return {"w": E.r32(r + 4), "z": E.r32(r + 8)}
 
@@ -69,6 +96,7 @@ def export(g, level):
         cards = lambda b, e: [[E.r32(p) & 0xFF, record.f32(E, p + 4)] for p in range(b, e, 8)]
         decks[record.std_str(E, n + 0x10)] = {"cards": cards(E.r32(d + 16), E.r32(d + 20)),
                                               "after_load": cards(E.r32(d + 4), E.r32(d + 8)), "total_after_load": record.f32(E, d)}
+    pf = pathfinder(E, E.r32(g.sim + 8))
     ss = E.r32(g.sim + 0x20)
     entry = lambda p: [E.r32(p), record.std_str(E, p + 4), record.std_str(E, p + 8)] + [record.f32(E, p + 12 + 4 * i) for i in range(3)]
     # SpawnSystem: +0x0c waves (0x10 each), +0x24 due entries, +0x34 queue (a binary heap, earliest time first), +0x44 time
@@ -77,7 +105,7 @@ def export(g, level):
     waves = [[record.std_str(E, p)] + [E.r32(p + 4)] + [record.f32(E, p + 8), record.f32(E, p + 12)] for p in range(E.r32(ss + 0xc), E.r32(ss + 0x10), 0x10)]
     return {"level": level, "markers": markers, "areas": areas, "decks": decks, "spawn_waves": waves,
             "spawn_time_after_first_update": record.f32(E, ss + 0x44), "wave_index": E.r32(ss + 0x48),
-            "spawn_queue_heap": queue, "spawn_due_after_first_update": due, **cap}
+            "spawn_queue_heap": queue, "spawn_due_after_first_update": due, "pathfinder_tree": pf, **cap}
 
 
 def main():

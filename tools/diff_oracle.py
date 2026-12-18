@@ -1,6 +1,6 @@
 """Compare a port recording with an oracle recording, snapshot by snapshot, and report the first divergence.
 
-  python -I tools/diff_oracle.py build/oracle/level11.jsonl build/port/level11.jsonl [--tol 0.001] [--fields id,name,x,y]
+  python -I tools/diff_oracle.py build/oracle/level11.jsonl build/port/level11.jsonl [--tol 0.001] [--fields id,name,x,y] [--ids 9]
 
 Both files use the record.py format: one JSON line per snapshot {"frame", "creeps": [[id, name, x, y,
 rotation, hp, max hp, radius], ...], "other": {...}}. Rows with "touch" are skipped. Snapshots are matched
@@ -43,6 +43,9 @@ def main():
     a, b = load(sys.argv[1]), load(sys.argv[2])
     tol = float(sys.argv[sys.argv.index("--tol") + 1]) if "--tol" in sys.argv else 0.001
     fields = sys.argv[sys.argv.index("--fields") + 1].split(",") if "--fields" in sys.argv else FIELDS
+    if "--ids" in sys.argv:                                        # compare only these creeps (e.g. a per-frame trace of one)
+        ids = {int(x) for x in sys.argv[sys.argv.index("--ids") + 1].split(",")}
+        for r in list(a.values()) + list(b.values()): r["creeps"] = [c for c in r["creeps"] if c[0] in ids]; r.pop("other", None)
     frames = sorted(set(a) & set(b)); first = None; bad_frames = 0
     for f in frames:
         d = diff_row(a[f], b[f], tol, fields)

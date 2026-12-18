@@ -1,17 +1,512 @@
-## imf::CreepSimulator: creep behaviour (the AI machines) and movement. Being ported; see simulator.gd.
+## imf::CreepSimulator: creep behaviour and movement (evidence C from the machine code, compared frame by
+## frame with the oracle; see tests/replay.gd and tools/diff_oracle.py).
+##
+## The original drives each creep with a behaviour machine (BehaviorMachine): named states whose
+## instruction functions run once per update, and string events ("foundHive", "movebeat", ...) that
+## switch states. An instruction returns 1 to have the machine run the (new) current state again in the
+## same update, 0 to stop. The machines are assembled in CreepSimulator's constructor (tools/machines.py
+## lists it); only the states that level 11's creeps use are ported so far.
 class_name CreepSim
 extends RefCounted
 
+const FAR := 1000.0  # how far ahead the steering functions place their target point
+
 var sim: Simulator
+var pf: PathFinder
 
 
 func _init(simulator: Simulator) -> void:
 	sim = simulator
 
 
-func on_creep_created(_c: Dictionary) -> void:
-	pass
+## Creep fields named after the original's offsets (Creep, +0x..).
+func on_creep_created(c: Dictionary) -> void:
+	var d: Dictionary = c.def
+	c.merge({
+		"heading": 0.0,  # +0x30 the direction it moves in; the sprite turns towards it (+0x1c rot)
+		"target": 0,  # +0x78 attack target id
+		"beat": 0.0, "statebeat": 0.0, "movebeat": 0.0,  # +0x60 +0x98 +0x94
+		"cool68": 0.0, "cool70": 0.0,
+		"inside": false,  # +0xa4 has entered the playable area
+		"speedmul": 1.0,  # +0x130
+		"move_speed": GameData.num(d, "MoveSpeed", 0.0),  # def+0x7c
+		"turn_speed": 0.4,  # def+0x80 (TurnLeft/TurnRight), default (evidence B: definition read in the oracle)
+		"rot_speed": 3.0,  # def+0x84
+		"rot_speed_fast": 6.6,  # def+0x88, used when more than 45 degrees off
+		"attack_radius": GameData.num(d, "AttackRadius", 0.0),  # def+0x90
+		"attack_damage": GameData.num(d, "AttackDamage", 0.0),  # def+0x94
+		"attack_delay": GameData.num(d, "AttackDelayTime", 0.5),  # def+0x98 (firebeetle: 0.5 read in the oracle)
+		"resource_damage": GameData.num(d, "ResourceDamage", 0.0),  # def+0xb0
+		"inaccuracy": GameData.num(d, "Inaccuracy", 0.0),  # def+0xb4
+		"mass": GameData.num(d, "Mass", 0.0),  # def+0x6c
+		"machine": String(d.get("AIMachine", "")),
+		"state": "",
+		"fresh": true,
+		"seeking": false,
+	})
+	match c.machine:
+		"HiveHunter":
+			c.state = "FindClosestHive"
+		"ResourceHunter":
+			c.state = "FindClosestResource"
+		_:
+			c.state = ""  # not ported yet: the creep stands still
 
 
-func update(_dt: float) -> void:
-	pass
+func update(dt: float) -> void:
+	if pf == null:
+		pf = PathFinder.new(sim.level.geo.get("pathfinder_tree", {}))
+	# The spawn pass runs first; a creep made in it is skipped by the AI this update (oracle: creep 10 is
+	# made in the update that recording row 384 follows, still stands on its spawn point there, and already
+	# pushes creep 9 in that same update).
+	for c in sim.creeps:
+		if c.fresh:
+			continue
+		_timers(c, dt)
+		_run(c, dt)
+		if c.mass != 0.0:
+			var push := _find_creep_pushing_creep(c)
+			if push.x != 0.0 or push.y != 0.0:
+				c.pos = Vector2(F32.mla(c.pos.x, dt, push.x), F32.mla(c.pos.y, dt, push.y))
+	for c in sim.creeps:
+		c.fresh = false
+
+
+## The start of CreepSimulator::UpdateCreeps for one creep.
+func _timers(c: Dictionary, dt: float) -> void:
+	c.beat = F32.add(dt, c.beat)
+	if c.beat > 0.25:
+		c.beat = 0.0
+		_input(c, "heartbeat")
+	if c.statebeat > 0.0:
+		c.statebeat = F32.sub(c.statebeat, dt)
+		if c.statebeat <= 0.0:
+			c.statebeat = 0.0
+			_input(c, "statebeat")
+	if c.movebeat > 0.0:
+		c.movebeat = F32.sub(c.movebeat, dt)
+		if c.movebeat <= 0.0:
+			c.movebeat = 0.0
+			_input(c, "movebeat")
+	if c.cool68 > 0.0:
+		c.cool68 = maxf(F32.sub(c.cool68, dt), 0.0)
+	if c.cool70 > 0.0:
+		c.cool70 = maxf(F32.sub(c.cool70, dt), 0.0)
+
+
+# --- the behaviour machines ---------------------------------------------------------------------------------
+
+const WOBBLY := ["WobblyDirector", "MoveTarget", "TurnLeft", "TurnRight"]
+
+
+func _input(c: Dictionary, ev: String) -> void:
+	var s: String = c.state
+	match c.machine:
+		"HiveHunter":
+			if s == "FindClosestHive":
+				if ev == "foundHive":
+					c.state = "WobblyDirector"
+				elif ev == "notFoundHive":
+					c.state = "MoveRandomly"
+			elif s in WOBBLY:
+				match ev:
+					"moveTarget": c.state = "MoveTarget"
+					"turnLeft": c.state = "TurnLeft"
+					"turnRight": c.state = "TurnRight"
+					"movebeat": c.state = "WobblyDirector"
+					"atTarget": c.state = "Attack"
+					"targetLost": c.state = "FindClosestHive"
+			elif s == "Attack" and ev == "targetLost":
+				c.state = "FindClosestHive"
+		"ResourceHunter":
+			# Seen in the oracle (creep 19, a ladybug): FindClosestResource -> MoveTarget; every heartbeat
+			# FindResource (a near search) and, when that finds nothing, FindClosestResource again.
+			match s:
+				"FindClosestResource", "FindResource":
+					if ev == "foundResource":
+						c.state = "MoveTarget"
+					elif ev == "notFoundResource":
+						c.state = "FindClosestResource" if s == "FindResource" else "MoveRandomly"
+				"MoveTarget":
+					match ev:
+						"heartbeat": c.state = "FindResource"
+						"atTarget": c.state = "Attack"
+						"targetLost": c.state = "FindClosestResource"
+
+
+func _run(c: Dictionary, dt: float) -> void:
+	for i in 8:
+		var r := 0
+		match c.state:
+			"FindClosestHive": r = _find_closest_hive(c)
+			"FindClosestResource": r = _find_closest_resource(c)
+			"FindResource": r = _find_resource(c)
+			"WobblyDirector": r = _wobbly_director(c, dt)
+			"MoveTarget": r = _move_target(c, dt)
+			"TurnLeft": r = _turn(c, dt, -1.0)
+			"TurnRight": r = _turn(c, dt, 1.0)
+			"Attack": r = _attack(c, dt)
+			_: r = 0
+		if r == 0:
+			return
+
+
+# --- instructions -------------------------------------------------------------------------------------------
+
+func _hive_for(_x: float, _y: float) -> Dictionary:
+	return sim.hive if not sim.hive.is_empty() and sim.hive.get("alive", true) else {}
+
+
+func _find_closest_hive(c: Dictionary) -> int:
+	var h := _hive_for(c.pos.x, c.pos.y)
+	if not h.is_empty():
+		c.target = h.id  # SetAttackTarget
+		_input(c, "foundHive")
+	else:
+		_input(c, "notFoundHive")
+	return 1
+
+
+## CreepSimulator::FindClosestResource (Simulator::FindClosestResource: the nearest living pool that no
+## creep holds, strictly closer than any before it in the resource list).
+func _find_closest_resource(c: Dictionary) -> int:
+	var best := {}
+	var bd := 3.4028234663852886e+38
+	for r in sim.resources:
+		var dx := F32.sub(r.pos.x, c.pos.x)
+		var dy := F32.sub(r.pos.y, c.pos.y)
+		var d := F32.sqrt32(F32.mla(F32.mul(dx, dx), dy, dy))
+		if r.attached == 0 and d < bd and r.cat == 0 and r.alive:
+			best = r
+			bd = d
+	if best.is_empty():
+		c.seeking = false  # +0x7c
+		_input(c, "notFoundResource")
+	else:
+		c.target = best.id
+		_input(c, "foundResource")
+	return 1
+
+
+## CreepSimulator::FindResource: a resource within BaseRadius + 60 (Simulator::FindResource over the cell
+## grid; with one candidate the grid order does not matter).
+func _find_resource(c: Dictionary) -> int:
+	var reach := F32.add(c.radius, 60.0)
+	var found := {}
+	for r in sim.resources:
+		if not r.alive or r.cat == 1:
+			continue
+		if r.cat == 2:  # bugs skip artifacts (the bool argument: definition type != 1)
+			continue
+		var dx := F32.sub(r.pos.x, c.pos.x)
+		var dy := F32.sub(r.pos.y, c.pos.y)
+		if F32.mla(F32.mul(dx, dx), dy, dy) < F32.mul(reach, reach):
+			found = r
+			break
+	if found.is_empty():
+		c.seeking = false
+		_input(c, "notFoundResource")
+	else:
+		c.target = found.id
+		_input(c, "foundResource")
+	return 1
+
+
+func _wobbly_director(c: Dictionary, dt: float) -> int:
+	if _move_inside_world(c, dt) != 0 or _move_away_from_obstacle(c, dt) != 0:
+		return 0
+	c.movebeat = sim.rng.next_fp_range(0.699999988079071, 1.2000000476837158)
+	match sim.rng.next_int(0, 5):
+		0: _input(c, "turnLeft")
+		1: _input(c, "turnRight")
+		_: _input(c, "moveTarget")
+	return 1
+
+
+func _turn(c: Dictionary, dt: float, sign: float) -> int:
+	var a: float = F32.add(c.rot, F32.mul(dt, c.turn_speed)) if sign > 0.0 else F32.sub(c.rot, F32.mul(dt, c.turn_speed))
+	var tx := F32.mla(c.pos.x, F32.cosf(a), FAR)
+	var ty := F32.mla(c.pos.y, F32.sinf(a), FAR)
+	_update_position_and_rotation(c, dt, tx, ty, F32.mul(_move_speed(c), dt), 0.0)
+	return 0
+
+
+func _move_target(c: Dictionary, dt: float) -> int:
+	var t := _entity(c.target)
+	if t.is_empty():
+		_input(c, "targetLost")
+		return 1
+	var goal: float
+	if t.get("goal", -1) >= 0 and t.get("type", 0) == 1:  # a hive: follow the path finder
+		var d := pf.direction_internal(c.pos.x, c.pos.y, pf.lookup(c.pos.x, c.pos.y), t.goal)
+		goal = F32.get_angle(d.x, d.y)
+	else:
+		var nx := 1.0
+		var ny := 0.0
+		var v := _safe_normalized(F32.sub(t.pos.x, c.pos.x), F32.sub(t.pos.y, c.pos.y))
+		if v.x != 0.0 or v.y != 0.0:
+			nx = v.x
+			ny = v.y
+		goal = F32.get_angle(nx, ny)
+	var max_turn := F32.mul(c.rot_speed, dt)
+	var delta := F32.smallest_angle_delta(c.rot, goal)
+	var dx: float
+	var dy: float
+	if max_turn > absf(delta):
+		dx = F32.cosf(goal)
+		dy = F32.sinf(goal)
+	else:
+		var s := max_turn if delta > 0.0 else (-max_turn if delta < 0.0 else 0.0)
+		var a := F32.add(s, c.rot)
+		dx = F32.cosf(a)
+		dy = F32.sinf(a)
+	if _can_attack_object(c, t):
+		_input(c, "atTarget")
+		return 0
+	if _move_away_from_obstacle(c, dt) != 0 or _move_inside_world(c, dt) != 0:
+		return 0
+	_update_position_and_rotation(c, dt, F32.mla(c.pos.x, dx, FAR), F32.mla(c.pos.y, dy, FAR), F32.mul(_move_speed(c), dt), 0.0)
+	return 0
+
+
+func _move_inside_world(c: Dictionary, dt: float) -> int:
+	if c.inside:
+		return 0
+	var w: Rect2 = sim.level.areas.get("worldarea", Rect2(0, 0, 0, 0))
+	var x0 := w.position.x
+	var y0 := w.position.y
+	var x: float = c.pos.x
+	var y: float = c.pos.y
+	if x >= x0 and x < F32.add(w.size.x, x0) and y >= y0 and y < F32.add(w.size.y, y0):
+		if not pf.is_overlapped(x, y):
+			c.inside = true
+			return 0
+	var tx: float
+	var ty: float
+	var h := _hive_for(x, y)
+	if not h.is_empty():
+		tx = h.pos.x
+		ty = h.pos.y
+	else:
+		tx = F32.mla(x0, w.size.x, 0.5)
+		ty = F32.mla(y0, w.size.y, 0.5)
+	var n := _safe_normalized(F32.sub(tx, x), F32.sub(ty, y))
+	_update_position_and_rotation(c, dt, F32.mla(x, n.x, FAR), F32.mla(y, n.y, FAR), F32.mul(_move_speed(c), dt), 0.0)
+	return 0 if c.inside else 1
+
+
+func _move_away_from_obstacle(c: Dictionary, dt: float) -> int:
+	var d: Variant = pf.direction_if_overlapped(c.pos.x, c.pos.y, 0)
+	if d == null:
+		return 0
+	var v: Vector2 = d
+	_update_position_and_rotation(c, dt, F32.mla(c.pos.x, v.x, FAR), F32.mla(c.pos.y, v.y, FAR), F32.mul(_move_speed(c), dt), 0.0)
+	return 1
+
+
+## CreepSimulator::Attack: hit the target when Simulator::AttackTarget allows it, otherwise close in on it.
+func _attack(c: Dictionary, dt: float) -> int:
+	var t := _entity(c.target)
+	var step := F32.mul(_move_speed(c), dt)
+	if t.is_empty():
+		_input(c, "targetLost")
+		return 0
+	if _attack_target(c, t):
+		return 0
+	# No territory (definition+0x64 = 0) and definition byte +0xd = 0 for the bugs ported so far.
+	_update_position_and_rotation(c, dt, t.pos.x, t.pos.y, step, 0.0)
+	return 0
+
+
+## Simulator::AttackTarget: in range and facing it, no cooldown left: start the cooldown (AttackDelayTime),
+## aim (two draws from a copy of the randomizer) and hit (Simulator::HitTarget). Warm-up and ammunition are 0 for
+## the bugs ported so far.
+func _attack_target(c: Dictionary, t: Dictionary) -> bool:
+	if not _can_attack_object(c, t):
+		return false
+	if c.cool68 > 0.0 or c.cool70 > 0.0:
+		return true
+	c.cool68 = c.attack_delay
+	var dmg: float = c.resource_damage if t.type == 2 else c.attack_damage
+	# Simulator::Aim copies the shared randomizer onto the stack and draws from the copy, so the shared
+	# state does not advance (oracle: the global (z, w) is unchanged across the two NextFp calls).
+	var half := F32.mul(c.inaccuracy, -0.5)
+	var aim := Randomizer.new()
+	aim.set_state(sim.rng.z, sim.rng.w)
+	var _ax := F32.add(F32.add(half, t.pos.x), aim.next_fp_scale(c.inaccuracy))
+	var _ay := F32.add(F32.add(half, t.pos.y), aim.next_fp_scale(c.inaccuracy))
+	sim.hit_target(c, t, dmg)
+	return true
+
+
+# --- shared movement ----------------------------------------------------------------------------------------
+
+func _move_speed(c: Dictionary) -> float:
+	return F32.mul(F32.mul(c.speedmul, c.move_speed), 1.0)
+
+
+static func _safe_normalized(x: float, y: float) -> Vector2:
+	var l := F32.sqrt32(F32.mla(F32.mul(x, x), y, y))
+	if l > 0.0:
+		return Vector2(F32.div(x, l), F32.div(y, l))
+	return Vector2.ZERO
+
+
+## CreepSimulator::UpdatePositionAndRotation: step towards (tx, ty); the heading becomes the step's
+## direction (or the direction to an attackable target); the sprite then turns towards the heading.
+## Returns 1 when it arrived (or is within stop_dist).
+func _update_position_and_rotation(c: Dictionary, dt: float, tx: float, ty: float, step: float, stop_dist: float) -> int:
+	var x: float = c.pos.x
+	var y: float = c.pos.y
+	var vx := F32.sub(tx, x)
+	var vy := F32.sub(ty, y)
+	var l := F32.sqrt32(F32.mla(F32.mul(vx, vx), vy, vy))
+	var dx := 0.0
+	var dy := 0.0
+	if l > 0.0:
+		dx = F32.div(vx, l)
+		dy = F32.div(vy, l)
+	if dx == 0.0 and dy == 0.0:
+		dx = F32.cosf(c.rot)
+		dy = F32.sinf(c.rot)
+	var arrived := 0
+	if l <= step:
+		c.pos = Vector2(tx, ty)
+		arrived = 1
+	elif l <= stop_dist:
+		arrived = 1
+	else:
+		c.pos = Vector2(F32.mla(x, step, dx), F32.mla(y, step, dy))
+	var t := _entity(c.target)
+	if not t.is_empty() and _can_attack_object(c, t):
+		var n := _safe_normalized(F32.sub(t.pos.x, x), F32.sub(t.pos.y, y))
+		c.heading = F32.get_angle(n.x, n.y)
+	else:
+		c.heading = F32.get_angle(dx, dy)
+	_update_target_rotation(c, dt)
+	return arrived
+
+
+## CreepSimulator::UpdateTargetRotation
+func _update_target_rotation(c: Dictionary, dt: float) -> int:
+	var r := F32.fmodf(c.rot, F32.TWO_PI)
+	if r < 0.0:
+		r = F32.add(r, F32.TWO_PI)
+	var delta := F32.smallest_angle_delta(r, c.heading)
+	var ad := absf(delta)
+	var turn: float = F32.mul(dt, c.rot_speed_fast) if ad > 0.7853981852531433 else F32.mul(dt, c.rot_speed)
+	if F32.mul(turn, 1.0099999904632568) >= ad:
+		c.rot = c.heading
+		return 0
+	var s := turn if delta > 0.0 else (-turn if delta < 0.0 else 0.0)
+	var nr := F32.fmodf(F32.add(s, r), F32.TWO_PI)
+	if nr < 0.0:
+		nr = F32.add(nr, F32.TWO_PI)
+	c.rot = nr
+	return 1
+
+
+## Simulator::FindCreepPushingCreep: among the creeps whose circle touches this one's (radius x 0.65;
+## CellSystem::GetCellObjects), the one with the smallest distance / its mass pushes it away, harder the
+## deeper they overlap and the heavier the pusher. The caller moves the creep by push * dt.
+## (The grid's visiting order only matters for exact ties; here it is the creep list's order.)
+func _find_creep_pushing_creep(me: Dictionary) -> Vector2:
+	const K := 0.6499999761581421
+	var mx: float = me.pos.x
+	var my: float = me.pos.y
+	var mr := F32.mul(me.radius, K)
+	var best_d := 3.4028234663852886e+38
+	var best_ratio := 3.4028234663852886e+38
+	var sum_r := 0.0
+	var px := 0.0
+	var py := 0.0
+	var pmass := 0.0
+	for o in sim.creeps:
+		if o == me:
+			continue
+		var ox: float = o.pos.x
+		var oy: float = o.pos.y
+		var qx := F32.sub(ox, mx)
+		var qy := F32.sub(oy, my)
+		var reach := F32.add(mr, o.radius)
+		if not (F32.add(F32.mul(qx, qx), F32.mul(qy, qy)) < F32.mul(reach, reach)):
+			continue
+		var orr := F32.mul(o.radius, K)
+		# CalculatePush
+		var d := F32.sqrt32(F32.mla(F32.mul(qx, qx), qy, qy))
+		var ratio := F32.div(d, o.mass) if o.mass > 0.0 else 0.0
+		if ratio < best_ratio:
+			best_d = d
+			best_ratio = ratio
+			sum_r = F32.add(mr, orr)
+			px = ox
+			py = oy
+			pmass = o.mass
+	# Then every living hive, as a circle of radius 35 and mass 7 (when CreepDefinition byte +0x11 is set:
+	# 1 for the firebeetle and the ladybug in the oracle). A hive usually wins the smallest distance / mass
+	# and, being far, cancels the push.
+	if me.get("pushed_by_hives", true) and not sim.hive.is_empty() and sim.hive.alive:
+		var hx: float = sim.hive.pos.x
+		var hy: float = sim.hive.pos.y
+		var qx := F32.sub(hx, mx)
+		var qy := F32.sub(hy, my)
+		var d := F32.sqrt32(F32.mla(F32.mul(qx, qx), qy, qy))
+		var ratio := F32.div(d, 7.0)
+		if ratio < best_ratio:
+			best_d = d
+			best_ratio = ratio
+			sum_r = F32.add(mr, 35.0)
+			px = hx
+			py = hy
+			pmass = 7.0
+	var dx := F32.sub(mx, px)
+	var dy := F32.sub(my, py)
+	var l := F32.sqrt32(F32.mla(F32.mul(dx, dx), dy, dy))
+	var nx := 0.0
+	var ny := 0.0
+	if l > 0.0:
+		ny = F32.div(dy, l)
+		nx = F32.div(dx, l)
+	if nx == 0.0 and ny == 0.0:
+		nx = 1.0
+	var f := F32.div(best_d, sum_r)
+	if f < 0.0:
+		f = 0.0
+	if f > 1.0:
+		f = 1.0
+	var m: float = me.mass
+	var k := F32.mul(F32.mls(1.0, f, f), 40.0)
+	var strength := F32.mul(k, F32.div(pmass, F32.mul(F32.add(pmass, m), m)))
+	if strength < 5.0:
+		return Vector2.ZERO
+	return Vector2(F32.mul(nx, strength), F32.mul(ny, strength))
+
+
+# --- targets ------------------------------------------------------------------------------------------------
+
+func _entity(id: int) -> Dictionary:
+	if not sim.hive.is_empty() and sim.hive.id == id and sim.hive.get("alive", true):
+		return sim.hive
+	for r in sim.resources:
+		if r.id == id:
+			return r
+	for c in sim.creeps:
+		if c.id == id:
+			return c
+	return {}
+
+
+## Simulator::CanAttackObject: IsAttackable (alive; hives and resources always; creeps by group masks,
+## not needed yet), ObjectWithinRange (centre distance <= target radius + AttackRadius), then facing it
+## within pi / 8 (MathTools::AngleWithinSegment, def+0xf0 = 8 segments).
+func _can_attack_object(c: Dictionary, t: Dictionary) -> bool:
+	var dx := F32.sub(t.pos.x, c.pos.x)
+	var dy := F32.sub(t.pos.y, c.pos.y)
+	var dist := F32.sqrt32(F32.mla(F32.mul(dx, dx), dy, dy))
+	if F32.add(float(t.get("radius", 0.0)), c.attack_radius) < dist:
+		return false
+	var seg := F32.div(F32.PI_F, 8.0)
+	if seg >= F32.PI_F:
+		return true
+	var delta := F32.smallest_angle_delta(c.rot, F32.get_angle(dx, dy))
+	return F32.add(seg, 9.999999747378752e-06) >= absf(delta)
