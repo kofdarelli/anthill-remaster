@@ -585,15 +585,42 @@ func input(gi: Dictionary) -> bool:
 	return trail_sim.input(cgi)  # then TryOrderAirstrike on a tap (no airstrikes in level 0)
 
 
-## Simulator::CreateTrailMenu(pos): the TrailMenu interface and its four buttons (five entities).
+## Simulator::CreateTrailMenu(pos): the TrailMenu interface and its four buttons (five entities). A button of a
+## kind the toolbar has disabled is disabled (it takes a touch but does not fire).
 func create_trail_menu(pos: Vector2) -> int:
 	if not make_interfaces:
 		return -1
 	var itf := {"id": new_id(), "kind": "trail_menu", "pos": pos, "buttons": []}
-	for i in 4:
-		itf.buttons.append({"id": new_id()})
+	for d in UiButtons.data().get("trail_menu", []):
+		var name := String(d.name)
+		itf.buttons.append({"id": new_id(), "name": name, "offset": Vector2(d.offset[0], d.offset[1]),
+			"points": d.points, "pressed": false, "disabled": name != "cancel" and not unit_enabled(name)})
 	interfaces.append(itf)
 	return itf.id
+
+
+## Simulator::CreateButton for the selected trail's delete button (one entity).
+func create_delete_button(trail: int, pos: Vector2) -> int:
+	if not make_interfaces:
+		return -1
+	var d: Dictionary = UiButtons.data().get("delete_button", {})
+	var itf := {"id": new_id(), "kind": "delete", "pos": pos, "trail": trail, "points": d.get("points", []),
+		"scale": float(d.get("scale", 1.0)), "pressed": false}
+	interfaces.append(itf)
+	return itf.id
+
+
+func get_interface(id: int) -> Dictionary:
+	for itf in interfaces:
+		if itf.id == id:
+			return itf
+	return {}
+
+
+## Toolbar::IsDisabled(kind), inverted: the worker from the start, the other kinds once the tutorial's
+## EnableUnitType trigger named them (level 0).
+func unit_enabled(kind: String) -> bool:
+	return kind == "worker" or enabled_types.has(kind)
 
 
 ## Simulator::DestroyInterface.
@@ -604,8 +631,21 @@ func destroy_interface(id: int) -> void:
 			return
 
 
-func _interface_input(_itf: Dictionary, _cgi: Dictionary) -> bool:
-	return false
+## The interface's Input (TrailMenu::Input asks its buttons in order; the delete button is one Button).
+func _interface_input(itf: Dictionary, cgi: Dictionary) -> bool:
+	if itf.kind == "trail_menu":
+		var scale := trail_sim.inv_cam_zoom()  # the menu keeps its size on screen
+		for b in itf.buttons:
+			var r := UiButtons.button_input(b, itf.pos + b.offset, scale, cgi)
+			if r[1]:
+				trail_sim.trail_menu_result(String(b.name))
+			if r[0]:
+				return true
+		return false
+	var r := UiButtons.button_input(itf, itf.pos, itf.scale, cgi)
+	if r[1]:
+		trail_sim.cancel_creep_trail(int(itf.trail))
+	return r[0]
 
 
 ## A snapshot in tools/oracle/record.py's format.

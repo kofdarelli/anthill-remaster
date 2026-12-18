@@ -44,6 +44,8 @@ var chr := NONE  # +0xa4
 var next_chr := NONE  # +0xa8
 var timer: Dictionary = {}  # +0x84: {"signal", "t"}
 var menu_shown := false  # TutorialMenu enabled (its animation is not "hidden"); IsActive
+var menu_age := 0  # updates since TutorialMenu::Enable (its intro animation runs MENU_INTRO of them)
+const MENU_INTRO := 21  # oracle: Enable in update 115, idle at the input of frame 136 (and 4789 / 4810)
 var signals: Array = []  # signals sent this update (for the replay log)
 
 
@@ -129,6 +131,17 @@ func next_enabled() -> bool:
 	return running and menu_shown and not has_flag("HideTutorialNextButton")
 
 
+## AbstractMenu::GetCurrentAnimation() == 0: the message panel is in and still (it takes input then).
+func menu_idle() -> bool:
+	return running and menu_shown and menu_age >= MENU_INTRO
+
+
+## TutorialMenu::GetLabelBackgroundArea (screen): the message panel's background, which takes the touches on it.
+## Constant in level 0's oracle run: (3.0517578125e-05, 0, 515, 72) on every touch it was asked for.
+func label_area() -> Rect2:
+	return Rect2(3.0517578125e-05, 0.0, 515.0, 72.0)
+
+
 func update(dt: float) -> void:
 	var dt4 := F32.mul(dt, 4.0)
 	if not menu_shown:
@@ -209,6 +222,8 @@ func update(dt: float) -> void:
 			if shown < n:
 				shown = mini(n, total)
 	# 5. clock and timer
+	if menu_shown and dt > 0.0:
+		menu_age += 1
 	clock = F32.add(clock, dt)
 	if timer.is_empty() or not done:
 		return
@@ -265,6 +280,8 @@ func _new_state() -> void:
 		if c != NONE and c != chr:
 			next_chr = c
 		total = int(st.text)
+		if not menu_shown:
+			menu_age = 0  # TutorialMenu::Enable starts the menu's intro
 		menu_shown = true  # TutorialMenu::Enable
 	for tr in st.get("transitions", []):
 		var sig := String(tr[0])

@@ -7,8 +7,8 @@
 ##   commands  the simulator-level calls the oracle made on each frame (trail built from these points, ant
 ##             bought, tutorial step entered), read from the oracle's replay log. This checks the simulation
 ##             alone: trails, ants, fights, deaths, score.
-##   touches   (not yet) the recorded touches, through the port's input layer (InputHandler, camera, trail
-##             drawing, trail menu, toolbar, tutorial buttons), as the original gets them.
+##   touches   the recorded touches, through the port's input layer (InputHandler, camera, trail drawing,
+##             trail menu, toolbar, tutorial buttons), as the original gets them; no commands are fed.
 ## Writes ../build/port/<level>.play.jsonl: rows {"f", "rng", "creeps", "other", "res", "score", "tut", "ev"},
 ## row f being the state after the update that follows frame f (the oracle log's convention).
 extends SceneTree
@@ -36,6 +36,7 @@ func _init() -> void:
 	var world := GameWorld.new(sim)
 	if mode == "touches":
 		sim.make_interfaces = true
+		world.enable_ui()
 	sim.update()  # the load-frame update; play.py's frame 0 is the state after it
 	var out_dir := root.path_join("build/port")
 	DirAccess.make_dir_recursive_absolute(out_dir)
@@ -77,6 +78,7 @@ func _read_commands(path: String, mode: String) -> Dictionary:
 	const WORLD_SIGNALS := ["scrolled", "zoomed"]  # made by GameWorld in touches mode
 	const INPUT_SIGNALS := ["scrolled", "zoomed", "trail_menu_shown", "trail_menu_done"]
 	const TAKE := ["ConstructTrail", "TryBuyAnt", "CancelCreepTrail", "CancelBuildTrail", "SelectTrail", "ClearSelectedTrail"]
+	const FEED_IN_TOUCHES := false  # true: still feed the commands not made by the ported drawing layer
 	const DRAWN := ["CancelBuildTrail", "SelectTrail", "ClearSelectedTrail", "trail_menu_shown"]  # made by the port in touches mode
 	while not fa.eof_reached():
 		var line := fa.get_line()
@@ -117,6 +119,8 @@ func _read_commands(path: String, mode: String) -> Dictionary:
 			prev = String(e[0])
 		if ids > 0 and mode != "touches":
 			cmds.append(["ids", ids])
+		if mode == "touches" and not FEED_IN_TOUCHES:
+			cmds.clear()  # the port's own input layer makes all of it
 		if not cmds.is_empty():
 			out[fr] = cmds
 		n = fr + 1

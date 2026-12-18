@@ -73,6 +73,17 @@ func construct_trail(kind: String, hive_id: int, pts: Array) -> Dictionary:
 	return t
 
 
+## TrailSimulator::TrailMenuResult(name): "cancel" cancels the build trail, a buildable kind constructs it.
+func trail_menu_result(name: String) -> void:
+	sim.events.append(["TrailMenuResult", name])
+	if name == "cancel":
+		sim.signal_tutorial("trail_menu_cancelled")
+		cancel_build_trail()
+	elif sim.game.creeps.has(name):
+		sim.signal_tutorial("trail_menu_done")
+		construct_trail_from_build(name)
+
+
 ## TrailSimulator::ConstructTrail(kind) from the build trail: its points and its end point.
 func construct_trail_from_build(kind: String) -> void:
 	if build_trail == 0:
@@ -231,6 +242,25 @@ func cancel_build_trail(drawn = null) -> void:
 ## TrailSimulator::Update, the build trail's part: a retracting one is cleared when RetractTrail is done,
 ## after (0.2 + 0.7 x clamp((length - 100) / 2400, 0, 1)) seconds.
 func update(dt: float) -> void:
+	_update_build_trail(dt)
+	_display_selected_trail_interface()
+
+
+## TrailSimulator::DisplaySelectedTrailInterface: the selected trail's delete button, 36 / zoom above the point
+## the finger held (made when the trail has none, moved there otherwise).
+func _display_selected_trail_interface() -> void:
+	if selected_trail == 0:
+		return
+	var pos := Vector2(hold_point.x, F32.mla(hold_point.y, inv_cam_zoom(), -36.0))
+	if selected_button == 0:
+		selected_button = sim.create_delete_button(selected_trail, pos)
+	else:
+		var itf := sim.get_interface(selected_button)
+		if not itf.is_empty():
+			itf.pos = pos
+
+
+func _update_build_trail(dt: float) -> void:
 	if build_trail == 0:
 		return
 	if build_retracting:
@@ -267,6 +297,9 @@ func cancel_creep_trail(id: int) -> void:
 func clear_selected_trail() -> void:
 	if selected_trail == 0:
 		return
+	if selected_button != 0:
+		sim.destroy_interface(selected_button)  # RemoveTrailInterface(the selected trail)
+		selected_button = 0
 	selected_trail = 0
 	sim.signal_tutorial("trail_deselected")
 
@@ -347,7 +380,7 @@ func _hold_select(cgi: Dictionary) -> bool:
 			found = t
 			at = c
 	if not found.is_empty():
-		sim.events.append(["SelectTrail", [at.x, at.y]])
+		sim.events.append(["SelectTrail", [at.x, at.y], found.id])
 		select_trail(found.id)
 		cancel_build_trail()
 		return true

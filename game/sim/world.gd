@@ -44,7 +44,9 @@ func touch(kind: String, pts: Array) -> void:
 func input() -> void:
 	var gi: Dictionary = input_handler.gi
 	var tut: Tutorial = sim.tutorial
-	var consumed := false  # UserInterface::Input || TutorialSystem::Input
+	var consumed := false
+	if ui_on:
+		consumed = _user_interface_input(gi) or _tutorial_input(gi)
 	if tut.has_flag("FreezeAllInput"):
 		return
 	var pinch := false
@@ -82,6 +84,72 @@ func input() -> void:
 	camera.vel = Vector2.ZERO
 	camera.apply_translation_delta(Vector2(-d.x, -d.y))
 	scroll_total = F32.add(scroll_total, F32.sqrt32(F32.mla(F32.mul(d.x, d.x), d.y, d.y)))
+
+
+## The menus' buttons (ButtonMenuItem): the toolbar's buy buttons and the tutorial menu's next button
+## (button_close), screen polygons from data/ui.json. Off in the replay's commands mode.
+var ui_on := false
+var toolbar: Array = []
+var close_button := {}
+var tut_captured := false  # TutorialMenu+0xa8: a finger came down on the message panel
+
+
+func enable_ui() -> void:
+	ui_on = true
+	var items: Dictionary = UiButtons.data().get("items", {})
+	for k in ["worker", "soldier", "spitter", "bomber"]:
+		if items.has("button_" + k):
+			toolbar.append({"kind": k, "points": items["button_" + k], "pressed": false})
+	close_button = {"points": items.get("button_close", []), "pressed": false}
+
+
+## UserInterface::Input -> Toolbar::Input (AbstractMenu::Input over its items): a buy button fires
+## Toolbar::OnBuyAnt -> Simulator::TryBuyAnt. The toolbar takes nothing while the tutorial hides it; a kind
+## not enabled yet is a disabled item.
+func _user_interface_input(gi: Dictionary) -> bool:
+	if sim.tutorial.has_flag("HideToolbar"):
+		return false
+	for b in toolbar:
+		b.disabled = not sim.unit_enabled(b.kind)
+		var r := UiButtons.item_input(b, gi)
+		if r[1]:
+			sim.events.append(["TryBuyAnt", b.kind])
+			sim.try_buy_ant(b.kind)
+		if r[0]:
+			return true
+	return false
+
+
+## TutorialSystem::Input -> TutorialMenu::Input (0x31d18c), while the message panel is shown: its next button
+## (button_close, visible while the step shows it), then the panel itself takes a tap or a finger that came
+## down on it (GetLabelBackgroundArea).
+func _tutorial_input(gi: Dictionary) -> bool:
+	var tut: Tutorial = sim.tutorial
+	if not tut.menu_idle():
+		return false
+	close_button.visible = tut.next_enabled()
+	var r := UiButtons.item_input(close_button, gi)
+	if r[1]:
+		tut.on_next_pressed()
+	if r[0]:
+		return true
+	var area := tut.label_area()
+	if gi.tap:
+		return _in_rect(area, gi.tap_pos) and _capture()
+	if gi.down and (tut_captured or gi.began):
+		return _in_rect(area, gi.down_pos) and _capture()
+	tut_captured = false
+	return false
+
+
+func _capture() -> bool:
+	tut_captured = true
+	return true
+
+
+## The label area test: x in [x, x + w), y in [y, y + h).
+static func _in_rect(r: Rect2, p: Vector2) -> bool:
+	return r.position.x <= p.x and p.x < F32.add(r.position.x, r.size.x) and r.position.y <= p.y and p.y < F32.add(r.position.y, r.size.y)
 
 
 ## The camera part of World::Update, after the tutorial's update (Simulator.update takes the CenterCamera
