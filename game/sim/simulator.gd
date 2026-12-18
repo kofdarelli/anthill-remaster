@@ -41,6 +41,10 @@ var tutorial := Tutorial.new()
 ## imf::Player: food (+0x00) and score.
 var food: int = 0
 var score: int = 0
+## Player+0x08 + type x 4: the score by AddScore type (drawing only: the won screen's parts).
+var score_parts: Array = [0, 0, 0, 0]
+## Simulator+0x100: the level is won (an update ran with all waves done); World::Update then makes the won screen.
+var won := false
 ## Player+0x20: ants of each kind the player owns (bought, or given by the level); Player+0x3c: how many of
 ## them are out of the hive now. The hive sends one out when fewer are out than owned.
 var owned: Dictionary = {}
@@ -148,6 +152,7 @@ func update() -> void:
 	trail_sim.post_update()
 	if waves_done:
 		signal_tutorial("wavesDone")
+		won = true
 	update_count += 1
 
 
@@ -392,6 +397,7 @@ func attach_creep(c: Dictionary, r: Dictionary) -> void:
 ## Simulator::AddScore(type, amount, pos, show)
 func add_score(type: int, amount: int, show := false, score_pos := Vector2.ZERO) -> void:
 	score += amount
+	score_parts[type] += amount
 	events.append(["AddScore", type, amount])
 	if show:
 		create_floater(str(amount), score_pos)  # the Floater is an entity; its text is the number (oracle: "5")

@@ -47,7 +47,7 @@ def statics(d):
 
 CALLERS = [("LabelMenuItem", "LabelMenuItem"), ("AbstractMenu", "AbstractMenu"), ("UserInterface", "UserInterface"),
            ("DrawCreepTrails", "CreepTrails"), ("DrawBuildTrails", "BuildTrails"), ("DrawInterfaces", "Interfaces"),
-           ("DrawFloaters", "Floaters"), ("Toolbar", "Toolbar"), ("World", "World")]
+           ("DrawFloaters", "Floaters"), ("Toolbar", "Toolbar"), ("GameWonMenu", "GameWonMenu"), ("World", "World")]
 
 
 def caller(s):

@@ -41,8 +41,15 @@ func touch(kind: String, pts: Array) -> void:
 		"Ended": input_handler.ended(pts)
 
 
+## World::Input: a World menu (the won screen, World+0xa4) takes the input alone.
+var menu_input: Callable
+
+
 func input() -> void:
 	var gi: Dictionary = input_handler.gi
+	if menu_input.is_valid():
+		menu_input.call(gi)
+		return
 	var tut: Tutorial = sim.tutorial
 	var consumed := false
 	if ui_on:

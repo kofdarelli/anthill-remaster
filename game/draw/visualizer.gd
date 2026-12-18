@@ -21,7 +21,9 @@ const FOCAL := 161.0                   # the parallax camera's distance at zoom 
 const DOT_STEP := 10.0
 ## The game's frames before a level's first (the logos, title and menus the oracle's run passes through): the
 ## Toolbar's clock (UpdateInfo+4) counts from the game's start.
-const BOOT_FRAMES := 317  # oracle: Toolbar::Update gets (boot frame + 1) / 60; level frame 0 is boot frame 316
+## The wave bar's pulse is one frame behind Toolbar::Update's time ((boot frame + 1) / 60): every oracle frame from
+## 10476 to 10670 fits (frame + 316) / 60 and none (frame + 317) / 60 (10400, the earlier check, fits both).
+const BOOT_FRAMES := 316  # level frame 0 is boot frame 316
 const IDENTITY := [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]
 
 var ingame: SceneFile
@@ -57,6 +59,19 @@ var _frame_time := 0.0  # the World's frame time (menus run on it; 0 while the l
 var _handle: SpriteClock = null  # the build trail's end marker (VisualBuildTrail+8)
 var _handle_id := 0
 var _text := {}
+## The won screen (GameWonMenu, World+0xa4 once made) and the System's screen transition (System::UpdateTransition:
+## the fade to black, 0.2375 s, before the next screen).
+var won: WonMenu = null
+var won_data := {}  # GameWonMenu::MenuData for the won screen (Campaign.won_data unless the game sets it)
+var best_score := 0  # the level's best score before this game (SessionSystem::GetScore; the stars earned before)
+var _ui_dt := 0.0  # UserInterface::Update's time: 0 once a World menu (+0xa4) runs
+var _ui_top_age := 0  # ui_top's clip place (frames)
+var fade_state := 0  # 0 none, 2 fading out (System::StartTransition), 1 fading in
+var fade_t := 0.0
+var fade_alpha := 0.0
+var _fade_request := false
+var _paused := false  # this frame the System fades out: no World::Update
+var on_fade_done: Callable  # the transition's end (the next screen)
 
 
 func _init() -> void:
@@ -200,6 +215,10 @@ const DRAW_GROUPS := {"dirt": 0, "ground": 1, "air": 2}
 func _update_objects(world: GameWorld) -> void:
 	var sim: Simulator = world.sim
 	var dt: float = sim.frame_time
+	# World::Update hands Visualizer::Update a zero time once Simulator::AllWavesDone (checked after the simulator's
+	# update; oracle: the aphids and the build trail's marker stand still from frame 10477)
+	if sim.all_waves_done():
+		dt = 0.0
 	_dt = sim.current_dt
 	_frame_time = sim.frame_time
 	var seen := {}
@@ -381,6 +400,17 @@ func build(world: GameWorld, level: LevelData, at_frame: int) -> Dictionary:
 	ops = []
 	_batch = 0
 	var sim: Simulator = world.sim
+	# System::Update: the transition first; while it fades out the game is not updated (oracle frame 10670: the
+	# tutorial menu's button pulse and ui_top stand where they were when the fade began, frame 10667)
+	_fade_update(Simulator.DT)
+	_paused = fade_state == 2
+	# World::Update: a World menu (the won screen) gets the frame's time first; everything after it then runs with
+	# a zero time (the toolbar and banners; the tutorial menu keeps the real one: oracle menu probe, frame 10478)
+	_ui_dt = 0.0 if _paused else sim.frame_time
+	if won != null:
+		if not _paused:
+			won.update(Simulator.DT)
+		_ui_dt = 0.0
 	_world = world
 	var cam: GameCamera = world.camera
 	var z: float = cam.m_zoom
@@ -394,6 +424,8 @@ func build(world: GameWorld, level: LevelData, at_frame: int) -> Dictionary:
 		build_statics(level.xml.value("Sprite", "level1"))
 	ops.append(["static", "ground", 1, view])
 	_update_objects(world)
+	if _paused:
+		_frame_time = 0.0
 	_update_floaters(sim)
 	# World::Draw (0x2bbe..): Visualizer::Draw(group 0: dirt), the creep trails under the ground creeps,
 	# Draw(1: ground), the parallax layers, DrawShadows, Draw(2: air) through the parallax effect, Draw(3) with an
@@ -520,10 +552,35 @@ func build(world: GameWorld, level: LevelData, at_frame: int) -> Dictionary:
 	_toolbar(sim, screen2, tut.has_flag("HideToolbar"))
 	_begin(IDENTITY, "AbstractMenu::Draw (ui_top)")
 	q = []
-	_sprite("ui_top", "iphone", Transform2D(0.0, Vector2(240, 160)), frame, q, Color.WHITE, {"@depth": true})
+	# (its clip's place follows the level frame, also under the won screen; it stands still while the System fades out)
+	if not _paused:
+		_ui_top_age = frame
+	_sprite("ui_top", "iphone", Transform2D(0.0, Vector2(240, 160)), _ui_top_age, q, Color.WHITE, {"@depth": true})
 	_quads(q, screen2)
 	_begin(IDENTITY, "Toolbar::Draw")
 	_banners(sim, screen2)
+	# World::Update makes the won screen when the simulation has won (an update ran with all waves done, Simulator+0x100;
+	# level 0: frame 10477): its intro starts at once
+	# (StartAnimation's zero update) and the System's menu update runs it once more with a zero time
+	if won == null and sim.won:
+		if won_data.is_empty():
+			won_data = Campaign.get_campaign().won_data(level.name, sim, _text, best_score)
+		won = WonMenu.make(ingame, _text, won_data)
+		won.on_continue = start_fade
+		won.start_animation()
+		world.menu_input = won.input
+	if won != null:
+		won.draw(self, screen2)
+	# System::Draw: the transition's black over the normalised screen area
+	if fade_alpha != 0.0:
+		ops.append(["pbegin", 1, IDENTITY])
+		ops.append(["prect", [-1.0, -1.0, 481.0, 322.0], c32(Color(0, 0, 0, clampf(fade_alpha, 0.0, 1.0)))])
+	# a transition asked for in this frame's input (StartTransition) gets its first time step in the next frame
+	if _fade_request:
+		_fade_request = false
+		if fade_state != 2:
+			fade_state = 2
+			fade_t = 0.0
 	return {"level": level.name, "frame": frame, "screen": [480, 320], "pixels": [960, 640],
 		"statics": statics, "ops": ops}
 
@@ -625,7 +682,7 @@ func _toolbar(sim: Simulator, view2: Array, hidden := false) -> void:
 				n.goto_and_play(0)
 			elif not show:
 				n.set_visible_tree(false)
-	_ui.update(_frame_time)
+	_ui.update(_ui_dt)
 	if not hidden and _ui.anim == GameMenu.NONE:
 		_ui.start_animation(GameMenu.INTRO)
 	var out := []
@@ -704,8 +761,8 @@ func _banners(sim: Simulator, view2: Array) -> void:
 		_banner.on_update = _banner_update
 		_simple = GameMenu.make(ingame, "ui_banner2")
 		_simple.on_update = _simple_update
-	_banner_update(_frame_time)
-	_simple_update(_frame_time)
+	_banner_update(_ui_dt)
+	_simple_update(_ui_dt)
 	var waves: Array = sim.spawns.waves
 	if waves.size() > 0:
 		if sim.spawns.wave_index == waves.size() - 1 and _last_wave != sim.spawns.wave_index:
@@ -754,3 +811,30 @@ func _simple_update(dt: float) -> void:
 		else:
 			_simple_hold = F32.sub(_simple_hold, dt)
 	_simple.update(dt)
+
+
+## System::StartTransition: the fade out starts with the next frame's System::UpdateTransition.
+func start_fade() -> void:
+	_fade_request = true
+
+
+## System::UpdateTransition(dt): t += dt; below 0.25 the alpha is t x 4.2105265 (fading out) or 1 minus that (in);
+## at 0.25 a fade out switches to the next screen (on_fade_done) and fades in, a fade in ends.
+func _fade_update(dt: float) -> void:
+	if fade_state != 0:
+		fade_t = F32.add(fade_t, dt)
+		if fade_t < 0.25:
+			var a := F32.mul(fade_t, 4.210526466369629)
+			if fade_state == 1:
+				a = F32.sub(1.0, a)
+			fade_alpha = clampf(a, 0.0, 1.0)
+		elif fade_state == 2:
+			fade_alpha = 1.0
+			fade_state = 1
+			fade_t = 0.0
+			if on_fade_done.is_valid():
+				on_fade_done.call()
+		else:
+			fade_state = 0
+			fade_alpha = 0.0
+			fade_t = 0.0
