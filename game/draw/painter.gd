@@ -9,6 +9,8 @@
 ##   pbegin [blend, view] / prect [rect, colour]: PrimitiveBatch rects (health bars, the tutorial and banner masks)
 ##   shaded [blend, 4 points, 4 colours, matrix]: ShadedQuad (the toolbar's red damage flash)
 ## Colours are premultiplied Color4B (r | g << 8 | b << 16 | a << 24). Source rects are content units (sheet px / 2).
+## Widescreen (Wide.on, a window of another shape): the same ops in a larger viewport, the picture centred, the HUD
+## pinned to the window's edges and the screen-wide fills and rects widened (Wide); the draw list does not change.
 class_name Painter
 extends Node2D
 
@@ -19,12 +21,16 @@ const FOCAL := 160.0
 const CENTRE := Vector2(240.0, 160.0)
 
 var list: Dictionary = {}
+var _label_batch := false  # widescreen: the op belongs to a LabelMenuItem's batch (a HUD menu's text)
+var _tutorial_mask := false  # widescreen: the PrimitiveBatch begun now is the tutorial panel's
 
 
 ## HD art (Atlas.hd) is drawn with mipmaps, smooth when the window is smaller than its pixels; the originals as
 ## before. F2 switches between the two while playing.
 func _ready() -> void:
 	_filter()
+	if Wide.on:
+		Wide.apply(get_window())
 
 
 func _filter() -> void:
@@ -36,6 +42,9 @@ func _unhandled_key_input(e: InputEvent) -> void:
 	if k != null and k.pressed and not k.echo and k.keycode == KEY_F2:
 		Atlas.set_hd(not Atlas.hd)
 		_filter()
+		queue_redraw()
+	elif k != null and k.pressed and not k.echo and k.keycode == KEY_F3:
+		Wide.set_on(not Wide.on, get_window())
 		queue_redraw()
 
 
@@ -76,7 +85,21 @@ func _draw() -> void:
 	var px: float = float(list.get("pixels", [960, 640])[0]) / float(list.get("screen", [480, 320])[0])
 	var to_px := Transform2D(Vector2(px, 0), Vector2(0, px), Vector2.ZERO)
 	var pview := Transform2D.IDENTITY
+	var vp := get_viewport_rect().size
+	var wide := Wide.on and Wide.offset(vp) != Vector2.ZERO
+	var base := Transform2D(Vector2(px, 0), Vector2(0, px), Wide.offset(vp))
+	var area := Wide.screen_area(vp)
+	var hud := ""  # the HUD menu the current batch draws (its labels' batches go with it)
 	for o in list.ops:
+		if wide:
+			if o[0] == "begin":
+				var who := String(o[4]) if o.size() > 4 else ""
+				_label_batch = who == "LabelMenuItem::Draw"
+				if not _label_batch:
+					hud = Wide.HUD.get(who, "")
+			elif o[0] == "pbegin":
+				_tutorial_mask = absf(float(o[2][0]) - 2.0) < 1e-3 and absf(float(o[2][5]) - 1.0) < 1e-6
+			to_px = _wide_xf(o, base, hud, vp)
 		match o[0]:
 			"quad":
 				var v: Array = o[8]
@@ -87,7 +110,7 @@ func _draw() -> void:
 					var w: float = float(v[15]) - zm
 					var k := 320.0 / w
 					var pix := Transform2D(Vector2(k, 0), Vector2(0, k), Vector2((float(v[12]) - 480.0 * zm) / w, (float(v[13]) - 320.0 * zm) / w))
-					_quad(Transform2D(Vector2(px / 2.0, 0), Vector2(0, px / 2.0), Vector2.ZERO) * pix * xf(o[7]), o[2], o[4], o[5], int(o[3]))
+					_quad(to_px * Transform2D(Vector2(0.5, 0), Vector2(0, 0.5), Vector2.ZERO) * pix * xf(o[7]), o[2], o[4], o[5], int(o[3]))
 				else:
 					_quad(to_px * Transform2D(Vector2(0.5, 0), Vector2(0, 0.5), Vector2.ZERO) * xf(v) * xf(o[7]),
 						o[2], o[4], o[5], int(o[3]))
@@ -98,8 +121,11 @@ func _draw() -> void:
 				var m := modulate(int(o[2]))
 				if m.a > 0.0:
 					var r: Array = o[1]
+					var rect := Rect2(r[0], r[1], r[2], r[3])
+					if wide:
+						rect = _widen(rect, pview, area)
 					draw_set_transform_matrix(to_px * pview)
-					draw_rect(Rect2(r[0], r[1], r[2], r[3]), m)
+					draw_rect(rect, m)
 			"shaded":
 				# ShadedQuad::Draw: triangles (v0, v2, v1), (v1, v2, v3), a colour per point (r, g, b, a bytes), plain
 				# alpha blending (the damage flash)
@@ -122,10 +148,50 @@ func _draw() -> void:
 					continue
 				var v := xf(o[7])
 				var r: Array = o[4]
-				var world := v.affine_inverse() * Rect2(r[0], r[1], r[2], r[3])
+				var sr := Rect2(r[0], r[1], r[2], r[3])
+				if wide:
+					sr = _widen(sr, Transform2D.IDENTITY, area)
+				var world := v.affine_inverse() * sr
 				var tile := Vector2(texture.get_width(), texture.get_height()) / 2.0
 				for ty in range(floori(world.position.y / tile.y), ceili(world.end.y / tile.y)):
 					for tx in range(floori(world.position.x / tile.x), ceili(world.end.x / tile.x)):
 						_quad(to_px * v * Transform2D(0.0, Vector2(tx * tile.x, ty * tile.y)), o[1],
 							[0.0, 0.0, tile.x, tile.y], [0.0, 0.0], int(o[6]))
 	draw_set_transform_matrix(Transform2D.IDENTITY)
+
+
+## Widescreen: the transform from screen units to the viewport for one op. Centred (`base`) for the world, the fills,
+## the statics and the centred menus; a HUD menu's quad or glyph moves by its side's margin (Wide.hud_shift, from the
+## quad's centre on the original screen); the damage flash's ShadedQuads (a frame around the screen) are stretched
+## to the window.
+func _wide_xf(o: Array, base: Transform2D, hud: String, vp: Vector2) -> Transform2D:
+	if o[0] == "shaded":
+		return Transform2D(Vector2(vp.x / Wide.SCREEN.x, 0), Vector2(0, vp.y / Wide.SCREEN.y), Vector2.ZERO)
+	if o[0] == "prect" and _tutorial_mask:
+		# the tutorial panel's black band (the only PrimitiveBatch begun with the ScreenScaleX matrix) goes with
+		# the panel, to the top
+		return base.translated_local(Wide.hud_shift("tutorial", Vector2(240, 36), true, vp))
+	if hud == "" or o[0] != "quad":
+		return base
+	var v: Array = o[8]
+	if absf(float(v[11]) + 1.0) < 1e-6:
+		return base
+	var r: Array = o[4]
+	var og: Array = o[5]
+	var c := Transform2D(Vector2(0.5, 0), Vector2(0, 0.5), Vector2.ZERO) * xf(v) * xf(o[7]) \
+		* Vector2(float(r[2]) / 2.0 - float(og[0]), float(r[3]) / 2.0 - float(og[1]))
+	return base.translated_local(Wide.hud_shift(hud, c, _label_batch, vp))
+
+
+## A screen-wide rect or fill (it spans the original screen across or down) is widened to the visible area along
+## that axis; `pv` maps the rect to screen units.
+static func _widen(r: Rect2, pv: Transform2D, area: Rect2) -> Rect2:
+	var s := pv * r
+	var inv := pv.affine_inverse()
+	if s.position.x <= 1.0 and s.end.x >= Wide.SCREEN.x - 1.0:
+		s.position.x = minf(s.position.x, area.position.x - 1.0)
+		s.end.x = maxf(s.end.x, area.end.x + 1.0)
+	if s.position.y <= 1.0 and s.end.y >= Wide.SCREEN.y - 1.0:
+		s.position.y = minf(s.position.y, area.position.y - 1.0)
+		s.end.y = maxf(s.end.y, area.end.y + 1.0)
+	return inv * s
