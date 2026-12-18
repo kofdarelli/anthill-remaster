@@ -99,7 +99,8 @@ class Emu:
 
     def _data_imports(self):
         p = DATA; self.uc.mem_write(p, struct.pack("<I", 0x1234ABCD)); ds = {"__stack_chk_guard": p}
-        ds["__sF"] = p + 0x800; ds["_ctype_"] = p + 0x2000; self.errno = p + 0x1000
+        ds["__sF"] = p + 0x800; ds["_ctype_"] = p + 0x1FF0;   # bionic: const char* _ctype_ -> table
+        self.errno = p + 0x1000
         ct = [0] * 257                                                     # bionic _ctype_ table: _U 1,_L 2,_N 4,_S 8,_P 16,_C 32,_X 64,_B 128
         for c in range(256):
             ch = chr(c); f = 0
@@ -113,7 +114,7 @@ class Emu:
                 if ch in "0123456789abcdefABCDEF": f |= 64
                 if c == 32: f |= 128
             ct[c + 1] = f
-        self.uc.mem_write(p + 0x2000, bytes(ct)); self.data_sym = ds
+        self.uc.mem_write(p + 0x2000, bytes(ct)); self.w32(p + 0x1FF0, p + 0x2000); self.data_sym = ds
 
     # ---------------------------------------------------------------- memory
     def r32(self, a): return struct.unpack("<I", self.uc.mem_read(a, 4))[0]
@@ -158,6 +159,12 @@ class Emu:
         if u.reg_read(PC) != EXIT:                    # Unicorn stops quietly at the step limit: never accept a half-run call
             raise RuntimeError(f"stopped before returning, at {self.where(u.reg_read(PC))} (step limit {self.max_steps})")
         return u.reg_read(UC_ARM_REG_R0), u.reg_read(UC_ARM_REG_R1)
+
+    def replace(self, name, fn):
+        """Replace a guest function by a Python handler fn(emu) -> return value: its entry jumps to a trampoline."""
+        a = self.sym[name]; t = self._import("py:" + name); self.hooks["py:" + name] = fn
+        if a & 1: raise RuntimeError(f"{name} is Thumb code; not supported yet")
+        self.uc.mem_write(a, struct.pack("<II", 0xE51FF004, t))           # ldr pc, [pc, #-4]; .word trampoline
 
     def where(self, a):
         c = [x for x in self.addr_name if x <= (a & ~1)]; m = max(c, default=0)
@@ -228,7 +235,39 @@ class Emu:
     def c___cxa_guard_release(self): self.w32(self.arg(0), 1)
     def c___errno(self): return self.errno
     def c_pthread_mutex_init(self): return 0
-    c_pthread_mutex_lock = c_pthread_mutex_unlock = c_pthread_mutex_destroy = c_pthread_once = c_pthread_mutex_init
+    c_pthread_mutex_lock = c_pthread_mutex_unlock = c_pthread_mutex_destroy = c_pthread_mutex_init
+    def c_pthread_once(self):
+        """Run the init routine once, inside the guest: push the caller's return address, jump to the routine,
+        and come back through a stub (mov r0,#0; ldr pc,[sp],#4) so pthread_once returns 0."""
+        ctl, fn = self.args(2)
+        if self.r32(ctl): return 0
+        self.w32(ctl, 1); u = self.uc
+        if not hasattr(self, "once_stub"):
+            self.once_stub = self._import("once-return"); self._import("once-pad")
+            self.hooks["once-return"] = self.hooks["once-pad"] = lambda e: None
+            u.mem_write(self.once_stub, struct.pack("<II", 0xE3A00000, 0xE49DF004))
+        sp = u.reg_read(SP) - 4; self.w32(sp, u.reg_read(LR)); u.reg_write(SP, sp)
+        u.reg_write(LR, self.once_stub); u.reg_write(PC, fn); return None
+    def c_pthread_key_create(self):
+        self.nkey = getattr(self, "nkey", 0) + 1; self.w32(self.arg(0), self.nkey); return 0
+    def c_pthread_setspecific(self):
+        self.tls = getattr(self, "tls", {}); self.tls[self.arg(0)] = self.arg(1); return 0
+    def c_pthread_getspecific(self): return getattr(self, "tls", {}).get(self.arg(0), 0)
+    def c_pthread_self(self): return 1
+    def c___gnu_Unwind_Find_exidx(self):
+        """C++ exceptions: where the unwind table is (.ARM.exidx, 8 bytes per entry)."""
+        for i in range(struct.unpack_from("<H", self.d, 44)[0]):
+            t, o, v, _, fs, *_ = struct.unpack_from("<8I", self.d, struct.unpack_from("<I", self.d, 28)[0] + 32 * i)
+            if t == 0x70000001: self.w32(self.arg(1), fs // 8); return v
+        return 0
+    def c_fwrite(self):
+        p, sz, n = self.args(3); self.log.append(bytes(self.uc.mem_read(p, sz * n)).decode("utf8", "replace")); return n
+    def c_fputs(self): self.log.append(self.cstr(self.arg(0)).decode("utf8", "replace")); return 1
+    def c_fputc(self): return self.arg(0)
+    def c_setlocale(self):
+        if not hasattr(self, "c_locale"): self.c_locale = self.put("C")
+        return self.c_locale
+    def c___android_log_vprint(self): self.log.append(self.cstr(self.arg(2)).decode("utf8", "replace")); return 0
     def c___android_log_print(self): self.log.append(self.cstr(self.arg(2)).decode("utf8", "replace")); return 0
 
     def _m1(fn): return lambda self: float(fn(i2f(self.arg(0))))
