@@ -110,6 +110,25 @@ def render(d):
             a = c[3]
             ImageDraw.Draw(layer).polygon(pts, fill=(min(255, c[0] * 255 // a), min(255, c[1] * 255 // a), min(255, c[2] * 255 // a), a))
             canvas.alpha_composite(layer)
+        elif k == "shaded":
+            # ShadedQuad::Draw: triangles (v0, v2, v1), (v1, v2, v3), a colour per point (r, g, b, a bytes), drawn
+            # by the canvas with plain alpha blending; points in screen units
+            p = [(o[2][2 * i] * scale, o[2][2 * i + 1] * scale) for i in range(4)]
+            cs = [((c & 255), (c >> 8) & 255, (c >> 16) & 255, (c >> 24) & 255) for c in o[3]]
+            layer = Image.new("RGBA", canvas.size, (0, 0, 0, 0)); lp = layer.load()
+            for tri in ((0, 2, 1), (1, 2, 3)):
+                (x0, y0), (x1, y1), (x2, y2) = (p[i] for i in tri)
+                den = (y1 - y2) * (x0 - x2) + (x2 - x1) * (y0 - y2)
+                if abs(den) < 1e-9: continue
+                for y in range(max(0, int(min(y0, y1, y2))), min(canvas.size[1], int(max(y0, y1, y2)) + 1)):
+                    for x in range(max(0, int(min(x0, x1, x2))), min(canvas.size[0], int(max(x0, x1, x2)) + 1)):
+                        px_, py_ = x + 0.5, y + 0.5
+                        a = ((y1 - y2) * (px_ - x2) + (x2 - x1) * (py_ - y2)) / den
+                        b = ((y2 - y0) * (px_ - x2) + (x0 - x2) * (py_ - y2)) / den
+                        g = 1 - a - b
+                        if a < 0 or b < 0 or g < 0: continue
+                        lp[x, y] = tuple(int(a * cs[tri[0]][i] + b * cs[tri[1]][i] + g * cs[tri[2]][i]) for i in range(4))
+            canvas.alpha_composite(layer)
         elif k == "static":
             for e in d["statics"].get(str(o[1]), []):
                 if e[0] == "m":

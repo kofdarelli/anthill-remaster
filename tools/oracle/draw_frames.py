@@ -14,6 +14,7 @@ runs imf::System::Draw after System::Update with hooks on the batch layer (GL it
                                            then draws that batch's quads with the view
   TextureFill::Draw                        the tiled ground (texture, mode, rect, scale, colour, view)
   PrimitiveBatch::Begin / DrawFilled(rect) untextured rectangles (the tutorial panel's dimming)
+  ShadedQuad::Draw                         a quad of 4 points with a colour per point (the toolbar's red damage flash)
   FontLayout::Draw                         marks text: its glyph quads arrive through AddEntry
 Texture names: the path each imf::Texture was made from (its constructor is hooked from the boot on); source
 rects are in content units (sheet pixels / 2).
@@ -145,10 +146,16 @@ def pother(kind):
 for n in ("10DrawFilledERKNS_6fpRectEPNS_7Color4BE", "10DrawFilledERKNS_8fpCircleERKNS_7Color4BE", "4DrawERKNS_14fpLineSegment2ERKNS_7Color4BE",
           "4DrawERKNS_6fpRectERKNS_7Color4BE", "4DrawERKNS_8fpCircleERKNS_7Color4BE", "4DrawERKNS_9fpVector2ERKNS_7Color4BE"):
     H(PB + n, pother(n))
+def shaded():   # ShadedQuad::Draw(this, blend, fpVector2 const* pts[4], float, Color4B* cols[4], fpMatrix4 const&)
+    if not on[0]: return
+    sp = E.uc.reg_read(SP); c = E.r32(sp)
+    ops.append(["shaded", arg(1), fl(arg(2), 8), [E.r32(c + 4 * i) for i in range(4)], fl(E.r32(sp + 4), 16)])
+H("_ZN3imf10ShadedQuad4DrawENS_13BlendModeEnumEPKNS_9fpVector2EfPNS_7Color4BERKNS_9fpMatrix4E", shaded)
 # Context for the port (written to build/oracle/draws/<level>_log.jsonl, every frame):
 #   ["tbtime", frame, GameTime floats]   Toolbar::Update's GameTime (+0 dt, +4 ...): the wave bar pulse's clock
 #   ["settext", frame, item, text, align, line align]   LabelMenuItem::SetText (text fields of every menu)
 #   ["floaters", frame, [[addr, x, y, scale, left, total, text]...]]   Simulator+0xb8 (Floater entities)
+#   ["alert", frame, title, text, button]   MessageBoxHandler::ShowAlert (a native dialog, not drawn by the game)
 log = []
 def tbtime():
     log.append(["tbtime", g.frame, fl(arg(1), 4)])
@@ -215,6 +222,8 @@ while f <= last:
     for kind, pts in touches.get(f, []): g.touch(kind, *pts)
     g.step()
     floaters()
+    while g.G.alerts:          # native alerts (godot.py: noted, then the game goes on as after their OK)
+        log.append(["alert", g.frame] + g.G.alerts.pop(0))
     if BOOT and g.menus:       # Menus+0x60 (fade direction), +0x68 (fade time), +0x58 (the current menu)
         log.append(["menus", g.frame, E.r32(g.menus + 0x58), E.r32(g.menus + 0x60), E.rf(g.menus + 0x68), g.state])
     if every or f in want:

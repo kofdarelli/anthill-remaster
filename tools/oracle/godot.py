@@ -55,6 +55,15 @@ class Godot:
         E.replace("_ZN6Thread6createEPFvPvES0_RKNS_8SettingsE", self._thread)
         E.replace("_ZN6Thread14wait_to_finishEPS_", lambda e: None)
         E.replace("_ZN11ImageLoader10load_imageE6StringP5ImageP10FileAccess", self._load_image)
+        # Native message boxes (the platform's DialogCallback, absent here): an alert has only an OK button and no
+        # callback, so it is noted (self.alerts: title, text, button) and the game goes on as after OK; the upgrades
+        # menu's first-visit help (UpgradeMenu::OnIntroEnded) crashed the oracle in DialogCallback::dialog_show.
+        self.alerts = []
+        def alert(e):
+            def text(p):   # a gnustl std::string: its characters, the length 12 bytes before them
+                c = e.r32(p); return bytes(e.uc.mem_read(c, e.r32(c - 12))).decode("utf8", "replace")
+            self.alerts.append([text(e.arg(i)) for i in range(3)])
+        E.replace("_ZN3imf17MessageBoxHandler9ShowAlertERKSsS2_S2_", alert)
         # Silent oracle: sound cues are not played (the AudioServer is fake and holds no samples).
         E.replace("_ZN3imf12AudioHandler7PlayCueERKSsNS0_12PlaybackModeE", lambda e: 0)
         E.replace("_ZN3imf12AudioHandler7StopCueEj", lambda e: None)

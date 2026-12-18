@@ -73,6 +73,7 @@ def full_ops(d):
         elif k == "pbegin": out.append((("pbegin",), list(o[2])))
         elif k == "pview": out.append((("pview",), []))
         elif k == "prect": out.append((("prect", o[2]), list(o[1])))
+        elif k == "shaded": out.append((("shaded", o[1], tuple(o[3])), list(o[2]) + list(o[4])))
         elif k == "font": out.append((("font", caller(o[1])), []))
         elif k == "fill": out.append((("fill", o[1]), list(o[4]) + list(o[7])))
         elif k == "static":
