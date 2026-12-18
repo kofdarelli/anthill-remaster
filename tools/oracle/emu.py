@@ -267,7 +267,62 @@ class Emu:
         p, sz, n = self.args(3); self.log.append(bytes(self.uc.mem_read(p, sz * n)).decode("utf8", "replace")); return n
     def c_fputs(self): self.log.append(self.cstr(self.arg(0)).decode("utf8", "replace")); return 1
     def c_fputc(self): return self.arg(0)
-    def c_printf(self): self.log.append("printf: " + self.cstr(self.arg(0)).decode("utf8", "replace")); return 0
+    def format(self, fmt, next_word, next_double):
+        """C printf formatting: %[flags][width][.prec][hh|h|l|ll|L|z]conv. Python's % gives the same text
+        as bionic for these conversions."""
+        out = []; i = 0
+        for m in re.finditer(rb"%([-+ #0]*)(\*|\d+)?(?:\.(\*|\d+))?(hh|h|ll|l|L|z|j|t)?([diouxXeEfFgGcsp%])", fmt):
+            out.append(fmt[i:m.start()]); i = m.end()
+            flags, width, prec, size, conv = m.groups()
+            if conv == b"%": out.append(b"%"); continue
+            if width == b"*": width = str(struct.unpack("<i", struct.pack("<I", next_word()))[0]).encode()
+            if prec == b"*": prec = str(next_word()).encode()
+            spec = b"%" + flags + (width or b"") + (b"." + prec if prec is not None else b"")
+            if conv in b"eEfFgG": out.append(((spec + conv).decode() % next_double()).encode())
+            elif conv == b"s": out.append(((spec + b"s").decode() % self.cstr(next_word()).decode("latin1")).encode("latin1"))
+            elif conv == b"c": out.append(((spec + b"c").decode() % chr(next_word() & 255)).encode("latin1"))
+            elif conv == b"p": out.append(b"0x%x" % next_word())
+            else:
+                v = next_word(); bits = 32
+                if size == b"ll": v |= next_word() << 32; bits = 64
+                if conv in b"di" and v >> (bits - 1): v -= 1 << bits
+                out.append(((spec + (b"d" if conv in b"diu" else conv)).decode() % v).encode())
+        out.append(fmt[i:]); return b"".join(out)
+
+    def _va(self, p):
+        """Readers for an ARM va_list (a pointer into the argument area; doubles are 8-byte aligned)."""
+        st = [p]
+        def word():
+            v = self.r32(st[0]); st[0] += 4; return v
+        def double():
+            st[0] = (st[0] + 7) & ~7; v = struct.unpack("<d", bytes(self.uc.mem_read(st[0], 8)))[0]; st[0] += 8; return v
+        return word, double
+
+    def _args_from(self, first):
+        """Readers for a variadic call's own arguments, starting at argument `first` (AAPCS: r0-r3 then stack;
+        a double goes in an even register pair or 8-aligned on the stack)."""
+        st = [first]
+        def word():
+            v = self.arg(st[0]); st[0] += 1; return v
+        def double():
+            if st[0] < 4: st[0] += st[0] & 1
+            else: st[0] += (st[0] - 4) & 1
+            lo, hi = self.arg(st[0]), self.arg(st[0] + 1); st[0] += 2
+            return struct.unpack("<d", struct.pack("<II", lo, hi))[0]
+        return word, double
+
+    def _put_formatted(self, buf, text, cap=None):
+        if cap is not None:
+            if cap == 0: return len(text)
+            w = text[:cap - 1]
+        else: w = text
+        self.uc.mem_write(buf, w + b"\0"); return len(text)
+
+    def c_vsprintf(self): return self._put_formatted(self.arg(0), self.format(self.cstr(self.arg(1)), *self._va(self.arg(2))))
+    def c_vsnprintf(self): return self._put_formatted(self.arg(0), self.format(self.cstr(self.arg(2)), *self._va(self.arg(3))), self.arg(1))
+    def c_sprintf(self): return self._put_formatted(self.arg(0), self.format(self.cstr(self.arg(1)), *self._args_from(2)))
+    def c_snprintf(self): return self._put_formatted(self.arg(0), self.format(self.cstr(self.arg(2)), *self._args_from(3)), self.arg(1))
+    def c_printf(self): self.log.append("printf: " + self.format(self.cstr(self.arg(0)), *self._args_from(1)).decode("utf8", "replace")); return 0
     def c_atol(self):
         import re
         m = re.match(rb"\s*([+-]?\d+)", self.cstr(self.arg(0))); return int(m.group(1)) if m else 0

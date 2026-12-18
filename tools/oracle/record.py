@@ -60,6 +60,7 @@ def run(level, seconds, every):
     g = boot.Game(); E = g.E; sim = {}
     a = E.sym["_ZN3imf9Simulator6UpdateERKNS_8GameTimeE"]
     E.uc.hook_add(UC_HOOK_CODE, lambda uc, addr, s, _: sim.__setitem__("p", uc.reg_read(emu.REGS[0])), begin=a, end=a)
+    E.uc.ctl_flush_tb()                                          # a hook added late only sees code translated after it
     while not g.menus or g.frame < 300: g.step()
     g.start_level(level); sim.clear()
     while g.state != 4 or "p" not in sim: g.step()               # 4 = in game

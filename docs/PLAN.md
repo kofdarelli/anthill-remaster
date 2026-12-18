@@ -36,6 +36,14 @@ reference, every rule is compared with it, drawing is separate from the rules.
 | 1.7 | **Bot**: draws trails and buys ants by simple rules; plays every level to an end | all 35 levels and 10 minutes of Infinity without errors |
 | 1.8 | **Builds**: Windows build from a clean folder; Android build (arm64) for the Fold 6, installed by the owner | both start and play `level0` |
 
+## Progress (2026-12-18)
+
+| # | State | Evidence |
+|---|---|---|
+| 1.1 | Python environment done (`.venv`: unicorn 2.1.4, capstone 5.0.9). Ghidra decompile not started. | `tools/oracle/probe.py`: all compared values identical |
+| 1.2 | Started. XML -> `data/xml/` (`tools/convert_xml.py`, RapidXML rules, incl. `<` allowed in element names); music -> `data/music/*.ogg` (`tools/convert_music.py`); scene files: the fast reader builds the same tree as the original `BinXmlReader` on **all 5** `.bin` files (`tools/oracle/fastbin.py`). Not yet: atlases, fonts, shapes/timelines tables, `check_data.py`. | counts 299 waves, 1,371 spawn objects, 46 decks, 213 tutorial steps, 35 creeps, 43 resources, 12 upgrades, 6 territories, 36 levels; 4 tracks same length after conversion |
+| 1.3 | **Working without player input.** The original boots in the oracle (118 constructors, `AnthillMainLoop::init`, logos, loading, menus), picks a level with `Menus::StartGame`, and runs `System::Update` at 1/60 s. `tools/oracle/record.py` writes every creep each 0.1 s. Deterministic (two runs, same SHA-256). Drawing does not change the simulation (frame 1794 of level 11 identical with and without `System::Draw`). Not yet: feeding touches (a first stroke from the hive did not make a trail), score/resources/wave in the recording. | `build/oracle/level11.jsonl` (180 s, 27 creeps, the hive is destroyed). `level0.jsonl` (60 s) holds no creeps: its tutorial freezes the spawn system until the player taps, so level 0 needs touches first. Player ants also need a drawn trail before they leave the hive. Picture `build/oracle/level11.png` |
+
 ## Stage 2: HD remaster
 
 - Sample first: one ant, one enemy, one level ground with parallax, one menu, side by side with the

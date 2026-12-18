@@ -53,13 +53,13 @@ BlueStacks window had to be left open: the owner needs to close it.
 follow). It is the game's content in another format, so like `assets_original/` it is git-ignored and
 rebuilt on each machine; only the tools that make it are committed.
 
-### Level 20 does not load in the original (found 2026-12-18)
+### Level 20's stray `<` (checked 2026-12-18)
 
-`LevelData/level20.xml` line 44 reads `<<Wave Time="40">`. RapidXML, which the original uses, stops at
-a `<` that is not followed by an element name ("expected element name"). The converter records this
-in `original_parse_errors` and reads the file as if the stray `<` were not there. To be confirmed in the
-oracle (does the original fail to open level 20, and what does the player then see?) before it is listed
-as a fixed bug.
+`LevelData/level20.xml` line 44 reads `<<Wave Time="40">`. This looked fatal for an XML parser, but
+RapidXML (as built into the original) allows `<` inside an element name, so it reads an element named
+`<Wave`. Checked in the oracle (evidence B): level 20 loads, and `LevelDefinition::GetSpawnObject` runs
+77 times for menu.xml + level20.xml = 15 + 62, every spawn object in both files, so that wave is used.
+The converter now reads element names the same way. Not a bug for the player; nothing to fix.
 
 ## Deliberate deviations from the original (bug fixes)
 

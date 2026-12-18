@@ -7,6 +7,8 @@ The original reads these files with RapidXML through boost::property_tree (read_
 not valid XML, and a strict parser refuses them. The rules below are RapidXML's default behaviour:
 - a closing tag's name is not checked (</StartResouces> closes <StartResources>);
 - attributes need no space between them (a="1"b="2");
+- an element name is anything up to whitespace, '/', '>' or '?', so "<<Wave" (level20.xml line 44)
+  is an element named "<Wave" (checked in the oracle: the original reads all 62 spawn objects of level 20);
 - comments, the <?xml ...?> declaration (wherever it is) and a byte-order mark are skipped;
 - property_tree keeps the text of an element as its value, trimmed, and attributes under "<xmlattr>".
 Each element becomes {"tag", "attrs" (in file order), "text", "children"}. Names are kept exactly as
@@ -18,7 +20,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "assets_original/apk/assets"
 OUT = ROOT / "data/xml"
-NAME = r"[^\s/>=\"'!?<]+"
+ELEMENT_NAME = r"[^\s/>?\0]+"          # RapidXML lookup_node_name: anything but whitespace / > ? and NUL ('<' included)
+ATTR_NAME = r"[^\s/<>=?!\0]+"          # RapidXML lookup_attribute_name
 ENTITIES = {"&lt;": "<", "&gt;": ">", "&amp;": "&", "&quot;": '"', "&apos;": "'"}
 
 
@@ -48,7 +51,7 @@ def parse(text, errors=None):
             pos = text.index(">", lt) + 1
             if len(stack) > 1: stack.pop()
             continue
-        m = re.compile(NAME).match(text, lt + 1)
+        m = re.compile(ELEMENT_NAME).match(text, lt + 1)
         if m is None:                                     # RapidXML stops here: "expected element name"
             line = text.count("\n", 0, lt) + 1; errors.append(f"line {line}: '<' without an element name (RapidXML: expected element name)")
             pos = lt + 1; continue                        # the repaired reading skips the stray '<'
@@ -57,7 +60,7 @@ def parse(text, errors=None):
             while text[pos].isspace(): pos += 1
             if text.startswith("/>", pos): pos += 2; stack[-1]["children"].append(el); break
             if text[pos] == ">": pos += 1; stack[-1]["children"].append(el); stack.append(el); break
-            a = re.compile(NAME).match(text, pos); pos = a.end()
+            a = re.compile(ATTR_NAME).match(text, pos); pos = a.end()
             while text[pos].isspace(): pos += 1
             if text[pos] != "=": raise ValueError(f"attribute without value at {pos}")
             pos += 1

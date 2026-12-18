@@ -290,6 +290,18 @@ correctly; floats come out bit-exact. What still blocks running **a whole level*
    (`9heroes/project/build/tools/venv`), which the probe runs in place. This project needs its own copy
    (an install), see `DECISIONS.md`.
 
+**Update, Phase 2 (2026-12-18): points 1-4 are solved for runs without player input.** All 118 game
+and library constructors run; `tools/oracle/godot.py` stands in for Godot: memory, `FileAccess` and
+`DirAccess` (the real Unix vtables with the slots that touch the disk replaced, reading `res://` from
+`assets_original`, `user://` from `build/oracle_user`), `OS`, `VisualServer`, `AudioServer` (silent),
+`Mutex`, `Thread` (a thread's body runs to its end when it is created, which keeps runs deterministic),
+`PathRemap`, and `ImageLoader` (only the picture size is read; pixels are not needed). The original then
+boots by itself through `AnthillMainLoop::init`, its logos, loading and menus, and builds `World`,
+`Level` and `Simulator` the normal way. Speed: 180 s of level 11 (up to 27 creeps) recorded in 375 s, about half real
+time; booting to the menus takes about 60 s. Found on the way: `_ctype_` in bionic is a pointer to the table, `pthread_once`
+must really run its routine, and Unicorn only applies a hook to code translated after the hook was
+added (`ctl_flush_tb()`). Point 5 is done (own `.venv`).
+
 ## 10. Data versus code
 
 | Data (read as-is by the port) | Code (rewritten from the machine code, then compared with the oracle) |

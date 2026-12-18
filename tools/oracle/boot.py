@@ -68,7 +68,7 @@ class Game:
         from unicorn import UC_HOOK_BLOCK
         import collections
         self.blocks = collections.deque(maxlen=n)
-        self.E.uc.hook_add(UC_HOOK_BLOCK, lambda uc, a, size, _: self.blocks.append(a))
+        self.E.uc.hook_add(UC_HOOK_BLOCK, lambda uc, a, size, _: self.blocks.append(a)); self.E.uc.ctl_flush_tb()
 
     def last_blocks(self, k=25):
         out, prev = [], None
