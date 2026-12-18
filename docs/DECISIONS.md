@@ -89,8 +89,21 @@ The converter now reads element names the same way. Not a bug for the player; no
   unchanged. Scoreloop's button opens the best score of each won level, kept locally. Both screens
   (`game/flow/extra_screens.gd`) are the original's rate dialog (`menu_rate`: panel, title, text, two choice buttons,
   Back) with its studio photo and button icons hidden, so they look like the game's own screens.
-- The upgrades menu is not ported yet; until it is, the campaign menu's Upgrades button opens the cheats. When the
-  upgrades menu comes, its Buy stars button opens them instead and its star count adds `bonus_stars()`.
+- The upgrades menu's Buy stars button opens them (the campaign menu's Upgrades button opens the upgrades menu, as
+  in the original); its star count adds `bonus_stars()`, as SessionSystem::GetBonusStars did for bought packs.
+- Restyled (2026-12-18) in the game's own art rather than as text: each pack is a row ("20 stars:  On") with its
+  switch drawn as the upgrades menu's skill button (the "+" while off, a bought upgrade's gold star while on, grown
+  while pressed), and "Extra stars: N" with the upgrades menu's star. Best scores: a row per won level, name, the
+  stars its best score earned (the ones still to earn dimmed) and the score; Previous / Next turn pages of eight.
+
+## Upgrades menu (2026-12-18)
+
+- Ported as the original runs it (`game/flow/upgrade_screen.gd`), opened after a won level and from the campaign
+  menu's Upgrades button. Its two native message boxes (first-visit help, "skip upgrades?") are platform dialogs,
+  not the game's drawing; the port leaves them out for now (Stage 3 could show the help text in a game-styled box).
+- Upgrades bought change the unit definitions a level is made with (`Upgrades.apply`, as UpdateOverrides); the
+  oracle checks run with none bought, so they are unchanged. Effects on units the port does not run yet (spitter,
+  bomber, grenade explosions) are stored and wait for those units.
 
 ## HD art (2026-12-18)
 

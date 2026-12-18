@@ -506,11 +506,9 @@ Measured (`tools/port_draws.sh level0 <frames> -v`), whole draw lists, after the
 
 Oracle dumps for the animation frames: `tools/oracle/draw_frames.py level0 125,840,900,3290,6900,7030,9880,9905`.
 
-Not matching yet: the won screen (frames 10480 on: the dark prect, menu "Warmup" and GameWonMenu) - not drawn by
-the port; the red damage flash (Toolbar::Draw 0x384f04: when Toolbar+0x100 > 0, four ShadedQuads along the screen
-edges in red, alpha from MathTools::Interpolate(+0x100 x k, 2); level 0 never shows it, so it needs a level where
-the hive is hit for its oracle frames); ui_top still drawn as a static sprite (its constructor runs intro then idle
-in the same frame; equal so far). Blend flag 4's meaning (the painters ignore it).
+Not matching yet: ui_top still drawn as a static sprite (its constructor runs intro then idle in the same frame;
+equal so far). Blend flag 4's meaning (the painters ignore it). (The won screen and the damage flash are ported:
+below.)
 
 ### The won screen (ported: `game/draw/won_menu.gd`, 2026-12-18)
 
@@ -627,21 +625,72 @@ shared randomizer the level left (913075271, 754686717 at 10680, the port's sim.
 `menu_loading_title<character>_<n>`, its tier the close-up's character (worker 0, soldier 1, spitter 2, bomber 3)
 and "not the last one shown" compares the key (boot: title0_3, the return: title2_3). Level frames 10681 to 10735
 are equal op for op (`--no-world-quads`: the menu world's creeps are not ported). After the loading menu
-(StartPostLoadingMenu at 10734) the original opens the upgrades menu (Menus::StartUpgradeMenu, drawn from 10738);
-the port has no upgrades menu yet and opens the campaign menu with the level's territory instead.
-The oracle run crashes a few frames after 10740 in DialogCallback (FileAccess::exists on bad memory, the stand-in
-platform layer), so dumps of the return stop at 10740.
+(StartPostLoadingMenu at 10734) the original opens the upgrades menu (Menus::StartUpgradeMenu, method 1, drawn from
+10738); so does the port (below), equal op for op at 10738 and 10740. After a lost level or Close the campaign menu
+opens with the level's territory (the CurrentTerritory setting).
+The oracle run used to crash a few frames after 10740 in DialogCallback::dialog_show: the upgrades menu's
+OnIntroEnded shows its first-visit help as a native alert (MessageBoxHandler::ShowAlert, menu_upgrades_help_*), and
+the oracle has no platform dialog layer. `tools/oracle/godot.py` now stands in for ShowAlert (an alert has only OK
+and no callback: noted, the game goes on as after OK; draw_frames.py logs it as an "alert" row).
+
+### The upgrades menu (ported: `game/flow/upgrade_screen.gd`, `game/sim/upgrades.gd`, 2026-12-18)
+
+UpgradeMenu (menu_upgrades; ctor 0x286d68, UpdateTextFields 0x284eb8, ShowScreen 0x285fb0, Update 0x2867cc). Two
+screens in one menu: 0, the four ant columns (name, three skills each with title, cost, star icon and + button, a lock
+over a unit no won level introduced yet); 1, one upgrade's info box (title, cost, description, Close, Upgrade).
+ShowScreen enables one screen's items and disables the other's (a disabled item neither draws nor takes input), then
+UpdateTextFields: "Available:" = SessionSystem::GetFreeStarsCount (the stars of every level with a score + the bonus
+stars of the star packs - the costs of the upgrades bought); per unit, IsUnitIntroduced (a level with a score > 0
+lists the unit in its IntroducedUnitTypes: level 0 worker and soldier, level 1 bomber) hides its lock and shows its
+skill items; a bought upgrade's button shows its gold star (sub-sprite "state" on "upgraded"); a button is disabled
+(its lock picture) unless the unit is introduced and the upgrade available (its RequiredUpgrade bought). Upgrade
+(OnUpgradePressed): BuyUpgrade if CanBuyUpgrade (not owned, available, cost <= free stars), save, back to screen 0.
+Back: Menus::StartCampaignMenu; Buy stars: the shop (Menus::SelectProduct), in the port the cheats. Update: the ant
+close-ups grow to 1.15 (the info box's unit) or shrink to 0.85 and grey (rgb t x 0.4 + 1 - t, t = (s - 0.85) x
+-6.67 + 1) at 0.7 per second, back to 1 on screen 0 (SpriteSetScale / SpriteSetColor: `SpriteClock.scale`, `.tint`).
+Texts and alignments are the oracle log's SetText rows (boot 11051).
+
+Found while matching level 0 frames 10738 to 10900 (first try 0 of 2, then equal):
+- the menu world's camera moves to (1, 0) when the upgrades menu activates, as it does for the main menu;
+- SwitchMenuItem::FindMenuItems starts every sprite named `animation...` (no menu item) playing, looping: the
+  "Available:" star (`animation_star`, 80 frames) turns from the menu's creation; other sprites stay still (the
+  close-ups' 40-frame clips stand on frame 0);
+- a label hidden by SpriteSetVisible (a locked unit's skill titles and costs) is still laid out by
+  LabelMenuItem::Draw, in colour 0, in the box its sprite had when last updated: each switch clip (intro, idle,
+  outro) has its own copy of the content, so during the intro the box of the intro's first frame (the zero-time
+  update of StartAnimation, to 10752), then the idle clip's (from 10760), not the current one (`MenuScreen.ghosts`).
+Not drawn by the port: the two native message boxes (the first-visit help; "skip upgrades?" when leaving with stars
+unspent and none bought), platform dialogs outside the game's drawing.
+
+**What an upgrade does** (CreepDefinitionTable::UpdateOverrides 0x2a89b0 and ProjectileDefinitionTable::
+UpdateOverrides, run by World::InitializeStep1 when a level is made; `Upgrades.apply` on the level's GameData):
+worker Speed MoveSpeed x 1.3, Backbone Strength x 2 (Simulator::GetWorkerStrength: fewer ants carry a heavy piece),
+Courage (CreepSimulator::FindEnemyToFleeFrom flees only from Scary creeps); soldier Brutality AttackDamage x 1.5,
+Toughness Health x 1.5, Grenades a death explosion (death_bomb_small, 150 damage, radius 40); bomber Evasion
+EvasionChance 0.25, Carpet (CreepSimulator::FlyBomb), Burn (burner bombs); spitter Rapid Fire AttackDelayTime x 0.5,
+Goo SlowEffect 0.17, Splash DamageSplashRadius 32. In the simulation: the worker's three and the soldier's damage and
+health; the grenade, bomber and spitter values are written into the definitions but their units, projectiles and
+death explosions are not ported yet. With nothing bought the definitions are untouched (tools/check_all.sh MATCH x3).
+Saved in `user://progress.json` ("upgrades", in the order bought).
 
 Oracle caveat: in one long boot run the original's QuadBatches draw only their first entries after about boot frame
 500 (frame 560: 28 quads instead of 432); in short runs they do not. `tools/oracle/boot_dumps.sh` dumps 4 frames
 per run and ends with a run to 700 so `boot_log.jsonl` holds every tap. Cause not found (suspected: the stand-in
 VisualServer's memory).
 
-The red damage flash (not ported): Toolbar::ShowHiveWarning (0x381bf4, called from Simulator::Update when the hive is
-hit) sets Toolbar+0x100 to min(1, max(amount, c) x 10) x k when that is larger (a "hive hit" cue plays when it was
-0); Toolbar::Update counts it down by dt; Toolbar::Draw (0x384f04) draws a ShadedQuad in (255, 0, 0, 255) x
-Interpolate(flash x k2, 2) x k3 while it is above 0. The oracle does not hook ShadedQuad yet, so its draw lists do
-not show the flash; the constants (DAT_00381cd0..cd8, DAT_003853c0..c8) are still to be read.
+**The red damage flash** (ported: `Visualizer._damage_flash`). Simulator::HitTarget on the hive calls
+Toolbar::ShowHiveWarning (0x381bf4) with the damage as a share d of the hive's maximum health: Toolbar+0x100 becomes
+0.7 x min(10 x max(d, 0.025), 1) when that is more (a "hive hit" cue plays when it was 0); Toolbar::Update counts it
+down by the frame's time, before the simulation's update (the frame of the hit draws it whole). At the end of
+Toolbar::Draw (0x384f04), while it is above 0: four ShadedQuads (identity matrix), one per screen edge, from the
+edge in (255, 0, 0, 255) x a to an inner edge in colour 0, a = Interpolate(t / 0.7, 2) x 0.6 (2k - k^2), bytes
+truncated, the inset clamp((t + 0.5) / 0.7, 0, 1) x 0.1875 x the screen width, over the normalised screen area
+(-1, -1) to (479.99997, 321). Constants read from the library (Ghidra's DAT_ addresses are the image's + 0x10000):
+0.025, 0, 0.7 and 1.4285715, 0, 0.6. The oracle records ShadedQuad::Draw ("shaded": blend, 4 points, 4 colours,
+matrix; triangles v0 v2 v1 and v1 v2 v3). Level 11 with no input, the first hit (2.5 of 1500) at frame 2453:
+`level11_flash` 2452 to 2475 equal op for op (10 of 10); level 0's hive hits (6900, 7030, 8400, 9880) and level 11's
+end (`level11_lost`) re-dumped with the hook. Found on the way: the wave bar's colour follows the previous frame's
+share (Toolbar::Update before the simulation: a new wave's empty bar still pulses, level 11 frame 2454).
 
 ## HD art (Stage 2, started 2026-12-18: `tools/hd/`, `Atlas.hd`)
 
@@ -710,6 +759,7 @@ modes (the original tile is not seamless). The aphids are a little paler in HD. 
 
 ## Not ported yet
 
-Drawing details listed above (the damage flash), obstacle pushes in ActiveTrailInput (level 0's only polygon is the world rim; a warning is printed if reached),
-the upgrades menu (and with it the end of the return from a level); the spitter and its projectiles; the remaining bug machines;
-healing resources, milk larvae, upgrades, DisbandGroup.
+Obstacle pushes in ActiveTrailInput (level 0's only polygon is the world rim; a warning is printed if reached),
+the upgrades menu's two native message boxes; the spitter and its projectiles; the remaining bug machines; the
+bomber's and spitter's upgrades and the soldier's grenades in play (their definitions are already rewritten);
+healing resources, milk larvae, DisbandGroup; options and credits screens.
