@@ -347,7 +347,8 @@ const MAIN_LABELS := ["label_play", "label_options", "label_credits", "label_wan
 ## Menus::StartPostLoadingMenu -> StartMainMenu: MainMenu (menu_main) with method 1. Its activation moves the menu
 ## world's camera (oracle: view 1, 0 from 317). The lite badge, "Want more?" and "Return to Games Menu" belong to the
 ## store builds' other versions and are hidden; Scoreloop (the leaderboard) and Facebook were online services: their
-## buttons stay, as drawn by the original, and reach nothing (Scoreloop opens the local best scores, not built yet).
+## buttons stay, as drawn by the original; Facebook reaches nothing, Scoreloop opens the local best scores
+## (ExtraScreens.best_scores).
 func _start_main_menu() -> void:
 	var m := MenuScreen.make(menus_scene, "menu_main", MAIN_LABELS)
 	m.label("label_play", "white_menu_big", t("menu_main_button_play"), 7)
@@ -358,8 +359,9 @@ func _start_main_menu() -> void:
 	m.label("label_exit", "white_menu_medium", t("menu_main_button_exit"), 7)
 	m.label("label_facebook", "white_menu_medium", t("menu_main_button_facebook"), 3)
 	m.button("button_play", _start_campaign_menu)
-	for b in ["button_options", "button_credits", "button_gamecenter", "button_facebook", "button_wantmore", "button_exit"]:
+	for b in ["button_options", "button_credits", "button_facebook", "button_wantmore", "button_exit"]:
 		m.button(b)
+	m.button("button_gamecenter", func() -> void: transition_to(ExtraScreens.best_scores(self, _start_main_menu), 1))
 	m.hide("button_wantmore")
 	m.hide("button_exit")
 	m.hide("label_lite_badge")

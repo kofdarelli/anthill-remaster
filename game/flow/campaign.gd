@@ -11,6 +11,14 @@ var levels := {}  # level name -> {name, title, territory, tiers: [float], conne
 static var _cache: Campaign = null
 
 
+## Every level in the territories' order (GameData/territories.xml).
+func order() -> Array:
+	var out := []
+	for t in territories:
+		out.append_array(t.levels)
+	return out
+
+
 static func get_campaign() -> Campaign:
 	if _cache == null:
 		_cache = Campaign.new()

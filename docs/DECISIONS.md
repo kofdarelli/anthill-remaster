@@ -82,6 +82,16 @@ The converter now reads element names the same way. Not a bug for the player; no
 - `tools/oracle/draw_frames.py --name NAME --taps F:item,...` taps menu items in the oracle (Began at F, Ended at
   F + 2) and writes the taps next to the dumps, so the port replays the same input.
 
+## Cheats and local best scores (2026-12-18)
+
+- The shop's two star packs (the upgrades menu's Buy stars: "20 stars", "45 stars", a native store dialog in the
+  original) are cheat switches, free and off by default (`SaveData.cheats`, `bonus_stars()`); stars won by play are
+  unchanged. Scoreloop's button opens the best score of each won level, kept locally. Both screens
+  (`game/flow/extra_screens.gd`) are the original's rate dialog (`menu_rate`: panel, title, text, two choice buttons,
+  Back) with its studio photo and button icons hidden, so they look like the game's own screens.
+- The upgrades menu is not ported yet; until it is, the campaign menu's Upgrades button opens the cheats. When the
+  upgrades menu comes, its Buy stars button opens them instead and its star count adds `bonus_stars()`.
+
 ## Deliberate deviations from the original (bug fixes)
 
 None yet. Each entry will name: the original behaviour, the evidence, the fix, the test that shows both, and whether level balance changes.

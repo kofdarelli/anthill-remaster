@@ -71,6 +71,12 @@ func stars(level: String) -> int:
 	return n
 
 
+## The stars the cheats add on top of the stars won by play: the shop's two packs (menu_upgrades_buystars_button1,
+## button2: 20 and 45 stars). For the upgrades menu's star count, once it is ported.
+func bonus_stars() -> int:
+	return (20 if cheats.get("stars_tier1", false) else 0) + (45 if cheats.get("stars_tier2", false) else 0)
+
+
 ## A won level: its best score and the levels it opens (SessionSystem after GameWonMenu's Continue).
 func level_won(level: String, score: int) -> void:
 	if score > best_score(level) or not best.has(level):
