@@ -10,3 +10,6 @@ __pycache__/
 # Godot editor cache
 /game/.godot/
 *.uid
+
+# HD art made from the game's pictures (tools/hd/upscale.py)
+/assets_hd/
