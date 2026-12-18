@@ -41,8 +41,34 @@ func _init() -> void:
 	var out_dir := root.path_join("build/port")
 	DirAccess.make_dir_recursive_absolute(out_dir)
 	var f := FileAccess.open(out_dir.path_join(level_name + ".play.jsonl"), FileAccess.WRITE)
+	# widescreen (ANTHILL_WIDE=1, window ANTHILL_WIDE_WINDOW, default 2560x1080): each recorded touch goes where a
+	# player of the wide window puts the finger (Wide.touch_to_window: a pinned button where it is drawn) and back
+	# through the window's own mapping (Wide.to_screen, Wide.remap_touch); it must come back the same point
+	var wide_vp := Vector2.ZERO
+	var wide_state := {}
+	var wide_diff := 0
+	var wide_outside := 0
+	if Wide.on and mode == "touches":
+		var ws := OS.get_environment("ANTHILL_WIDE_WINDOW").split("x")
+		wide_vp = Wide.logical_size(Vector2(float(ws[0]), float(ws[1])) if ws.size() == 2 else Vector2(2560, 1080))
+		print("widescreen round trip: viewport %s, margin %s" % [wide_vp, Wide.margin(wide_vp)])
 	for i in frames:
 		for t in touches.get(i, []):
+			if wide_vp != Vector2.ZERO and not _on_screen(t[1]):
+				wide_outside += 1  # the recording's script touched outside the phone's screen: no finger can
+				world.touch(t[0], t[1])  # (it may be under a pinned HUD item in the wide window)
+				continue
+			if wide_vp != Vector2.ZERO:
+				var win := Wide.touch_to_window(t[0], t[1], world, wide_vp, wide_state)
+				var back := Wide.window_touch(t[0], win, world, false, wide_vp)
+				var same: bool = back.size() == t[1].size()
+				for k in back.size():
+					same = same and back[k] == t[1][k]
+				if not same:
+					wide_diff += 1
+					print("widescreen: frame %d %s %s came back as %s (%.9f, %.9f)" % [i, t[0], t[1], back, back[0].x - t[1][0].x, back[0].y - t[1][0].y])
+				world.touch(t[0], back)
+				continue
 			world.touch(t[0], t[1])
 		sim.events.clear()
 		if mode == "touches":
@@ -60,6 +86,8 @@ func _init() -> void:
 		row.cam = world.camera.snapshot()
 		f.store_line(JSON.stringify(row))
 	f.close()
+	if wide_vp != Vector2.ZERO:
+		print("widescreen round trip: %d touches differ (%d outside the original screen fed as they are)" % [wide_diff, wide_outside])
 	print("replay_play %s (%s): %d frames, %d creeps made, %d random draws" % [level_name, mode, frames, sim.next_id, rng.draws])
 	quit(0)
 
@@ -151,3 +179,10 @@ static func read_touches(path: String) -> Dictionary:
 			out[fr] = []
 		out[fr].append([String(r.touch), pts])
 	return out
+
+
+static func _on_screen(pts: Array) -> bool:
+	for p in pts:
+		if p.x < 0.0 or p.y < 0.0 or p.x > 480.0 or p.y > 320.0:
+			return false
+	return true
