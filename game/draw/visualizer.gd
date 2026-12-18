@@ -29,6 +29,8 @@ var _batch := 0
 var _born := {}  # entity id -> frame first drawn (interfaces and menus: their clocks are not ported yet)
 ## The Visualizer's game and effect objects: entity id -> {clock (SpriteClock), group, prio, id, entity, kind}
 var _objs := {}
+var _dt := 0.0  # the frame time of the last update
+var _fx_order := HashOrder.new()  # the effect map's walk order (Visualizer::Draw)
 var _handle: SpriteClock = null  # the build trail's end marker (VisualBuildTrail+8)
 var _handle_id := 0
 var _text := {}
@@ -44,11 +46,13 @@ static func m16(t: Transform2D, z := 0.0) -> Array:
 	return [t.x.x, t.x.y, 0.0, 0.0, t.y.x, t.y.y, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, t.origin.x, t.origin.y, z, 1.0]
 
 
+## A premultiplied Color4B as the original makes it from float colours: each channel x 255 truncated (oracle: the
+## fading splat mark's 0xf4ebebeb, the wave bar's 0.63 -> 0xa0, a 0.7 menu tint -> 0xb2).
 static func c32(c: Color) -> int:
-	var a := clampi(roundi(c.a * 255), 0, 255)
-	var r := clampi(roundi(c.r * c.a * 255), 0, 255)
-	var g := clampi(roundi(c.g * c.a * 255), 0, 255)
-	var b := clampi(roundi(c.b * c.a * 255), 0, 255)
+	var a := clampi(int(c.a * 255 + 0.0001), 0, 255)
+	var r := clampi(int(c.r * c.a * 255 + 0.0001), 0, 255)
+	var g := clampi(int(c.g * c.a * 255 + 0.0001), 0, 255)
+	var b := clampi(int(c.b * c.a * 255 + 0.0001), 0, 255)
 	return r | (g << 8) | (b << 16) | (a << 24)
 
 
@@ -94,13 +98,22 @@ const DRAW_GROUPS := {"dirt": 0, "ground": 1, "air": 2}
 func _update_objects(world: GameWorld) -> void:
 	var sim: Simulator = world.sim
 	var dt: float = sim.frame_time
+	_dt = sim.current_dt
 	var seen := {}
 	if not sim.hive.is_empty() and sim.hive.get("alive", true):
 		_obj(sim.hive, "anthill", "hive", 0, 0.0, seen)
+	# a carried resource is drawn just above its carrier (Simulator::UpdateResource: Entity+0x28 = the carrier's
+	# + 0.1, kept when dropped); a new one just under the creeps (CreateResource: -0.1)
+	var carrier := {}
+	for c in sim.creeps:
+		if c.get("alive", true) and int(c.get("carrying", 0)) != 0:
+			carrier[int(c.carrying)] = c
 	for r in sim.resources:
 		if r.get("alive", true):
 			var rd: Dictionary = sim.game.resources.get(r.kind, {})
-			var o := _obj(r, String(rd.get("Sprite", "")), "res", 1, 0.0, seen)
+			var o := _obj(r, String(rd.get("Sprite", "")), "res", 1, -0.10000000149011612, seen)
+			if not o.is_empty() and carrier.has(int(r.id)):
+				o.prio = F32.add(GameData.num(carrier[int(r.id)].def, "HeightPriority", 0.0), 0.10000000149011612)
 			if not o.is_empty() and o.fresh:
 				o.clock.play_all()
 				o.clock.once = String(rd.get("SpritePlayOnce", "false")) == "true"
@@ -119,10 +132,13 @@ func _update_objects(world: GameWorld) -> void:
 		if e.alive:
 			var o := _obj(e, String(e.name), "fx", int(e.group), 0.0, seen)
 			if not o.is_empty() and o.fresh:
+				_fx_order.insert(int(e.id))
 				o.clock.play_all()
 				o.clock.once = int(e.behavior) == 0
 	for id in _objs.keys():
 		if not seen.has(id):
+			if _objs[id].kind == "fx":
+				_fx_order.erase(id)
 			_objs.erase(id)
 	for id in _objs:
 		var o: Dictionary = _objs[id]
@@ -195,16 +211,24 @@ func _creep_animation(c: Dictionary, root: SpriteClock) -> void:
 	ch.speed = float(c.get("anim_speed", 1.0)) if info[1] else 1.0
 
 
-## Visualizer::Draw(group): the group's objects by HeightPriority (Entity+0x28), ties (closer than 1e-4) by id.
+## Visualizer::Draw(group): the group's game objects by Entity+0x28 (creeps: HeightPriority), ties by id; then its effects.
 func _draw_group(group: int, out: Array) -> void:
 	var list := []
 	for id in _objs:
 		if _objs[id].group == group:
 			list.append(_objs[id])
+	# game objects sorted (CompareVisualGameObjects: |difference| < 1e-5 -> by id), then the effect objects in
+	# the walk order of the original's unordered map (HashOrder)
+	var fx := []
+	for id in _fx_order.keys():
+		if _objs.has(id) and _objs[id].group == group:
+			fx.append(_objs[id])
+	list = list.filter(func(o): return o.kind != "fx")
 	list.sort_custom(func(a, b):
-		if absf(a.prio - b.prio) < 0.0001:
-			return a.id < b.id
-		return a.prio < b.prio)
+		if absf(a.prio - b.prio) >= 9.999999747378752e-06:
+			return a.prio < b.prio
+		return a.id < b.id)
+	list.append_array(fx)
 	for o in list:
 		var e: Dictionary = o.entity
 		var rot: float = 0.0 if (o.kind == "hive" or o.fixed) else float(e.get("rot", 0.0))
@@ -213,7 +237,9 @@ func _draw_group(group: int, out: Array) -> void:
 		if o.kind == "fx":
 			sc = float(e.scale)
 			if float(e.time) > 0.0:
-				var a := F32.div(float(e.left), float(e.time))
+				# Sprite rgba = left / time (premultiplied when drawn: rgb = a x a), with the time left before this
+				# frame's decrement (evidence B: every fading splat mark of frames 5000 and 10400 to the last bit)
+				var a := F32.div(F32.add(float(e.left), _dt), float(e.time))
 				col = Color(a, a, a, a)
 		elif o.kind == "creep":
 			sc = GameData.num(e.def, "SpriteScale", 1.0)
@@ -264,7 +290,7 @@ func build(world: GameWorld, level: LevelData, at_frame: int) -> Dictionary:
 	for tr in sim.trail_sim.creep_trails:
 		if tr.get("main") is Spline2D and not tr.get("gone", false):
 			var shown: float = tr.get("shown", tr.main.total_length()) if tr.retracting else tr.main.total_length()
-			_dots(tr.main, shown, "Textures/path_dot_%s[4444].png" % tr.kind, Color(1, 1, 1, 0.70588), q)
+			_dots(tr.main, shown, "Textures/path_dot_%s[4444].png" % tr.kind, Color(1, 1, 1, 180.0 / 255.0), q)
 	_quads(q, view2)
 	_begin(view, "World::Draw")
 	q = []

@@ -53,6 +53,7 @@ func _init() -> void:
 		if want.has(i):
 			var cam: GameCamera = world.camera
 			d.camera = cam.snapshot()
+			d.effects = sim.effects.map(func(e): return [e.id, e.name, e.pos.x, e.pos.y, e.group])
 			var f := FileAccess.open(out_dir.path_join("%s_%d.json" % [level_name, i]), FileAccess.WRITE)
 			f.store_string(JSON.stringify(d))
 			f.close()
