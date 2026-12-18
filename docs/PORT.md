@@ -512,7 +512,7 @@ edges in red, alpha from MathTools::Interpolate(+0x100 x k, 2); level 0 never sh
 the hive is hit for its oracle frames); ui_top still drawn as a static sprite (its constructor runs intro then idle
 in the same frame; equal so far). Blend flag 4's meaning (the painters ignore it).
 
-### The won screen (next; findings so far)
+### The won screen (ported: `game/draw/won_menu.gd`, 2026-12-18)
 
 GameWonMenu (ctor 0x345c84, game.c 167468-168528; Update 0x343f64, Draw 0x344adc) is made at level frame 10477
 on the sprite `menu_levelwon` (Sprites/ingame.bin), intro at once, idle at 10507. Its only layout is the ipad one:
@@ -528,9 +528,40 @@ GameWonMenu's own Begin and the star quads. Ctor facts: +0xd0 = -1 (shown score)
 +0xcc = the target score (sum of the parts), SetText alignments 7 (values) and 3 (texts); +0xa0 / +0xa4 the two
 buttons, disabled until the +0xc8 timer runs out. Oracle frames: `build/oracle/draws/level0_{10480,10520,10600,10670}.json`.
 
+Result: level 0 frames 10476-10480, 10520, 10600 and 10670 equal the oracle's (all 22 dumped level 0 frames equal).
+What it took, each checked against the oracle:
+
+- **When it appears.** World::Update makes the menu when Simulator+0x100 is set (an update ran with all waves
+  done; the port's `Simulator.won`), so at 10477 the dark rect already draws (alpha 0). StartAnimation gives the
+  menu a zero update, then System's update another zero one in that frame; from 10478 it gets 1/60.
+- **Time under a World menu.** World::Update updates the menu with the real time, then runs the camera, the
+  UserInterface and the banners with 0 (the tutorial menu keeps the real time: menu probe at 10478). The
+  Visualizer gets 0 once Simulator::AllWavesDone (aphid pool clocks stand still from 10477). ui_top's clip keeps
+  following the level frame.
+- **BOOT_FRAMES is 316, not 317**: the wave-bar pulse time fits (frame + 316) / 60 for every frame 10476-10670.
+- **Panel box.** PanelMenuItem::Initialize (clone 0x344f3c) stores 36.0 at +0x5c for GameWonMenu: the nine
+  fills cover the item's box grown by 18 on each side (101,50 .. 372,258 becomes 83,32 .. 390,276).
+- **Score parts** are Simulator+0x104..+0x110, AddScore's sums by type: label_resources = type 0 (level 0: 170),
+  label_kills = type 1 (76), label_bonus = type 3. Count-up: shown = min(target, int(shown + speed x dt)),
+  speed = int(speed + dt x 80), from shown 0, speed 100 (246 reached at 10599).
+- **Star** place: the item's polygon centre (250, 132 for label_starpos0); colour = the item's world colour; a
+  star without its item stands at 10000, 10000.
+- **Continue** (UiButtons hit on the button's box): first press finalizes the score, second press starts the
+  System transition; **Play Again** restarts. System::UpdateTransition: t += dt, alpha = t x 4.2105265 up to
+  0.25 s, then the screen switches; System::Draw adds a black PrimitiveBatch rect (-1, -1, 481, 322) with that
+  alpha. While it fades out the World is not updated (oracle 10670: the tutorial button pulse and ui_top stand
+  where they were at 10667, the release); a transition started in a frame's input gets its first step next frame.
+- compare_draws.py maps the GameWonMenu Begin caller name.
+
+### Floater draw order (2026-12-18)
+
+DrawFloaters walks the floater map (Visualizer+0xd0, HashOrder) calling FontLayout::Draw for each, but the oracle
+logs all the FontLayout::Draw calls before any glyph quad reaches QuadBatch::AddEntry (frame 7030: three fonts,
+then three quads in the same order). The port collects the glyphs and adds them after the walk; 7030 now equal.
+
 ## Not ported yet
 
-Drawing details listed above (the won screen, the damage flash), obstacle pushes in ActiveTrailInput (level 0's only polygon is the world rim; a warning is printed if reached),
+Drawing details listed above (the damage flash), obstacle pushes in ActiveTrailInput (level 0's only polygon is the world rim; a warning is printed if reached),
 the pause button and the other menus; the spitter and its projectiles; the
 remaining bug machines; healing resources, milk larvae, upgrades, DisbandGroup; the won and lost menus
 (the simulation side of both is ported: the freeze after the hive's destruction, the wavesDone freeze).
