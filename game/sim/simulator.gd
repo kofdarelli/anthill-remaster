@@ -42,6 +42,8 @@ var owned: Dictionary = {}
 var out: Dictionary = {}
 ## The tutorial's CenterCamera trigger, for the camera ({"Position": marker, "Zoom": z}); {} = none.
 var center_camera_request: Dictionary = {}
+## The shake offset Camera::Update drew this frame (null when none); GameWorld hands it to the camera.
+var camera_shake_offset = null
 var enabled_types: Dictionary = {}  # EnableUnitType triggers taken
 ## The tutorial step the level is in ("" without a tutorial), fed by the tutorial system or the replay.
 ## Simulator-level events of the current update, for the replay logs (same names as the oracle's log).
@@ -198,8 +200,9 @@ func _update_camera_shake() -> void:
 	camera_shake = F32.mul(camera_shake, 0.8999999761581421)
 	if camera_shake < 1.0:
 		camera_shake = 0.0
-	var _sx := rng.next_fp_range(-camera_shake, camera_shake)
-	var _sy := rng.next_fp_range(-camera_shake, camera_shake)
+	var sx := rng.next_fp_range(-camera_shake, camera_shake)
+	var sy := rng.next_fp_range(-camera_shake, camera_shake)
+	camera_shake_offset = Vector2(sx, sy)  # Camera+0x3c; the camera (GameWorld) takes it
 
 
 ## Simulator::UpdateSpawnSystem

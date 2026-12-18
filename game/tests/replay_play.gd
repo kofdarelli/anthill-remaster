@@ -25,30 +25,40 @@ func _init() -> void:
 		quit(2)
 		return
 	var root := ProjectSettings.globalize_path("res://").path_join("..").simplify_path()
-	var feed := {}
-	if mode == "commands":
-		feed = _read_commands(root.path_join("build/oracle/%s.replay.jsonl" % level_name))
-		frames = mini(frames, int(feed.get("frames", frames)))
+	var feed := _read_commands(root.path_join("build/oracle/%s.replay.jsonl" % level_name), mode)
+	frames = mini(frames, int(feed.get("frames", frames)))
+	var touches := _read_touches(root.path_join("build/oracle/%s.play.jsonl" % level_name)) if mode == "touches" else {}
 	var rng := Randomizer.new()
 	var rs: Dictionary = level.geo.rand_level_ctor
 	rng.set_state(int(rs.z), int(rs.w))
 	var sim := Simulator.new(level, rng)
 	sim.load_level()
+	var world := GameWorld.new(sim)
+	if mode == "touches":
+		world.simulator_input = func(_gi: Dictionary) -> bool: return false
 	sim.update()  # the load-frame update; play.py's frame 0 is the state after it
+	world.update_camera(sim.current_dt)
 	var out_dir := root.path_join("build/port")
 	DirAccess.make_dir_recursive_absolute(out_dir)
 	var f := FileAccess.open(out_dir.path_join(level_name + ".play.jsonl"), FileAccess.WRITE)
 	for i in frames:
+		for t in touches.get(i, []):
+			world.touch(t[0], t[1])
+		sim.events.clear()
+		if mode == "touches":
+			world.input()
 		for c in feed.get(i, []):
 			sim.command(c)
-		sim.events.clear()
 		sim.update()
+		world.update_camera(sim.current_dt)
+		world.input_handler.post_update(sim.current_dt)
 		var row := sim.snapshot(i)
 		row.erase("frame")
 		row.erase("t")
 		row.f = i
 		row.ev = sim.events.duplicate()
 		row.merge(sim.tutorial.snapshot(), true)
+		row.cam = world.camera.snapshot()
 		f.store_line(JSON.stringify(row))
 	f.close()
 	print("replay_play %s (%s): %d frames, %d creeps made, %d random draws" % [level_name, mode, frames, sim.next_id, rng.draws])
@@ -59,13 +69,14 @@ func _init() -> void:
 ## array as the oracle logged it (["ConstructTrail", kind, hive id, points], ["TryBuyAnt", kind], ...), plus
 ## the tutorial's inputs from the player: ["next"] for a tap released on the message's next button, and
 ## ["input", signal] for the signals the input layer sends (scrolled, zoomed, trail_menu_shown, ...).
-func _read_commands(path: String) -> Dictionary:
+func _read_commands(path: String, mode: String) -> Dictionary:
 	var out := {}
 	var fa := FileAccess.open(path, FileAccess.READ)
 	if fa == null:
 		push_error("no oracle replay log at " + path)
 		return out
 	var n := 0
+	const WORLD_SIGNALS := ["scrolled", "zoomed"]  # made by GameWorld in touches mode
 	const INPUT_SIGNALS := ["scrolled", "zoomed", "trail_menu_shown", "trail_menu_done"]
 	const TAKE := ["ConstructTrail", "TryBuyAnt", "CancelCreepTrail", "CancelBuildTrail", "SelectTrail", "ClearSelectedTrail"]
 	while not fa.eof_reached():
@@ -96,7 +107,7 @@ func _read_commands(path: String) -> Dictionary:
 				cmds.append(["ConstructTrail", e[1], e[2], pts])
 			elif e[0] in TAKE:
 				cmds.append(e)
-			elif e[0] == "Signal" and String(e[1]) in INPUT_SIGNALS:
+			elif e[0] == "Signal" and String(e[1]) in INPUT_SIGNALS and not (mode == "touches" and String(e[1]) in WORLD_SIGNALS):
 				cmds.append(["input", e[1]])
 			elif e[0] == "touch" and e[1] == "Ended" and e[2].size() == 1 and Vector2(e[2][0][0], e[2][0][1]).distance_to(Vector2(473, 52)) < 1.0:
 				cmds.append(["next"])
@@ -107,4 +118,29 @@ func _read_commands(path: String) -> Dictionary:
 			out[fr] = cmds
 		n = fr + 1
 	out["frames"] = n
+	return out
+
+
+## The recorded touches (tools/oracle/play.py), by frame: {frame: [[kind, [Vector2, ...]], ...]}, applied before
+## that frame's update as the oracle's replay does.
+func _read_touches(path: String) -> Dictionary:
+	var out := {}
+	var fa := FileAccess.open(path, FileAccess.READ)
+	if fa == null:
+		push_error("no recording at " + path)
+		return out
+	while not fa.eof_reached():
+		var line := fa.get_line()
+		if line.is_empty():
+			continue
+		var r: Dictionary = JSON.parse_string(line)
+		if not r.has("touch"):
+			continue
+		var pts: Array = []
+		for p in r.points:
+			pts.append(Vector2(F32.r(p[0]), F32.r(p[1])))
+		var fr := int(r.frame)
+		if not out.has(fr):
+			out[fr] = []
+		out[fr].append([String(r.touch), pts])
 	return out

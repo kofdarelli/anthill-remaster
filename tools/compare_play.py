@@ -2,14 +2,14 @@
 (tools/oracle/replay_play.py), frame by frame, and print the first divergence with the oracle's events and
 random draws around it.
 
-    python -I tools/compare_play.py level0 [--tol 0.001] [--context 3] [--from N]
+    python -I tools/compare_play.py level0 [--tol 0.001] [--context 3] [--from N] [--no-tut] [--cam]
 
 Checked on every frame: the randomizer state, the creeps (id, type, position, rotation, hp, max hp, radius),
 the hive and resources (id, position), food and score, and (unless --no-tut) the tutorial: step, active flags
 with their End timers, waiting flags with their Start timers, step clock, typed characters. Positions are compared to `tol` (the oracle rounds to
 3 decimals, rotations to 4).
 """
-import json, sys
+import json, struct, sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -17,6 +17,7 @@ level = sys.argv[1] if len(sys.argv) > 1 and not sys.argv[1].startswith("--") el
 opt = lambda k, d: type(d)(sys.argv[sys.argv.index(k) + 1]) if k in sys.argv else d
 tol, ctx, start = opt("--tol", 0.001), opt("--context", 3), opt("--from", 0)
 check_tut = "--no-tut" not in sys.argv
+check_cam = "--cam" in sys.argv  # oracle log from replay_play.py --input (<level>.replay_in.jsonl): camera too
 
 
 def rows(p):
@@ -27,8 +28,12 @@ def rows(p):
     return out
 
 
-o = rows(ROOT / f"build/oracle/{level}.replay.jsonl")
+o = rows(ROOT / f"build/oracle/{level}.replay{'_in' if check_cam else ''}.jsonl")
 p = rows(ROOT / f"build/port/{level}.play.jsonl")
+
+
+def f32(x):
+    return struct.unpack("<f", struct.pack("<f", x))[0]
 
 
 def near(a, b, t):
@@ -54,6 +59,13 @@ def diff_row(a, b):
     for k in ("res", "score"):
         if k in b and a.get(k) != b.get(k):
             why.append(f"{k}: oracle {a.get(k)} port {b.get(k)}")
+    if check_cam and "cam" in a and "cam" in b:
+        c = a["cam"]  # Camera floats +0x00..+0x7c; mode (+0x44) is an int
+        ca = [f32(c[i]) for i in (8, 9, 10, 11, 12, 13)] + [struct.unpack("<i", struct.pack("<f", c[17]))[0]] + [f32(c[21]), f32(c[22])]
+        cb = [f32(x) for x in b["cam"][:6]] + [int(b["cam"][6])] + [f32(x) for x in b["cam"][7:9]]
+        if ca != cb:
+            why.append(f"camera (trans, origin, zoom, base, mode, vel): oracle {ca}")
+            why.append(f"                                               port   {cb}")
     if check_tut and "tsys" in b:
         ta, tb = a.get("tsys") or [0.0, 0.0, 0, 0, []], b["tsys"]
         fa = [[n, round(t, 4)] for n, t in a.get("flags", [])]; fb = [[n, round(t, 4)] for n, t in b.get("flags", [])]
