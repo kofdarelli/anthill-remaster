@@ -47,7 +47,8 @@ def statics(d):
 
 CALLERS = [("LabelMenuItem", "LabelMenuItem"), ("AbstractMenu", "AbstractMenu"), ("UserInterface", "UserInterface"),
            ("DrawCreepTrails", "CreepTrails"), ("DrawBuildTrails", "BuildTrails"), ("DrawInterfaces", "Interfaces"),
-           ("DrawFloaters", "Floaters"), ("Toolbar", "Toolbar"), ("GameWonMenu", "GameWonMenu"), ("World", "World")]
+           ("DrawFloaters", "Floaters"), ("Toolbar", "Toolbar"), ("GameWonMenu", "GameWonMenu"), ("Logos", "Logos"), ("PathMenuItem", "PathMenuItem"),
+           ("MapMenu", "MapMenu"), ("World", "World")]
 
 
 def caller(s):
@@ -56,11 +57,15 @@ def caller(s):
     return str(s)
 
 
+NO_WORLD_QUADS = "--no-world-quads" in sys.argv
 def full_ops(d):
-    """(key, numbers) per op: keys must be equal, numbers close."""
-    out = []; nstatic = 0
+    """(key, numbers) per op: keys must be equal, numbers close. --no-world-quads leaves out the quads of the batches
+    World::Draw begins (the boot run's menu world: its creeps, which the port does not run)."""
+    out = []; nstatic = 0; who = ""
     for o in d["ops"]:
         k = o[0]
+        if k == "begin": who = caller(o[-1])
+        if NO_WORLD_QUADS and k == "quad" and who == "World": continue
         if k == "quad":
             out.append((("quad", o[2].split("/")[-1], tuple(round(x * 2) for x in o[4]), o[3], o[6]),
                         list(o[7][:15]) + [o[8][i] for i in (0, 1, 4, 5, 12, 13)] + ([] if abs(o[8][15] - 1) < 1e-6 else list(o[8]))))

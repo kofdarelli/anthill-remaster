@@ -23,7 +23,7 @@ const DOT_STEP := 10.0
 ## Toolbar's clock (UpdateInfo+4) counts from the game's start.
 ## The wave bar's pulse is one frame behind Toolbar::Update's time ((boot frame + 1) / 60): every oracle frame from
 ## 10476 to 10670 fits (frame + 316) / 60 and none (frame + 317) / 60 (10400, the earlier check, fits both).
-const BOOT_FRAMES := 316  # level frame 0 is boot frame 316
+var boot_frames := 316  # level frame 0 is boot frame 316 (a level started from the oracle's main menu); set by the game flow
 const IDENTITY := [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]
 
 var ingame: SceneFile
@@ -705,7 +705,7 @@ func _toolbar(sim: Simulator, view2: Array, hidden := false) -> void:
 	# started (UpdateInfo+4: the boot frame / 60); the port counts from the level's start plus BOOT_FRAMES.
 	var bar_col := Color(0.63, 0.0, 0.0, 1.0)
 	if share > 0.85:
-		var v := 0.5 + 0.5 * sin(10.0 * float(frame + BOOT_FRAMES) / 60.0)
+		var v := 0.5 + 0.5 * sin(10.0 * float(frame + boot_frames) / 60.0)
 		bar_col = Color(v + (1.0 - v) * 0.63, v * 0.25, 0.0, 1.0)
 	for i in out.size():
 		var fr := Atlas.frame("$sym_465[4444]")

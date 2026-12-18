@@ -26,6 +26,10 @@ var width := 0
 var height := 0
 var fps := 0
 var defs := {}  # name -> definition Dictionary (see _definition)
+## Menus/*.bin keep each bitmap symbol in its own picture beside the scene (Menus/menus_$sym_537.png, the .webp
+## beside it holding the pixels): "Menus/menus_"; empty for the scenes whose symbols are frames of sheets (Atlas).
+var loose_prefix := ""
+var _loose := {}
 
 var _d: PackedByteArray
 var _p := 0
@@ -45,8 +49,22 @@ static func open(rel: String) -> SceneFile:
 		return null
 	var s := SceneFile.new()
 	s._parse(bytes)
+	if rel.begins_with("Menus/"):
+		s.loose_prefix = rel.get_basename() + "_"
 	_cache[rel] = s
 	return s
+
+
+## [picture path, Rect2 content units] of a bitmap symbol: a frame of a sheet (Atlas), or for Menus/*.bin the whole
+## loose picture (oracle: menus_$sym_537.png has the source rect 0, 0, 295, 78 = its pixels / 2).
+func bitmap(sym: String) -> Array:
+	if loose_prefix == "":
+		return Atlas.frame(sym)
+	if not _loose.has(sym):
+		var path := loose_prefix + sym + ".png"
+		var t := Atlas.texture(path)
+		_loose[sym] = [path, Rect2(0, 0, t.get_width() / 2, t.get_height() / 2)] if t != null else []  # whole units (385 px -> 192)
+	return _loose[sym]
 
 
 func _str() -> String:

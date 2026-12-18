@@ -16,6 +16,9 @@ func _init() -> void:
 	for s in (args[1] if args.size() > 1 else "300,1500,5000,10400").split(","):
 		want[int(s)] = true
 	var last: int = want.keys().max()
+	if level_name == "boot":
+		_boot(want, last)
+		return
 	var game := GameData.load_all()
 	var level := LevelData.load_level(level_name, game)
 	var root := ProjectSettings.globalize_path("res://").path_join("..").simplify_path()
@@ -59,4 +62,35 @@ func _init() -> void:
 			f.close()
 			print("frame %d: %d ops" % [i, d.ops.size()])
 	anim.close()
+	quit(0)
+
+
+## Boot mode: the game from its start (GameFlow), fed the oracle's taps and randomizer states from
+## build/oracle/draws/boot_log.jsonl (tools/oracle/draw_frames.py boot); writes build/port/draws/boot_<frame>.json.
+func _boot(want: Dictionary, last: int) -> void:
+	var root := ProjectSettings.globalize_path("res://").path_join("..").simplify_path()
+	var touches := {}
+	var flow := GameFlow.new()
+	flow.save.persist = false
+	for line in FileAccess.get_file_as_string(root.path_join("build/oracle/draws/boot_log.jsonl")).split("\n"):
+		if line == "":
+			continue
+		var r: Array = JSON.parse_string(line)
+		if r[0] == "tap":
+			var p := [Vector2(r[3], r[4])]
+			touches[int(r[1])] = [["Began", p]]
+			touches[int(r[1]) + 2] = [["Ended", p]]
+		elif r[0] == "rand":
+			flow.rand_feed[int(r[1])] = [r[3], r[4]]
+	var out_dir := root.path_join("build/port/draws")
+	DirAccess.make_dir_recursive_absolute(out_dir)
+	for i in range(1, last + 1):
+		for t in touches.get(i, []):
+			flow.touch(t[0], t[1])
+		var d := flow.step()
+		if want.has(i):
+			var f := FileAccess.open(out_dir.path_join("boot_%d.json" % i), FileAccess.WRITE)
+			f.store_string(JSON.stringify(d))
+			f.close()
+			print("frame %d: %d ops" % [i, d.ops.size()])
 	quit(0)

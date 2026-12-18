@@ -24,7 +24,7 @@ static func flatten(s: SceneFile, def_name: String, frame: int, xf: Transform2D,
 	if d.is_empty():
 		return
 	if is_bitmap(def_name):
-		var fr := Atlas.frame(def_name)
+		var fr := s.bitmap(def_name)
 		if not fr.is_empty():
 			out.append([fr[0], fr[1], Vector2(-d.ox / 2, -d.oy / 2), xf, color])
 		return
@@ -71,7 +71,7 @@ static func flatten_clock(s: SceneFile, node: SpriteClock, xf: Transform2D, colo
 	if d.is_empty():
 		return
 	if is_bitmap(def_name):
-		var fr := Atlas.frame(def_name)
+		var fr := s.bitmap(def_name)
 		if not fr.is_empty():
 			out.append([fr[0], fr[1], Vector2(-d.ox / 2, -d.oy / 2), xf, color])
 		return
@@ -113,7 +113,7 @@ static func flatten_live(s: SceneFile, node: SpriteClock, xf: Transform2D, color
 	if d.is_empty():
 		return
 	if is_bitmap(def_name):
-		var fr := Atlas.frame(def_name)
+		var fr := s.bitmap(def_name)
 		if not fr.is_empty():
 			out.append([fr[0], fr[1], Vector2(-d.ox / 2, -d.oy / 2), xf, color])
 		return

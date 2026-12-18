@@ -1,0 +1,152 @@
+## One of the original's menu screens (imf::AbstractMenu as its subclasses set it up: LoadingMenu, MainMenu,
+## CampaignMenu, CampaignControlMenu, MapMenu, PauseMenu, GameOverMenu): the menu's sprite tree and clocks (GameMenu),
+## its LabelMenuItems (font, text, SetText alignment), its ButtonMenuItems (idle / active / disabled, hit on the item's
+## box, fired when the finger is lifted on it) and its PanelMenuItem (nine TextureFills).
+##
+## Draw (AbstractMenu::Draw 0x33c6b4 as the oracle logs it, boot frames 300-656): the subclass's own ops first
+## (LoadingMenu: label_black's PrimitiveBatch rect), the panel's nine fills (PanelMenuItem::PreDraw), one
+## QuadBatch::Begin (identity view) for the menu's quads, then each LabelMenuItem with text in the menu's item order
+## (`order`: the oracle's label marks), each with its own Begin and font mark (LabelMenuItem::Draw, Visualizer._label_at).
+## A menu whose switch is hidden still begins its batch (the menu world's tutorial menu, oracle frame 330).
+class_name MenuScreen
+extends RefCounted
+
+const SCREEN2 := [2.0, 0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]
+const PANEL := ["menubg_t_left", "menubg_top", "menubg_t_right", "menubg_left", "menubg", "menubg_right",
+	"menubg_b_left", "menubg_bottom", "menubg_b_right"]
+
+var name := ""
+var scene: SceneFile
+var menu: GameMenu
+var order: Array = []  # the LabelMenuItems in the menu's item order
+var labels := {}  # item -> [font, text, SetText alignment]
+var buttons := {}  # ButtonMenuItem -> {points, pressed, disabled, visible}
+var actions := {}  # ButtonMenuItem -> Callable (fired on release)
+var panel := ""  # the PanelMenuItem, if any
+var panel_grow := 0.0  # half its border (PanelMenuItem+0x5c / 2)
+var pre_draw: Callable  # ops before the menu's (vis)
+var post_draw: Callable  # ops after the labels (vis)
+var on_update: Callable  # the subclass's Update after the menu's (dt)
+var quad_filter: Callable  # changes the menu's quads before they are added (q): an item's clip area
+var paused_by_transition := true  # AbstractMenu::Update returns while the System fades (GameTime+8)
+
+
+static func make(s: SceneFile, def: String, label_order: Array) -> MenuScreen:
+	var m := MenuScreen.new()
+	m.name = def
+	m.scene = s
+	m.menu = GameMenu.make(s, def)
+	m.order = label_order
+	return m
+
+
+func label(item: String, font: String, text: String, align: int) -> void:
+	labels[item] = [font, text, align]
+
+
+func button(item: String, action := Callable(), disabled := false) -> void:
+	buttons[item] = {"points": [], "pressed": false, "disabled": disabled}
+	actions[item] = action
+	_anim(item)
+
+
+func set_disabled(item: String, v: bool) -> void:
+	if buttons.has(item) and buttons[item].disabled != v:
+		buttons[item].disabled = v
+		_anim(item)
+
+
+## ButtonMenuItem::UpdateAnimation: the item held on "disabled", "active" (pressed) or "idle".
+func _anim(b: String) -> void:
+	var st: Dictionary = buttons[b]
+	menu.goto_and_stop(b, "disabled" if st.disabled else ("active" if st.pressed else "idle"))
+
+
+## AbstractMenuItem::SpriteSetVisible(false) (and SetEnabled(false): the item neither draws nor takes input).
+func hide(item: String) -> void:
+	menu.set_visible(item, false)
+	if buttons.has(item):
+		buttons[item].hidden = true
+
+
+func start_intro() -> void:
+	menu.start_animation(GameMenu.INTRO)
+
+
+func update(dt: float) -> void:
+	menu.update(dt)
+	if on_update.is_valid():
+		on_update.call(dt)
+
+
+## The subclass's Input (CampaignMenu: its submenu and control menu first); it calls own_input for the menu's items.
+var on_input: Callable
+
+
+func input(gi: Dictionary) -> bool:
+	if on_input.is_valid():
+		return on_input.call(gi)
+	return own_input(gi)
+
+
+## The menu's ButtonMenuItems in turn (AbstractMenu::Input); returns whether one took the input.
+func own_input(gi: Dictionary) -> bool:
+	var used := false
+	for b in buttons.keys():
+		var st: Dictionary = buttons[b]
+		if st.get("hidden", false):
+			continue
+		var box := menu.item_box(b)
+		st.points = [box.position, Vector2(box.end.x, box.position.y), box.end, Vector2(box.position.x, box.end.y)]
+		st.visible = menu.switch.visible and menu.item_state(b) != null
+		var was: bool = st.pressed
+		var r := UiButtons.item_input(st, gi)
+		if was != st.pressed:
+			_anim(b)
+		if r[1] and actions[b].is_valid():
+			actions[b].call()
+		used = used or r[0]
+	return used
+
+
+## Whether a label item is drawn: in its parents' frame ranges and not hidden by SpriteSetVisible.
+func _shown(item: String) -> bool:
+	if menu.item_state(item, false) == null:
+		return false
+	for n in menu.items(item):
+		if not n.visible:
+			return false
+	return true
+
+
+func draw(vis: Visualizer) -> void:
+	if pre_draw.is_valid():
+		pre_draw.call(vis)
+	if panel != "":
+		var pst: Variant = menu.item_state(panel)
+		if pst != null:
+			# PanelMenuItem::PreDraw: the nine fills (Textures/menubg_*) over the item's box grown by half its border,
+			# 32-unit corners, in the item's colour
+			var b := menu.item_box(panel).grow(panel_grow)
+			var xs := [b.position.x, F32.add(b.position.x, 32.0), F32.sub(b.end.x, 32.0), b.end.x]
+			var ys := [b.position.y, F32.add(b.position.y, 32.0), F32.sub(b.end.y, 32.0), b.end.y]
+			var col := Visualizer.c32(pst.color)
+			for r in 3:
+				for c in 3:
+					var rect := [xs[c], ys[r], F32.sub(xs[c + 1], xs[c]), F32.sub(ys[r + 1], ys[r])]
+					vis.ops.append(["fill", "Textures/%s[4444].png" % PANEL[r * 3 + c], 1, 1, rect, 0.0, col,
+						[1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, rect[0], rect[1], 0.0, 1.0]])
+	vis._begin(Visualizer.IDENTITY, "AbstractMenu::Draw")
+	var q := []
+	menu.draw(q)
+	if quad_filter.is_valid():
+		quad_filter.call(q)
+	vis._quads(q, SCREEN2)
+	if menu.switch.visible:
+		for item in order:
+			if not labels.has(item) or not _shown(item):
+				continue
+			var l: Array = labels[item]
+			vis._label_at(menu.item_box(item), BmFont.get_font(l[0]), l[1], l[2], menu.item_color(item), SCREEN2)
+	if post_draw.is_valid():
+		post_draw.call(vis)
