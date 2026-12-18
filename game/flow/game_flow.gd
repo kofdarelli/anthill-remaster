@@ -42,6 +42,7 @@ var fade_state := 0
 var fade_t := 0.0
 var fade_alpha := 0.0
 var _on_switch: Callable
+var _switched_now := false  # switched to from a level this frame: the fade-in starts counting next frame
 
 # Logos
 var logos_scene: SceneFile
@@ -124,8 +125,9 @@ func step() -> Dictionary:
 	frame += 1
 	vis.ops = []
 	vis._batch = 0
-	if fade_state != 0:
+	if fade_state != 0 and not _switched_now:
 		_fade_update()
+	_switched_now = false
 	var paused := fade_state != 0
 	var gi: Dictionary = input.gi
 	match state:
@@ -285,12 +287,13 @@ func _menu_world_draw() -> void:
 const LOADER_LABELS := ["label_black", "label_loadingtitle", "label_tiptext", "label_title_tiptext",
 	"label_character_bomber", "label_character_spitter", "label_character_soldier", "label_character_worker", "label_play"]
 const CHARACTERS := ["label_character_worker", "label_character_soldier", "label_character_spitter", "label_character_bomber"]
-static var _last_title := -1  # LoadingMenu's static: the title shown last time
+static var _last_title := ""  # LoadingMenu's static: the title shown last time (its key: oracle, title0_3 at boot,
+# then title2_3 on the return from level 0)
 
 
 ## LoadingMenu (ctor 0x293b70): menu_loader2 at boot, menu_loader before a level (title = the level's name, a hint,
 ## the Play button). One of the four close-ups (Next(4)) stays, the others are hidden; without a given title one of
-## menu_loading_title<tier>_<n> is drawn (Next(count), not the last one shown). label_black: a PrimitiveBatch rect
+## menu_loading_title<character>_<n> is drawn (Next(count), not the last one shown). label_black: a PrimitiveBatch rect
 ## (-11, -11, 491, 332) in its alpha, before the panel (panel_loader: nine fills, border 36). Its Update starts the
 ## outro once the intro is over and the loading is done (boot: 295); the outro's end calls Menus::LoadingDone.
 ## InitializationQueue::GetProgress of the loading the loading menu shows: the menu world's (two steps).
@@ -300,7 +303,7 @@ func load_progress() -> float:
 	return 0.5 if _world_age == 0 else 1.0
 
 
-func _loading_menu(boot: bool, title := "") -> MenuScreen:
+func _loading_menu(boot: bool, title := "", after := Callable()) -> MenuScreen:
 	var m := MenuScreen.make(loader_scene, "menu_loader2" if boot else "menu_loader", LOADER_LABELS)
 	m.panel = "panel_loader"
 	m.panel_grow = 18.0
@@ -309,16 +312,18 @@ func _loading_menu(boot: bool, title := "") -> MenuScreen:
 		if i != pick:
 			m.hide(CHARACTERS[i])
 	if title == "":
+		# the title's tier is the close-up's character (worker 0, soldier 1, spitter 2, bomber 3: oracle, the return
+		# from level 0 shows the spitter and menu_loading_title2_3)
 		var count := 0
-		while text.has("menu_loading_title%d_%d" % [0, count]):
+		while text.has("menu_loading_title%d_%d" % [pick, count]):
 			count += 1
-		var n := -1
+		var key := ""
 		for k in 100:
-			n = rng.next_n(count)
-			if n >= 0 and n != _last_title:
+			key = "menu_loading_title%d_%d" % [pick, rng.next_n(count)]
+			if key != _last_title:
 				break
-		_last_title = n
-		title = t("menu_loading_title%d_%d" % [0, n])
+		_last_title = key
+		title = t(key)
 	m.label("label_loadingtitle", "map_title", title, 8)
 	m.pre_draw = func(v: Visualizer) -> void:
 		v.ops.append(["pbegin", 1, Visualizer.IDENTITY])
@@ -335,7 +340,7 @@ func _loading_menu(boot: bool, title := "") -> MenuScreen:
 		if m.menu.anim == GameMenu.IDLE and loading_done and boot:
 			m.menu.exit()
 	if boot:
-		m.set_meta("on_outro", _start_main_menu)
+		m.set_meta("on_outro", after if after.is_valid() else _start_main_menu)
 	m.start_intro()
 	return m
 
@@ -384,17 +389,30 @@ func start_game(level: String) -> void:
 			on_start_level.call(level))
 
 
-## Back from a level (the System's transition has switched to the menus; it fades in): the menus as after the
-## boot's loading, the campaign menu with the level's territory open. Not compared with the oracle yet: the original
-## shows the loading menu while the menu world loads again first.
-func return_to_map(level: String) -> void:
+## Back from a level (the System's transition has switched to the menus; it fades in): Menus::StartLoadingMenu, the
+## boot's LoadingMenu (menu_loader2) while the menu world loads again, drawing from the shared randomizer the level
+## left (rng_state: z, w; oracle, level 0 won: loading menu at level frame 10680, the menu world's Level 12 updates
+## later, StartPostLoadingMenu at 10734). After it the original opens the upgrades menu (StartUpgradeMenu); that
+## menu is not ported, so the campaign menu comes with the level's territory open.
+func return_to_map(level: String, rng_state: Array = []) -> void:
 	state = 1
+	_switched_now = true  # System::UpdateTransition switched in this frame: alpha 1 still (oracle 10682)
 	fade_state = 1
 	fade_t = 0.0
 	fade_alpha = 1.0
 	current = null
 	next_menu = null
 	mfade = 0.0
+	world_on = false
+	loading_done = false
+	world_t = Vector2.ZERO
+	_world_load_at = frame
+	if rng_state.size() == 2:
+		rng.set_state(int(rng_state[0]), int(rng_state[1]))
+	transition_to(_loading_menu(true, "", _after_return.bind(level)), 0)
+
+
+func _after_return(level: String) -> void:
 	campaign = CampaignScreens.new(self)
 	var camp := Campaign.get_campaign()
 	for i in camp.territories.size():

@@ -38,8 +38,30 @@ func _init() -> void:
 	DirAccess.make_dir_recursive_absolute(root.path_join("build/port/sprites"))
 	var anim := FileAccess.open(root.path_join("build/port/sprites/%s.anim.jsonl" % level_name), FileAccess.WRITE)
 	var last_label := {}
+	# the level's end (the won screen's Continue faded out): the System switches to the menus (main.gd _to_map),
+	# which go on with the level's shared randomizer; from the next frame the menus are drawn (GameFlow)
+	var flow: GameFlow = null
+	var ended := [false]
+	vis.on_fade_done = func() -> void: ended[0] = true
 	for i in last + 1:
+		if flow != null:
+			var fd := flow.step()
+			if want.has(i):
+				var ff := FileAccess.open(out_dir.path_join("%s_%d.json" % [level_name, i]), FileAccess.WRITE)
+				ff.store_string(JSON.stringify(fd))
+				ff.close()
+				print("frame %d: %d ops (menus)" % [i, fd.ops.size()])
+			continue
 		var d := run.step(touches.get(i, []))
+		if ended[0]:
+			# the System switches to the menus in the frame the fade ends; they run and draw in that frame
+			flow = GameFlow.new()
+			flow.save.persist = false
+			_boot_title(flow, root, level_name)
+			flow.frame = i + vis.boot_frames
+			flow.return_to_map(real_level, [sim.rng.z, sim.rng.w])
+			print("frame %d: back to the menus, randomizer %d %d" % [i, sim.rng.z, sim.rng.w])
+			d = flow.step()
 		for c in sim.creeps:
 			if not c.get("alive", true) or c.get("zombie", false):
 				continue
@@ -56,6 +78,18 @@ func _init() -> void:
 			print("frame %d: %d ops" % [i, d.ops.size()])
 	anim.close()
 	quit(0)
+
+
+## The boot's loading menu as the oracle run made it (its first LoadingMenu "rand" row in <level>_log.jsonl): the
+## title it showed is the one the next loading menu may not show again (the window's GameFlow remembers it itself).
+func _boot_title(flow: GameFlow, root: String, level_name: String) -> void:
+	var path := root.path_join("build/oracle/draws/%s_log.jsonl" % level_name.get_slice("_", 0))
+	for line in FileAccess.get_file_as_string(path).split("\n"):
+		if line.begins_with("[\"rand\"") and line.contains("LoadingMenu"):
+			var r: Array = JSON.parse_string(line)
+			flow.rng.set_state(int(r[3]), int(r[4]))
+			flow._loading_menu(true)
+			return
 
 
 ## Boot mode: the game from its start (GameFlow), fed the oracle's taps and randomizer states from

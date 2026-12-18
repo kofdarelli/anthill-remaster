@@ -620,16 +620,31 @@ the hidden TutorialMenu still begins its batch; the hive's removal (Simulator::D
 TrailSimulator::OnHiveRemoved) cancels the build trail waiting at it; the wave bar's pulse uses the game time
 summed in float32 and sinf (level 0 frame 10600, level 11 frames 4530 and 4550).
 
-Not yet: the return from a level goes straight to the campaign menu with the map open (the original shows the
-loading menu again while the menu world reloads; not dumped yet).
+The return from a level (oracle, level 0 won, Continue): the System switches to the menus in the frame its fade-out
+ends (10682; the fade-in keeps alpha 1 that frame) and Menus::StartLoadingMenu shows the boot's LoadingMenu
+(menu_loader2) over the menu world, which loads again (its Level 12 updates later, as at boot), drawing from the
+shared randomizer the level left (913075271, 754686717 at 10680, the port's sim.rng exactly). The loading title is
+`menu_loading_title<character>_<n>`, its tier the close-up's character (worker 0, soldier 1, spitter 2, bomber 3)
+and "not the last one shown" compares the key (boot: title0_3, the return: title2_3). Level frames 10681 to 10735
+are equal op for op (`--no-world-quads`: the menu world's creeps are not ported). After the loading menu
+(StartPostLoadingMenu at 10734) the original opens the upgrades menu (Menus::StartUpgradeMenu, drawn from 10738);
+the port has no upgrades menu yet and opens the campaign menu with the level's territory instead.
+The oracle run crashes a few frames after 10740 in DialogCallback (FileAccess::exists on bad memory, the stand-in
+platform layer), so dumps of the return stop at 10740.
 
 Oracle caveat: in one long boot run the original's QuadBatches draw only their first entries after about boot frame
 500 (frame 560: 28 quads instead of 432); in short runs they do not. `tools/oracle/boot_dumps.sh` dumps 4 frames
 per run and ends with a run to 700 so `boot_log.jsonl` holds every tap. Cause not found (suspected: the stand-in
 VisualServer's memory).
 
+The red damage flash (not ported): Toolbar::ShowHiveWarning (0x381bf4, called from Simulator::Update when the hive is
+hit) sets Toolbar+0x100 to min(1, max(amount, c) x 10) x k when that is larger (a "hive hit" cue plays when it was
+0); Toolbar::Update counts it down by dt; Toolbar::Draw (0x384f04) draws a ShadedQuad in (255, 0, 0, 255) x
+Interpolate(flash x k2, 2) x k3 while it is above 0. The oracle does not hook ShadedQuad yet, so its draw lists do
+not show the flash; the constants (DAT_00381cd0..cd8, DAT_003853c0..c8) are still to be read.
+
 ## Not ported yet
 
 Drawing details listed above (the damage flash), obstacle pushes in ActiveTrailInput (level 0's only polygon is the world rim; a warning is printed if reached),
-the return to the map through the loading menu; the spitter and its projectiles; the remaining bug machines;
+the upgrades menu (and with it the end of the return from a level); the spitter and its projectiles; the remaining bug machines;
 healing resources, milk larvae, upgrades, DisbandGroup.

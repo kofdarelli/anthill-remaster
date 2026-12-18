@@ -91,9 +91,10 @@ func _to_map() -> void:
 
 
 func _leave() -> void:
+	var rs := [sim.rng.z, sim.rng.w]  # the shared randomizer goes on into the menus
 	sim = null
 	world = null
-	flow.return_to_map(level_name)
+	flow.return_to_map(level_name, rs)
 
 
 func _restart() -> void:
@@ -163,7 +164,11 @@ func _physics_process(_dt: float) -> void:
 	pending.clear()
 	var list := run.step(replay.get(frame, []))
 	if sim == null:
-		return  # the level's fade out ended in this frame and the menus took over (_to_map, _leave)
+		# the level's fade out ended in this frame: the System switches to the menus and they run and draw in the
+		# same frame (oracle, level 0 won: the menus' black from level frame 10682, the frame the fade ended)
+		_menus_process()
+		frame += 1
+		return
 	if menus != null and sim.won and vis.won != null and not vis.won.on_restart.is_valid():
 		vis.won.on_restart = func() -> void: _fade_then(_restart)
 	painter.list = list
