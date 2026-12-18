@@ -11,8 +11,26 @@ for the owner (see `PLAN.md`, open questions).
 | 2026-12-18 | XML reading | The level files are not valid XML. The port reads them the way RapidXML (inside boost::property_tree) does: closing-tag names are not checked, missing spaces between attributes are accepted, comments and a BOM before the declaration are skipped, misspelled names (`Inteval`) are ignored just as the original ignores them. |
 | 2026-12-18 | Time step | The original advances by the real frame time (`AnthillMainLoop::idle` -> `System::Update(delta)`). The port uses a fixed 1/60 s (the stage rate in every `.bin`), and the oracle is driven with the same step, so both can be compared step by step. |
 | 2026-12-18 | Random numbers | The port reimplements `imf::Randomizer` (multiply-with-carry, float32 rounding exactly as the original). Already identical on 9,000 values (`tools/oracle/probe.py`). |
-| 2026-12-18 | Oracle Python | Unicorn and Capstone are not installed for this project. Phase 1 runs the 9 Heroes tool environment in place (`9heroes/project/build/tools/venv`, read-only use, `-B` so nothing is written there). An own environment needs the owner's yes (open question 6). |
+| 2026-12-18 | Oracle Python | Phase 1 ran the 9 Heroes tool environment in place. Since the owner's answer (question 7) the project has its own `.venv` (Python 3.12, unicorn 2.1.4, capstone 5.0.9 from PyPI). Run oracle tools with `.venv/Scripts/python.exe -B`. |
 | 2026-12-18 | Tool code | Copied and adapted, not imported across projects: the oracle loader follows 9 Heroes' `tools/oracle/emu.py` (one library at address 0, VFP enabled, a guard that refuses calls stopped by Unicorn's step limit). |
 | 2026-12-18 | Services | AdWhirl, Scoreloop, Localytics, Google Play and SKT billing, Game Center, Facebook, rate and "more games" are removed. The Scoreloop secret and billing key in `engine.cfg` are not copied into any project file. |
 | 2026-12-18 | Look of new screens | Any screen the port adds (settings, saves, local scores) is built from the game's own art in `menus.bin`/`loader.bin` and its fonts, so it looks like part of the game. |
 | 2026-12-18 | Music | Musepack cannot be played by Godot; convert once to Ogg Vorbis from the original files (owner, open question 7). |
+
+## Owner's answers to the Phase 1 questions (2026-12-18)
+
+| # | Topic | Decision |
+|---|---|---|
+| 1 | map6, levels 30 to 36 | Included as an extra campaign. |
+| 2 | Stars and everything that was sold | Earnable by play as in the original, **and** a cheat option in the settings that gives what each purchase gave (star tiers 1 and 2, and anything else the shop unlocked). Off by default, clearly labelled as a cheat. |
+| 3 | Infinity mode leaderboard | Replaced by local best scores. |
+| 4 | Original bugs | **Fixed** (unlike 9 Heroes). Parity with the original is proven first; each fix is a deliberate deviation listed below with the original behaviour described, and the tests show both behaviours. A fix that changes a level's balance is listed for the owner. |
+| 5 | Music | Musepack converted to Ogg Vorbis with the ffmpeg already on this PC. |
+| 6 | Start-up logos | Kept. |
+| 7 | Tools | Projects stay independent: this project gets its own Python environment with unicorn and capstone from PyPI (and only their own dependencies), in `.venv/` (git-ignored). |
+| 8 | Seeing the real game (evidence A) | BlueStacks on this PC, as for 9 Heroes. Not the owner's phone, not any online service. ADB and remote ADB stay off; the APK is installed with BlueStacks' own installer; nothing that buys, signs in, opens a leaderboard or rates is touched; BlueStacks muted; the emulator backup is never touched. If the 2013 32-bit ARM build does not run, fall back to code reading; no other emulators or downloads. Anthill is uninstalled and BlueStacks closed afterwards. |
+| 9 | Phone build | Debug key on this PC, like 9 Heroes. Target Android 16 (Galaxy Z Fold 6). Not installed on the phone; the owner decides later. |
+
+## Deliberate deviations from the original (bug fixes)
+
+None yet. Each entry will name: the original behaviour, the evidence, the fix, the test that shows both, and whether level balance changes.
