@@ -389,27 +389,100 @@ is dropped once retracted and walked by no creep; the port's extra 11-dot trail 
 and "active" (a looping pulse clip) while it waits (Visualizer::UpdateBuildTrails).
 
 **Wave bar colour.** Toolbar::Update sets it: (0.63, 0, 0) = 0xff0000a0, red; past 85 % of the wave it pulses,
-v = 0.5 + 0.5 sin(10 t), colour (v + (1 - v) x 0.63, v / 4, 0): orange (1, 0.25, 0) at the peak. render_draws.py was right; an orange bar is the pulse. Its t (UpdateInfo+4, probably the running time since
-boot) is not known yet: at frame 10400 the oracle's bar is 0xff003ffe (v about 0.995), the port's (t = frame / 60)
-0xff0008ad.
+v = 0.5 + 0.5 sin(10 t), colour (v + (1 - v) x 0.63, v / 4, 0): orange (1, 0.25, 0) at the peak. t is
+UpdateInfo+4, the time since the game booted: (boot frame + 1) / 60 (the oracle logs 4.58333 at boot frame 274; a
+second call per frame gets junk). Level frame 0 is boot frame 316 in `tools/oracle/draw_frames.py` (found by lining
+up the floaters: the oracle's first "5" appears at boot frame 2036 = level frame 1720), so the port uses
+t = (frame + 317) / 60 (`Visualizer.BOOT_FRAMES`); the colour at 10400 is now equal. `draw_frames.py` now writes the
+boot frame into each dump ("boot").
 
 **Hidden toolbar.** Under HideToolbar the original still draws the toolbar's 12 text fields, in colour 0
 (transparent), and none of its sprites; the port does the same.
 
-Measured (`python -I tools/compare_draws.py level0 300,1500,5000,10400`), world quads matched / oracle:
-300 12/12 (before: 3), 1500 16/16 (5), 5000 66/66 (19 of 66 vs 35), 10400 79/79 (36 of 79 vs 45), every model
-and colour equal; creep trails 13/13 and 38/38 (before: the port drew 24 and 49); build trails exact (the
-marker was 1.15-1.95 off); frame 300 108 quads as the oracle's (83).
+### The full draw list (2026-12-18)
 
-Not matching yet: floaters (DrawFloaters: the score "+n" glyphs, one each at frames 5000 and 10400), health bars
-(the PrimitiveBatch prects after the build trails), PrimitiveBatch masks (tutorial pview, toolbar banner), the
-won screen's banner text and ui_banner menus at 10400, the wave bar's pulse phase, a 3.0 / 8.0 offset in some label glyphs, one space glyph
-(zero size) at 1500, layer 3 and the second DrawCreepTrailsInternal pass (empty in level 0). Blend flag 4 is
-ignored.
+`python -I tools/compare_draws.py level0 <frames> --full -v` (or `tools/port_draws.sh level0 <frames> -v`, which
+dumps the port first) compares **every op**: fill, statics, each QuadBatch::Begin (its caller and view), each quad
+(texture, source rect, colour, flags, model incl. z, AddEntry matrix), PrimitiveBatch begins and rects, font marks.
+pview is compared by presence (the tutorial's is an uninitialised stack matrix in the original). Ops are lined up
+with difflib; a frame is EQUAL when all line up and no number differs by more than 0.01 (plus 2e-6 x its size, the
+float32 rounding of large coordinates). The oracle dumps also carry `menu` / `label` marks (AbstractMenu::Draw,
+LabelMenuItem::Draw: the item's names), skipped by the comparison.
+
+**World::Draw** (decompile at 0x2bbe..): fill; static ground; Begin(world view) group 0; Begin CreepTrails (first
+pass); Begin group 1; static parallax; Begin (DrawShadows, empty); **Begin(identity view, the parallax effect)
+group 2 (air)**: its quads have model z = 1 and AddEntry's matrix is the perspective P = [320,0,0,0, 0,320,0,0,
+-480,-320,-1,-1, -320 cx + 480 D, -320 cy + 320 D, D, D] (c the camera rect's centre, D = 161 / zoom): a quad
+lands at pixel (P (x, y, 1, 1)).xy / (D - 1); Begin(identity) group 3; Begin CreepTrails (second pass); Begin
+BuildTrails; PrimitiveBatch (world view) DrawBars; Begin Interfaces; Begin Floaters with a font mark per floater;
+TutorialSystem::Draw; UserInterface::Draw.
+
+**Health bars** (Visualizer::DrawBars 0x2c6d34): the game objects map in its walk order; an entity whose bar kind
+(+0x38) is 1 (red: the hive, enemies) or 2 (green: resources; the player's ants have 0) with max health > 0 and
+health / max < 1: a black rect (x - 0.75 r, y + 0.75 r, 1.5 r, 2) and over it the coloured part, health / max of
+the width (r = the bounds radius: hive 60, aphid pool 24, enemies 16).
+
+**Floaters** (Simulator::CreateFloater, Visualizer::UpdateFloaters / DrawFloaters): 1.5 s, rising 5 units / s, scale 2,
+the text is the plain number ("5", "2", "10"); a delivery's floater stands at the hive (ReturnAnt passes the home
+hive's position, not the ant's). Laid out once with CreateSimpleLinear (white_small_bold, rect 0,0,480,320, top
+left), drawn centred: matrix scale s, (pos.x - b.x - b.w s / 2, pos.y - b.y - b.h s / 2), b the layout bounds.
+Alpha from k = 1 - left / total: 5k up to 0.2, 1 up to 0.6, then 1 - ((k - 0.6) x 2.5)^2; colour white x alpha.
+These are drawing state only (the floater ids were already taken; the checks still match).
+
+**Fonts** (`game/draw/bmfont.gd`, checked by `game/tests/font_check.gd` against `tools/oracle/font_probe.py`: 356
+layouts of all 8 fonts, 0 differ): page rect, size and offsets / 2 as floats; advance = int(xadvance / 2); line
+height = int(lineHeight / 2); a missing code uses the file's first glyph; the pen moves by int(pen + advance +
+kern); CreateMultiline wraps at the last space (popping the placed entries), lines while y + lh <= rect.h;
+CalculateBounds skips zero-size glyphs (spaces). Align: x per line, y for the block; the layout keeps its raw
+bounds (+0xc). This removed the 3-8 unit label offsets and the zero-size space glyph difference.
+
+**LabelMenuItem** (Draw 0x29b660, SetText): SetText(text, align, line align) lays the text out in the item's
+box; Draw aligns it again in (0, 0, box size) and draws through (lb.w / 2 - lb.x + box.x - lb.w s / 2, same in y),
+s = +0x48, after a Begin(identity) and a font mark. SetText alignments seen (oracle log): counts 0, titles 3
+("wave", "Food:", "Score:"), values 7, prices 6, tutorial text 7 (typed: the first n entries), banners 0.
+
+**Menus' quads**: an AbstractMenu draws with Begin(identity), AddEntry = screen x 2; each bitmap quad's model z is
+its instance's depth (1; the tutorial close-up 3), and the QuadBatch flag 4 marks quads drawn by a menu item
+(button_*, progress_*: the toolbar's buttons and wave bar, the trail menu) - not the menu's own sprite, not ui_top.
+Effects' quads also stand at their depth (splat marks z = 1); game objects' at 0.
+
+**Tutorial menu** (TutorialMenu::Draw): a PrimitiveBatch with diag(ScreenScaleX = 2.0000002, 1, 1, 1), the pview,
+a black rect over label_popup_bg's box, then the menu. Once the tutorial is over it stays drawn where its outro
+leaves it (content 75 up), the close-up 88 left (the +0xa0 slide at 0), the text with 0 entries.
+
+**Toolbar** (UserInterface::Draw -> Toolbar::Draw): Begin(world view); the toolbar menu and its labels (unit
+counts and prices per button, the score while no tutorial runs, food, wave); ui_top's menu; Begin Toolbar::Draw;
+ToolbarBanner::Draw: PrimitiveBatch(identity) rect over label_banner_bg (colour 0, 0, 0, sprite alpha) and the
+ui_banner menu; the ToolbarSimpleBanner menu (ui_banner2). The banner shows game_ui_finalwave when the last wave
+starts (Simulator::NewWave) and game_ui_shorttime when SpawnSystem::GetTotalTimeLeft rounds to 20
+(Toolbar::SetTimeLeft: n = int(ceil(t) + 0.5), Toolbar+0xf0 the last shown); the simple banner counts n while
+t <= 10. The port draws both in their resting states (before the first Show: ui_banner idle; after: the outro's
+last frame, alpha 0); the intro and outro in between are not animated yet.
+
+Measured (`tools/port_draws.sh level0 300,1500,5000,8400,9573,10400 -v`), whole draw lists:
+
+| frame | oracle ops | port ops | lined up | result |
+|---|---|---|---|---|
+| 300 | 160 | 160 | 160 | **EQUAL** |
+| 1500 | 246 | 246 | 246 | 1 quad 1.35 off: the trail menu's arrow clip, 3 frames ahead |
+| 5000 | 268 | 268 | 268 | 1 quad: the tutorial close button's pulse (scale 0.944 vs 0.922) |
+| 8400 | 280 | 280 | 280 | the same button (0.57) |
+| 9573 | 278 | 278 | 278 | the same button (0.05) |
+| 10400 | 248 | 248 | 248 | the same button (2.57) |
+
+Before this work (2026-12-18 morning, full mode): 300 160 vs 119 ops, 1500 246/202, 5000 268/217, 10400
+248/172, none equal. The two remaining quads are sprite clocks of menu items: the original's menus run their
+sprite trees in AbstractMenu::Update (paused while a menu is hidden), the port times these two clips with
+stand-ins (the arrow from the trail menu's creation, the close button while the panel is up). Side by side
+(oracle left, Godot window right): `build/shots/level0_{300,1500,5000,8400,9573,10400}_side.png`.
+
+Not matching yet: the won screen (frames 10480 on: the dark prect, menu "Warmup" and GameWonMenu) - not drawn by
+the port; the banners' intro / outro animations; the red damage flash (Toolbar +0x100, ShadedQuad). Blend flag 4's
+meaning (the painters ignore it).
 
 ## Not ported yet
 
-Drawing details listed above (floaters, health bars, masks), obstacle pushes in ActiveTrailInput (level 0's only polygon is the world rim; a warning is printed if reached),
+Drawing details listed above (menu sprite clocks, banner animations, the won screen), obstacle pushes in ActiveTrailInput (level 0's only polygon is the world rim; a warning is printed if reached),
 the pause button and the other menus; the spitter and its projectiles; the
 remaining bug machines; healing resources, milk larvae, upgrades, DisbandGroup; the won and lost menus
 (the simulation side of both is ported: the freeze after the hive's destruction, the wavesDone freeze).
