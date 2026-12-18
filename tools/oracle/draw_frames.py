@@ -29,6 +29,14 @@ constructions, Menus calls and taps go to build/oracle/draws/boot_log.jsonl.
     .venv/Scripts/python.exe -B tools/oracle/draw_frames.py boot 60,300,330,420,560,700
 
 --every runs System::Draw on every frame (slower) to check that drawing does not change what is drawn later.
+
+Level mode options: --name NAME writes NAME_<frame>.json (and NAME_log.jsonl) instead of <level>_...; --taps F:item,...
+taps the named menu item (ButtonMenuItem polygon centre, from the items that took input on the frame before: ui_top's
+button_pause, a menu's button_continue...) Began before frame F's update, Ended before F + 2's; the taps go to
+build/oracle/NAME.taps.jsonl in the recordings' touch format so the port replays the same touches. Without a
+build/oracle/<level>.play.jsonl the level runs with no other input.
+
+    .venv/Scripts/python.exe -B tools/oracle/draw_frames.py level11 300,320,400 --name level11_pause --taps 300:button_pause
 """
 import json, struct, sys, time
 from pathlib import Path
@@ -39,6 +47,10 @@ from unicorn import UC_HOOK_CODE
 level = sys.argv[1]
 want = sorted(int(x) for x in sys.argv[2].split(","))
 every = "--every" in sys.argv
+def opt(k, d=None):
+    return sys.argv[sys.argv.index(k) + 1] if k in sys.argv else d
+NAME = opt("--name", level)
+LEVEL_TAPS = {int(a): b for a, b in (x.split(":") for x in opt("--taps", "").split(",") if x)}
 BOOT = level == "boot"
 # boot frame -> menu item to tap (Play on the main menu, territory 0 on the campaign map, level 0 on its map)
 BOOT_TAPS = {400: "button_play", 520: "button_minimap0", 640: "button_level0"}
@@ -52,7 +64,8 @@ if BOOT:
     body = struct.pack("<II", 0x14, 1) + setting("RatingCounter", -1.0)
     (godot.USER / ".anthill.settings").write_bytes(struct.pack("<I", len(body)) + body)
 else:
-    rec = [json.loads(l) for l in open(emu.ROOT / f"build/oracle/{level}.play.jsonl")]
+    pf = emu.ROOT / f"build/oracle/{level}.play.jsonl"
+    rec = [json.loads(l) for l in open(pf)] if pf.exists() and NAME == level else []
     for r in rec:
         if "touch" in r: touches.setdefault(r["frame"], []).append((r["touch"], [tuple(p) for p in r["points"]]))
 
@@ -194,6 +207,11 @@ while f <= last:
             if name not in items: raise RuntimeError(f"boot frame {f}: no {name} in {sorted(items)}")
             x, y, vis = items[name]; touches[f] = [("Began", [(x, y)])]; touches[f + 2] = [("Ended", [(x, y)])]
             log.append(["tap", f, name, x, y])
+    elif f in LEVEL_TAPS:
+        items = g.menu_items(); name = LEVEL_TAPS[f]
+        if name not in items: raise RuntimeError(f"frame {f}: no {name} in {sorted(items)}")
+        x, y, vis = items[name]; touches.setdefault(f, []).append(("Began", [(x, y)])); touches.setdefault(f + 2, []).append(("Ended", [(x, y)]))
+        log.append(["tap", f, name, x, y])
     for kind, pts in touches.get(f, []): g.touch(kind, *pts)
     g.step()
     floaters()
@@ -206,11 +224,15 @@ while f <= last:
             cam = E.r32(g.world + 0x5c) if g.world else 0
             info = {"level": level, "frame": f, "boot": g.frame, "screen": [480, 320], "pixels": list(g.G.screen), "camera": fl(cam, 32) if cam else [],
                     "statics": {str(k): v for k, v in static.items()}, "ops": ops}
-            p = out / f"{level}_{f}.json"; p.write_text(json.dumps(info, separators=(",", ":")))
+            p = out / f"{NAME}_{f}.json"; p.write_text(json.dumps(info, separators=(",", ":")))
             print(f"frame {f}: {sum(o[0] == 'quad' for o in ops)} quads, {len(ops)} ops -> {p} ({time.time() - t0:.0f} s)", flush=True)
         on[0] = False
     f += 1
 # boot: the log of a run that stops before the last tap would lose the later taps the port's test replays
-log_name = f"{level}_log.jsonl" if not BOOT or max(want) > max(BOOT_TAPS) + 3 else f"{level}_log_partial.jsonl"
+if LEVEL_TAPS:
+    with open(emu.ROOT / f"build/oracle/{NAME}.taps.jsonl", "w") as fh:
+        for fr in sorted(touches):
+            for kind, pts in touches[fr]: fh.write(json.dumps({"frame": fr, "touch": kind, "points": [list(p) for p in pts]}) + "\n")
+log_name = f"{NAME}_log.jsonl" if not BOOT or max(want) > max(BOOT_TAPS) + 3 else f"{level}_log_partial.jsonl"
 with open(out / log_name, "w") as fh:
     for r in log: fh.write(json.dumps(r) + "\n")
