@@ -114,6 +114,9 @@ func _timers(c: Dictionary, dt: float) -> void:
 		c.cool68 = maxf(F32.sub(c.cool68, dt), 0.0)
 	if c.cool70 > 0.0:
 		c.cool70 = maxf(F32.sub(c.cool70, dt), 0.0)
+	# a gatherer (def+8 = 1) re-arms its statebeat at 0.25 s whenever it has run out
+	if int(c.cd.owner) == 1 and c.statebeat == 0.0:
+		c.statebeat = 0.25
 
 
 # --- the behaviour machines ---------------------------------------------------------------------------------
@@ -136,11 +139,14 @@ func _input(c: Dictionary, ev: String) -> void:
 		"HiveHunter":
 			# oracle: a fire beetle hit by a soldier while in MoveTarget goes hasAttacker -> FindAttacker ->
 			# foundAttacker -> Attack (row 4488, creep 148)
-			if ev == "hasAttacker" and s != "FindAttacker" and s != "Attack":  # (oracle row 4818: stays in Attack)
+			# The outer machine's Attack (reached by foundAttacker) ignores hasAttacker (row 4818, creep 158);
+			# the hive-hunting part's states, its own Attack included, answer it (row 5093, creep 168).
+			if ev == "hasAttacker" and s != "FindAttacker" and not (s == "Attack" and c.get("outer_attack", false)):
 				c.state = "FindAttacker"
 			elif s == "FindAttacker":
 				if ev == "foundAttacker":
 					c.state = "Attack"
+					c.outer_attack = true
 				elif ev == "notFoundAttacker":
 					c.state = "FindClosestHive"
 			elif s == "FindClosestHive":
@@ -168,7 +174,9 @@ func _input(c: Dictionary, ev: String) -> void:
 					"turnLeft": c.state = "TurnLeft"
 					"turnRight": c.state = "TurnRight"
 					"movebeat": c.state = "WobblyDirector"
-					"atTarget": c.state = "Attack"
+					"atTarget":
+						c.state = "Attack"
+						c.outer_attack = false
 					"targetLost": c.state = "FindClosestHive"
 			elif s == "Attack" and ev == "targetLost":
 				c.state = "FindClosestHive"
@@ -196,11 +204,21 @@ func _input(c: Dictionary, ev: String) -> void:
 func _input_ant(c: Dictionary, ev: String) -> void:
 	match c.state:
 		"FollowPath":
-			if ev == "heartbeat":
+			if ev == "statebeat" and c.machine == "Worker":
+				c.state = "FindEnemyToFleeFrom"
+			elif ev == "heartbeat":
 				if c.machine == "Worker":
 					c.state = "FindResource"
 				elif c.machine in ["Soldier", "Spitter"]:
 					c.state = "FindPreferredEnemy"  # the SearchAndDestroy sub-machine
+		"FindEnemyToFleeFrom":
+			if ev == "foundEnemy":
+				c.state = "Flee"
+			elif ev == "notFoundEnemy":
+				c.state = "FollowPath"
+		"Flee":
+			if ev == "doneFleeing":
+				c.state = "FollowPath"
 		"FindPreferredEnemy":
 			if ev == "foundEnemy":
 				c.state = "Attack"
@@ -239,6 +257,8 @@ func _run(c: Dictionary, dt: float) -> void:
 			"Attack": r = _attack(c, dt)
 			"FollowPath": r = _follow_path(c, dt)
 			"FindAttacker": r = _find_attacker(c)
+			"FindEnemyToFleeFrom": r = _find_enemy_to_flee_from(c)
+			"Flee": r = _flee(c)
 			"FindPreferredEnemy": r = _find_preferred_enemy(c)
 			"GatherResource": r = _gather_resource(c, dt)
 			"SubGatherResource": r = _sub_gather_resource(c)
@@ -314,6 +334,43 @@ func _find_resource(c: Dictionary, ant := false) -> int:
 		c.cool6c = 0.0  # SetAttackTarget
 		c.has_wp = false
 		_input(c, "foundResource")
+	return 1
+
+
+## CreepSimulator::FindEnemyToFleeFrom -> Simulator::FindCreepToFleeFrom: a worker turns home from any
+## living enemy creep within its EnemySearchRadius (with "worker_upgrade2" only from those with def+0x10:
+## upgrades are not ported). First in the cell system's order.
+func _find_enemy_to_flee_from(c: Dictionary) -> int:
+	var R: float = c.cd.search_radius
+	var mask := int(c.cd.target_mask)
+	var cands: Array = []
+	for o in sim.creeps:
+		if o == c or o.fresh or not o.get("alive", true) or o.get("zombie", false) or (int(o.cd.group) & mask) == 0:
+			continue
+		var dx := F32.sub(o.pos.x, c.pos.x)
+		var dy := F32.sub(o.pos.y, c.pos.y)
+		var rr := F32.add(R, o.radius)
+		if F32.add(F32.mul(dx, dx), F32.mul(dy, dy)) < F32.mul(rr, rr):
+			cands.append(o)
+	if cands.is_empty():
+		_input(c, "notFoundEnemy")
+		return 1
+	cands.sort_custom(func(a, b): return [a.cell.y, a.cell.x, a.cell_seq] < [b.cell.y, b.cell.x, b.cell_seq])
+	c.target = cands[0].id
+	c.cool6c = 0.0
+	_input(c, "foundEnemy")
+	return 1
+
+
+## CreepSimulator::Flee: onto the way home (SkipPath), once.
+func _flee(c: Dictionary) -> int:
+	if not c.resume_skip:
+		var t := sim.trail_sim.get_trail(c.trail)
+		if not t.is_empty():
+			_skip_path(c, t)
+		c.has_wp = false
+		c.resume_skip = true
+	_input(c, "doneFleeing")
 	return 1
 
 
@@ -801,7 +858,7 @@ func _find_creep_pushing_creep(me: Dictionary) -> Vector2:
 	var pmass := 0.0
 	for o in sim.creeps:
 		# not by an ant in a group, nor between two creeps both out on a trail (+0x90)
-		if o == me or o.in_group or (o.on_path and me.on_path):
+		if o == me or o.in_group or (o.on_path and me.on_path) or o.get("zombie", false):
 			continue
 		var ox: float = o.pos.x
 		var oy: float = o.pos.y
