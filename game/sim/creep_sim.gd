@@ -170,9 +170,12 @@ func _input_inner(c: Dictionary, ev: String) -> void:
 						c.outer_attack = true
 					elif ev == "notFoundEnemy":
 						c.state = c.get("before_find_enemy", "FindClosestHive")
+						if c.state == "Attack":
+							c.outer_attack = false  # back to the hive-hunting part's own attack
 					return
-				# (not from Attack: termite 738 attacking the hive ignores heartbeats, row 8021)
-				if ev == "heartbeat" and s != "FindAttacker" and s != "Attack":
+				# (not from the outer Attack: termite 738 attacking termite 740 ignores heartbeats, row 8021; the
+				# hive-hunting part's Attack on the hive takes them, row 9333)
+				if ev == "heartbeat" and s != "FindAttacker" and not (s == "Attack" and c.get("outer_attack", false)):
 					c.before_find_enemy = s
 					c.state = "FindPreferredEnemy"
 					return
