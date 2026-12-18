@@ -43,8 +43,8 @@ was recorded, and the evidence for behaviour falls back to the original code run
 and code reading (level C), as the owner's rule says. No other emulator was tried and nothing was
 downloaded. ADB access and remote ADB access are still "0" in bluestacks.conf, and that file still matches
 the 9 Heroes backup byte for byte. BlueStacks booted Android once, which may have written to its own
-disk image (Data.vhdx) even though no app was installed; the backup itself was not touched. The
-BlueStacks window had to be left open: the owner needs to close it.
+disk image (Data.vhdx) even though no app was installed; the backup itself was not touched. A
+close request was sent to its window; by the end of the session no BlueStacks process was running.
 
 
 ### Converted data stays out of git (2026-12-18)
