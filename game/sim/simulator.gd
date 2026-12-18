@@ -61,6 +61,9 @@ var disabled_types: Dictionary = {}  # the kinds whose Start<Kind>s count is bel
 ## The tutorial step the level is in ("" without a tutorial), fed by the tutorial system or the replay.
 ## Simulator-level events of the current update, for the replay logs (same names as the oracle's log).
 var events: Array = []
+## Toolbar::ShowHiveWarning calls of this update (HitTarget on the hive: the damage as a share of the hive's maximum
+## health); the Visualizer's toolbar takes them (its red flash) and empties the list.
+var hive_warnings: Array = []
 ## The camera (GameWorld's), for the input: World::ToWorldPosition / ToScreenPosition and the edge scroll.
 var camera: GameCamera = null
 ## Simulator+0xac: the interfaces that take the input before the trail simulator (the trail menu, the
@@ -544,6 +547,7 @@ func hit_target(attacker: Dictionary, t: Dictionary, damage: float) -> void:
 		var v := F32.mla(1.25, ratio, 3.75)
 		if camera_shake < v:
 			camera_shake = v
+		hive_warnings.append(F32.mul(damage, f))  # Toolbar::ShowHiveWarning(hp share, damage share)
 	attacker.seeking = true  # +0x7c
 
 

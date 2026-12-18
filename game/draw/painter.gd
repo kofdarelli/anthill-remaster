@@ -7,6 +7,7 @@
 ##   quad   [batch, tex, colour, rect, origin, flags, model, view2]: view2 already holds the content scale 2, or is
 ##          the air group's perspective matrix (view2[11] = -1)
 ##   pbegin [blend, view] / prect [rect, colour]: PrimitiveBatch rects (health bars, the tutorial and banner masks)
+##   shaded [blend, 4 points, 4 colours, matrix]: ShadedQuad (the toolbar's red damage flash)
 ## Colours are premultiplied Color4B (r | g << 8 | b << 16 | a << 24). Source rects are content units (sheet px / 2).
 class_name Painter
 extends Node2D
@@ -99,6 +100,19 @@ func _draw() -> void:
 					var r: Array = o[1]
 					draw_set_transform_matrix(to_px * pview)
 					draw_rect(Rect2(r[0], r[1], r[2], r[3]), m)
+			"shaded":
+				# ShadedQuad::Draw: triangles (v0, v2, v1), (v1, v2, v3), a colour per point (r, g, b, a bytes), plain
+				# alpha blending (the damage flash)
+				var q: Array = o[2]
+				var v := []
+				var c := []
+				for i in 4:
+					v.append(Vector2(q[2 * i], q[2 * i + 1]))
+					var n := int(o[3][i])
+					c.append(Color8(n & 255, (n >> 8) & 255, (n >> 16) & 255, (n >> 24) & 255))
+				draw_set_transform_matrix(to_px * xf(o[4]))
+				draw_polygon(PackedVector2Array([v[0], v[2], v[1]]), PackedColorArray([c[0], c[2], c[1]]))
+				draw_polygon(PackedVector2Array([v[1], v[2], v[3]]), PackedColorArray([c[1], c[2], c[3]]))
 			"static":
 				for e in list.statics.get(str(o[1]), []):
 					_quad(to_px * layer_view(o[3], float(e[7])) * xf(e[2]), e[1], e[3], e[5], int(e[4]))

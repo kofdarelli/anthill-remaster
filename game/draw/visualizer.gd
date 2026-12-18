@@ -72,6 +72,11 @@ const LOST_MENU_UPDATES := 2  # updates after the hive's destruction before the 
 var won_data := {}  # GameWonMenu::MenuData for the won screen (Campaign.won_data unless the game sets it)
 var best_score := 0  # the level's best score before this game (SessionSystem::GetScore; the stars earned before)
 var _ui_dt := 0.0  # UserInterface::Update's time: 0 once a World menu (+0xa4) runs
+## Globals::GetNormalizedScreenArea (x, y, w + ScreenTranslationX / ScreenScaleX, h) for the damage flash (oracle,
+## level 11 frame 2453: from (-1, -1) to (479.99997, 321))
+const FLASH_AREA := Rect2(-1.0, -1.0, 480.9999694824219, 322.0)
+var _bar_share := 0.0  # the wave bar's share drawn last frame (its colour follows it)
+var _hive_flash := 0.0  # Toolbar+0x100: the red damage flash's strength, counting down in seconds
 var _ui_top_age := 0  # ui_top's clip place (frames)
 var fade_state := 0  # 0 none, 2 fading out (System::StartTransition), 1 fading in
 var fade_t := 0.0
@@ -578,6 +583,7 @@ func build(world: GameWorld, level: LevelData, at_frame: int) -> Dictionary:
 	_quads(q, screen2)
 	_begin(IDENTITY, "Toolbar::Draw")
 	_banners(sim, screen2)
+	_damage_flash()
 	# World::Update makes the won screen when the simulation has won (an update ran with all waves done, Simulator+0x100;
 	# level 0: frame 10477): its intro starts at once
 	# (StartAnimation's zero update) and the System's menu update runs it once more with a zero time
@@ -709,6 +715,16 @@ func _toolbar(sim: Simulator, view2: Array, hidden := false) -> void:
 			elif not show:
 				n.set_visible_tree(false)
 	_ui.update(_ui_dt)
+	# Toolbar::Update counts the flash down by the frame's time; Toolbar::ShowHiveWarning (0x381bf4, from
+	# Simulator::HitTarget on the hive, damage share d) sets it to 0.7 min(10 max(d, 0.025), 1) when that is more.
+	# The frame of the hit draws it whole (oracle, level 11 with no input: 0.175 at 2453, 0.175 - 1/60 at 2454)
+	if _hive_flash > 0.0:
+		_hive_flash = F32.sub(_hive_flash, _ui_dt)
+	for d in sim.hive_warnings:
+		var v := F32.mul(minf(maxf(F32.mul(maxf(float(d), 0.02500000037252903), 10.0), 0.0), 1.0), 0.699999988079071)
+		if _hive_flash < v:
+			_hive_flash = v
+	sim.hive_warnings.clear()
 	if not hidden and _ui.anim == GameMenu.NONE:
 		_ui.start_animation(GameMenu.INTRO)
 	var out := []
@@ -726,8 +742,12 @@ func _toolbar(sim: Simulator, view2: Array, hidden := false) -> void:
 	# towards orange: v = 0.5 + 0.5 sin(10 t), colour (v + (1 - v) 0.63, v / 4, 0). t is the time since the game
 	# started (UpdateInfo+4: the frames' steps summed in float32, which drifts from frame / 60: oracle, level 11
 	# frames 4530 and 4550); the port counts from the level's start plus BOOT_FRAMES.
+	# The colour is set in Toolbar::Update from the bar's progress, which the simulation's update then moves on: it
+	# follows the previous frame's share (oracle, level 11 frame 2454: a new wave's empty bar still pulses)
 	var bar_col := Color(0.63, 0.0, 0.0, 1.0)
-	if share > 0.85:
+	var prev_share := _bar_share
+	_bar_share = share
+	if prev_share > 0.85:
 		# all in float32 (sinf): level 0 frame 10600 and level 11 frames 4530, 4550 need both this and the summed time
 		var v := F32.add(0.5, F32.mul(0.5, F32.r(sin(F32.mul(10.0, _game_time(frame + boot_frames))))))
 		bar_col = Color(v + (1.0 - v) * 0.63, v * 0.25, 0.0, 1.0)
@@ -752,6 +772,35 @@ func _toolbar(sim: Simulator, view2: Array, hidden := false) -> void:
 	_ui_label("label_resources", small, _text.get("game_ui_resources", "Food:"), 3, view2)
 	_ui_label("label_wave", bold, "%d/%d" % [mini(sim.spawns.wave_index + 1, n_waves), n_waves], 7, view2)
 	_ui_label("label_wave_text", small, _text.get("game_ui_wave", "wave"), 3, view2)
+
+
+## Toolbar::Draw's end (0x384f04): while the flash is on (t = Toolbar+0x100 > 0), a red frame around the screen
+## that fades towards its middle: four ShadedQuads (identity matrix), each from a screen edge (colour
+## (255, 0, 0, 255) x a, a = Interpolate(t / 0.7, 2) x 0.6, bytes truncated) to an inner edge (colour 0) set in by
+## clamp((t + 0.5) / 0.7, 0, 1) x 0.1875 x the screen width; over the normalised screen area (x, y, w, h).
+func _damage_flash() -> void:
+	if _hive_flash <= 0.0:
+		return
+	var t := _hive_flash
+	var k := F32.mul(t, 1.4285714626312256)
+	var a := F32.mul(F32.add(F32.sub(F32.mul(k, F32.sub(1.0, k)), F32.sub(1.0, k)), 1.0), 0.6000000238418579)
+	var w := minf(maxf(F32.mul(F32.add(t, 0.5), 1.4285714626312256), 0.0), 1.0)
+	var c := int(F32.mul(a, 255.0)) if a > 0.0 else 0
+	var col := c | (c << 24)  # Color4B (r, 0, 0, a): little-endian 0xAABBGGRR
+	var x := FLASH_AREA.position.x
+	var y := FLASH_AREA.position.y
+	var sw := FLASH_AREA.size.x
+	var sh := FLASH_AREA.size.y
+	var d := F32.mul(F32.mul(w, -0.1875), sw)
+	var ix0 := F32.sub(x, d)
+	var iy0 := F32.sub(y, d)
+	var iy1 := F32.add(F32.add(F32.add(iy0, d), d), sh)
+	var ix1 := F32.add(F32.add(F32.add(ix0, d), d), sw)
+	var cols := [col, col, 0, 0]
+	ops.append(["shaded", 1, [x, F32.add(y, sh), x, y, ix0, iy1, ix0, iy0], cols, IDENTITY])
+	ops.append(["shaded", 1, [x, y, F32.add(x, sw), y, ix0, iy0, ix1, iy0], cols, IDENTITY])
+	ops.append(["shaded", 1, [F32.add(x, sw), y, F32.add(x, sw), F32.add(y, sh), ix1, iy0, ix1, iy1], cols, IDENTITY])
+	ops.append(["shaded", 1, [F32.add(x, sw), F32.add(y, sh), x, F32.add(y, sh), ix1, iy1, ix0, iy1], cols, IDENTITY])
 
 
 func _ui_label(item: String, font: BmFont, text: String, align: int, view2: Array) -> void:
