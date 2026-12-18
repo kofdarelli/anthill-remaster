@@ -31,6 +31,8 @@ var standalone := false  # started on a level by its args: no menus around it
 
 
 func _ready() -> void:
+	if save != null:
+		return  # already readied (tests/chain.gd calls _ready before the tree's first frame)
 	var args := OS.get_cmdline_user_args()
 	save = SaveData.load_from("user://progress.json")
 	add_child(painter)
