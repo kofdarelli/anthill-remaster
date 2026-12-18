@@ -37,7 +37,19 @@ func _filter() -> void:
 	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS if Atlas.hd else CanvasItem.TEXTURE_FILTER_PARENT_NODE
 
 
+## F2 / F3 here unless the game's PC keys have them (main.gd sets false: they are bindings there).
+var keys := true
+
+
+## The textures' filter again (HD switched).
+func refilter() -> void:
+	_filter()
+	queue_redraw()
+
+
 func _unhandled_key_input(e: InputEvent) -> void:
+	if not keys:
+		return
 	var k := e as InputEventKey
 	if k != null and k.pressed and not k.echo and k.keycode == KEY_F2:
 		Atlas.set_hd(not Atlas.hd)

@@ -116,7 +116,19 @@ func score_final() -> bool:
 ## ButtonMenuItem::UpdateAnimation: "disabled", "active" while pressed, else "idle".
 func _button_anim(b: String) -> void:
 	var st: Dictionary = buttons[b]
-	menu.goto_and_stop(b, "disabled" if st.disabled else ("active" if st.pressed else "idle"))
+	menu.goto_and_stop(b, "disabled" if st.disabled else ("active" if st.pressed or b == focus else "idle"))
+
+
+## PC play (MenuNav): the button the keyboard points at, in its "active" look; "" for none.
+var focus := ""
+
+
+func set_focus(b: String) -> void:
+	var old := focus
+	focus = b
+	for x in [old, b]:
+		if buttons.has(x):
+			_button_anim(x)
 
 
 func update(dt: float) -> void:

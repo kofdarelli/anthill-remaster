@@ -6,6 +6,9 @@
 ## Visualizer turns their state into a draw list each frame and the Painter draws it.
 ## Mouse: the left button is the finger (Began / Moved / Ended at the pointer, in the 480 x 320 screen units the
 ## original's touches use); the wheel zooms about the pointer, as a pinch would (a desktop addition).
+## PC play (Pc.on): the keyboard, the right and middle buttons, Shift+wheel, the touchpad's gestures and edge scrolling
+## (PcGame in a level, MenuNav and OptionsScreen in the menus), the settings (window, HD, widescreen) applied, the game
+## paused when the window loses focus. Under `-s` scripts Pc is off and none of it runs.
 ## Optional user args: -- <level> [replay] (a level on its own, no menus) [shot frames, comma separated] [shot dir]: "replay" feeds the recorded
 ## touches (build/oracle/<level>.play.jsonl) instead of the mouse; at each shot frame the window's picture is saved
 ## as <shot dir>/<level>_<frame>_window.png, and after the last one the game quits.
@@ -29,6 +32,29 @@ var flow: GameFlow = null  # the menus (state != 4: no level running)
 var menus: LevelMenus = null
 var level_name := ""
 var standalone := false  # started on a level by its args: no menus around it
+var pcg: PcGame = null  # PC play's input in a level
+var _drag := {}  # the right / middle button held: {"button", "pos" (screen units), "moved"}
+var _ticks := 0  # updates so far (a key's tap counts its release in them)
+var _tap_end: Array = []  # a key's tap on a menu button: [physics frame of its release, point]
+
+
+func _init() -> void:
+	if Pc.on:
+		Pc.ensure()
+		pcg = PcGame.new(self)
+		# the settings decide HD and widescreen unless the environment does (ANTHILL_HD / ANTHILL_WIDE)
+		if OS.get_environment("ANTHILL_HD") == "":
+			Atlas.set_hd(bool(Pc.get_s("hd")))
+		if OS.get_environment("ANTHILL_WIDE") == "":
+			Wide.on = bool(Pc.get_s("wide"))
+		Pc.listeners.append(_pc_changed)
+
+
+func _enter_tree() -> void:
+	if Pc.on:
+		Pc.apply_window(get_window())
+		Wide.apply(get_window())
+		Pc.apply_audio()
 
 
 func _ready() -> void:
@@ -38,6 +64,8 @@ func _ready() -> void:
 	save = SaveData.load_from("user://progress.json")
 	add_child(painter)
 	Engine.physics_ticks_per_second = 60
+	if pcg != null:
+		painter.keys = false  # F2 / F3 are bindings here
 	if args.is_empty() or args[0] == "boot":
 		flow = GameFlow.new(save)
 		flow.on_start_level = _start_level
@@ -66,6 +94,11 @@ func _load_level(name: String) -> void:
 	vis = run.vis
 	menus = run.menus
 	frame = 0
+	if pcg != null:
+		vis.pc_toolbar_extra = pcg.draw_toolbar_hints
+		vis.pc_interfaces_extra = pcg.draw_popup_hints
+		pcg.release_wait = {}
+		pcg.press = {}
 	vis.best_score = save.best_score(level_name)
 	if standalone:
 		return
@@ -115,6 +148,8 @@ func _fade_then(then: Callable) -> void:
 
 ## A window point -> the original's 480 x 320 screen units (widescreen: the picture is centred in a wider viewport).
 func _screen(p: Vector2) -> Vector2:
+	if not is_inside_tree():
+		return p  # tests/chain.gd before the tree's first frame: its points are screen units already
 	return Wide.to_screen(p, get_viewport().get_visible_rect().size)
 
 
@@ -126,6 +161,8 @@ func _hud(kind: String, pts: Array) -> Array:
 
 
 func _unhandled_input(e: InputEvent) -> void:
+	if pcg != null and _pc_input(e):
+		return
 	if e is InputEventMouseButton:
 		var mb := e as InputEventMouseButton
 		if mb.button_index == MOUSE_BUTTON_LEFT:
@@ -141,6 +178,8 @@ func _unhandled_input(e: InputEvent) -> void:
 ## The wheel: a pinch of one step about the pointer (GameWorld's pinch path: zoom from the base, then the
 ## translation corrected so the point under the pointer stays).
 func _zoom_at(p: Vector2, ratio: float) -> void:
+	if sim == null or vis.world_menu != null or vis.won != null:
+		return  # the menus (and a World menu) have no camera to zoom
 	var tut: Tutorial = sim.tutorial
 	if tut.has_flag("FreezeAllInput") or tut.has_flag("FreezeZoom") or world.camera.mode != 2:
 		return
@@ -154,9 +193,13 @@ func _zoom_at(p: Vector2, ratio: float) -> void:
 
 
 func _physics_process(_dt: float) -> void:
+	_ticks += 1
 	if sim == null:
 		_menus_process()
 		return
+	_key_tap_release()
+	if pcg != null:
+		pcg.pre_step()
 	# one touch event of each kind per update at most, in order, as the recordings feed them
 	var moved: Variant = null
 	for t in pending:
@@ -166,7 +209,8 @@ func _physics_process(_dt: float) -> void:
 			if moved != null:
 				world.touch("Moved", _hud("Moved", moved[1]))
 				moved = null
-			world.touch(t[0], _hud(t[0], t[1]))
+			# a key's tap is already where the button is: no widescreen move
+			world.touch(t[0], t[1] if t.size() > 2 else _hud(t[0], t[1]))
 	if moved != null:
 		world.touch("Moved", _hud("Moved", moved[1]))
 	pending.clear()
@@ -198,6 +242,7 @@ func _save_shot(f: int) -> void:
 
 ## The menus (GameFlow) while no level runs: the mouse's touches go to its input, its step gives the draw list.
 func _menus_process() -> void:
+	_key_tap_release()
 	for t in pending:
 		flow.touch(t[0], t[1])
 	pending.clear()
@@ -205,3 +250,236 @@ func _menus_process() -> void:
 	if sim == null:
 		painter.list = list
 		painter.queue_redraw()
+
+
+# ---- PC play -------------------------------------------------------------------------------------------------
+
+## A setting changed (the options menu, F2 / F3 / F11): the window, the art, the stretch follow it.
+func _pc_changed(k: String) -> void:
+	match k:
+		"hd":
+			Atlas.set_hd(bool(Pc.get_s("hd")))
+			painter.refilter()
+		"wide":
+			if is_inside_tree():
+				Wide.set_on(bool(Pc.get_s("wide")), get_window())
+		"window_mode", "window_size", "vsync", "fps_cap", "monitor":
+			if is_inside_tree():
+				Pc.apply_window(get_window())
+		"music", "sound":
+			Pc.apply_audio()
+	painter.queue_redraw()
+
+
+## The window lost focus: a level pauses (World::DoPause, as the pause button does).
+func _notification(what: int) -> void:
+	if pcg == null:
+		return
+	match what:
+		NOTIFICATION_APPLICATION_FOCUS_OUT:
+			if sim != null:
+				pcg.actions.append("pause")
+		NOTIFICATION_WM_MOUSE_EXIT:
+			pcg.mouse_in = false
+		NOTIFICATION_WM_MOUSE_ENTER:
+			pcg.mouse_in = true
+
+
+## The menus a key works on now: a World menu or the won screen in a level, else the menus' current screen (the
+## options menu's Reset box first). Empty while a menu moves or the screen fades.
+func _key_menus() -> Array:
+	if sim != null:
+		return [vis.world_menu, vis.won].filter(func(m): return m != null)
+	if flow == null or flow.state != 1 or flow.current == null or flow.next_menu != null or flow.fade_state != 0:
+		return []
+	return [flow.current]
+
+
+## A key's tap on a menu button: a finger down on its centre now, up two updates later (a tap, as the mouse's).
+func _key_tap(p: Variant) -> void:
+	if p == null or not _tap_end.is_empty():
+		return
+	pending.append(["Began", [p], true])
+	_tap_end = [_ticks + 2, p]
+
+
+func _key_tap_release() -> void:
+	if not _tap_end.is_empty() and _ticks >= int(_tap_end[0]):
+		pending.append(["Ended", [_tap_end[1]], true])
+		_tap_end = []
+
+
+## PC play's input; true when it took the event.
+func _pc_input(e: InputEvent) -> bool:
+	if e is InputEventKey:
+		return _pc_key(e as InputEventKey)
+	if e is InputEventMouseMotion:
+		var mm := e as InputEventMouseMotion
+		var p := _screen(mm.position)
+		pcg.mouse_screen = p
+		pcg.mouse_in = true
+		if down:
+			pcg.left_move(p)
+		if not _drag.is_empty():
+			var d: Vector2 = p - _drag.pos
+			_drag.moved = float(_drag.moved) + d.length()
+			_drag.pos = p
+			if sim != null:
+				pcg.pan -= d  # the view follows the pointer, as under a finger
+			return true
+		return false
+	if e is InputEventMagnifyGesture:
+		var g := e as InputEventMagnifyGesture
+		if sim != null:
+			pcg.zooms.append([g.factor, _screen(g.position)])
+		return true
+	if e is InputEventPanGesture:
+		var pg := e as InputEventPanGesture
+		if sim != null:
+			pcg.pan += pg.delta * 8.0
+		elif flow != null and flow.options != null and flow.current == flow.options.screen:
+			flow.options.wheel(signi(int(signf(pg.delta.y))))
+		return true
+	if not e is InputEventMouseButton:
+		return false
+	var mb := e as InputEventMouseButton
+	var p := _screen(mb.position)
+	match mb.button_index:
+		MOUSE_BUTTON_LEFT:
+			if _options_capturing():
+				return true
+			if mb.pressed:
+				if not pcg.release_wait.is_empty():
+					pending.append(["Ended", [pcg.release_wait.pos]])
+					pcg.release_wait = {}
+				pcg.left_down(p)
+				return false  # the finger, as always
+			if pcg.left_up(p):
+				down = false
+				return true  # its release waits for the hold to select the trail under it
+			return false
+		MOUSE_BUTTON_RIGHT, MOUSE_BUTTON_MIDDLE:
+			if mb.pressed:
+				_drag = {"button": mb.button_index, "pos": p, "moved": 0.0}
+			elif not _drag.is_empty() and _drag.button == mb.button_index:
+				var click: bool = float(_drag.moved) <= 5.0
+				_drag = {}
+				if click and mb.button_index == MOUSE_BUTTON_RIGHT:
+					_right_click(p)
+			return true
+		MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN, MOUSE_BUTTON_WHEEL_LEFT, MOUSE_BUTTON_WHEEL_RIGHT:
+			if not mb.pressed:
+				return true
+			var up := mb.button_index == MOUSE_BUTTON_WHEEL_UP
+			var horiz := mb.button_index in [MOUSE_BUTTON_WHEEL_LEFT, MOUSE_BUTTON_WHEEL_RIGHT] or mb.shift_pressed
+			var f := mb.factor if mb.factor > 0.0 else 1.0
+			if sim != null:
+				if horiz:
+					var dx := -1.0 if mb.button_index in [MOUSE_BUTTON_WHEEL_LEFT, MOUSE_BUTTON_WHEEL_UP] else 1.0
+					pcg.pan += Vector2(dx * PcGame.WHEEL_PAN * f, 0.0)
+				elif mb.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+					var r := pow(PcGame.WHEEL_ZOOM, f)
+					pcg.zooms.append([r if up else 1.0 / r, p])
+				return true
+			# the menus: the Keys page scrolls; the best scores turn pages
+			var dir := -1 if up or mb.button_index == MOUSE_BUTTON_WHEEL_LEFT else 1
+			if flow != null and flow.options != null and flow.current == flow.options.screen:
+				flow.options.wheel(dir)
+			else:
+				_key_tap(MenuNav.page_point(_key_menus(), dir))
+			return true
+	return false
+
+
+func _options_capturing() -> bool:
+	return flow != null and flow.options != null and flow.current == flow.options.screen and not flow.options.capture.is_empty()
+
+
+## A right click: in a level the pop-up's cancel or a selected trail's deselection; in the menus Back (on the Keys
+## page over a key: that key cleared).
+func _right_click(p: Vector2) -> void:
+	if sim != null:
+		var menus_now := _key_menus()
+		if menus_now.is_empty():
+			pcg.actions.append("cancel")
+		return
+	if flow != null and flow.options != null and flow.current == flow.options.screen and flow.options.right_click(p):
+		return
+	_key_tap(MenuNav.back_point(_key_menus()))
+
+
+func _pc_key(k: InputEventKey) -> bool:
+	if not k.pressed:
+		return false
+	# the Keys page waiting for a key takes the next one, whatever it is
+	if not k.echo and _options_capturing():
+		return flow.options.key_event(k)
+	# the logos: any key ends them (Logos::Input, as a finger does)
+	if not k.echo and sim == null and flow != null and flow.state == 0:
+		flow._logos_end()
+		return true
+	var both := Pc.actions_of(k, "both")
+	if not k.echo:
+		for a in both:
+			match a:
+				"hd":
+					Pc.set_s("hd", not Atlas.hd)
+					return true
+				"wide":
+					Pc.set_s("wide", not Wide.on)
+					return true
+				"fullscreen":
+					Pc.set_s("window_mode", 1 if int(Pc.get_s("window_mode")) == 0 else 0)
+					return true
+	var menus_now := _key_menus()
+	if sim != null and menus_now.is_empty():
+		if k.echo:
+			return true
+		var acts := Pc.actions_of(k, "game") + both
+		for a in acts:
+			match a:
+				"unit1", "unit2", "unit3", "unit4", "delete_trail":
+					pcg.actions.append(a)
+				"pause":
+					pcg.actions.append("pause")
+				"back":
+					pcg.back()
+				"confirm":
+					pcg.actions.append("next")
+		return not acts.is_empty()
+	# a menu: its own keys first (the options menu), then the highlight
+	var acts := Pc.actions_of(k, "menu") + both
+	if sim != null and not k.echo and "pause" in Pc.actions_of(k, "game") and vis.world_menu != null \
+			and main_pause():
+		acts = ["back"]  # P again: Continue
+	for a in acts:
+		if k.echo and not a.begins_with("menu_"):
+			continue
+		for m in menus_now:
+			if m is MenuScreen and (m as MenuScreen).on_key.is_valid() and (m as MenuScreen).on_key.call(a):
+				return true
+		match a:
+			"menu_up":
+				MenuNav.move(menus_now, Vector2.UP)
+			"menu_down":
+				MenuNav.move(menus_now, Vector2.DOWN)
+			"menu_left":
+				MenuNav.move(menus_now, Vector2.LEFT)
+			"menu_right":
+				MenuNav.move(menus_now, Vector2.RIGHT)
+			"confirm":
+				_key_tap(MenuNav.activate_point(menus_now))
+			"back":
+				_key_tap(MenuNav.back_point(menus_now))
+			"page_up":
+				_key_tap(MenuNav.page_point(menus_now, -1))
+			"page_down":
+				_key_tap(MenuNav.page_point(menus_now, 1))
+			_:
+				continue
+		return true
+	return false
+
+
+func main_pause() -> bool:
+	return menus != null and menus.is_pause()

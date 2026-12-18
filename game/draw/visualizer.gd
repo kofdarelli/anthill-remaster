@@ -59,6 +59,10 @@ var _frame_time := 0.0  # the World's frame time (menus run on it; 0 while the l
 var _handle: SpriteClock = null  # the build trail's end marker (VisualBuildTrail+8)
 var _handle_id := 0
 var _text := {}
+## PC play (PcGame): drawing added after the toolbar's text fields (vis, sim, hidden) and after the interfaces (vis,
+## sim, view2, zoom): the key hints. Unset otherwise, so the draw lists stay the original's.
+var pc_toolbar_extra: Callable
+var pc_interfaces_extra: Callable
 ## The won screen (GameWonMenu, World+0xa4 once made) and the System's screen transition (System::UpdateTransition:
 ## the fade to black, 0.2375 s, before the next screen).
 var won: WonMenu = null
@@ -548,6 +552,8 @@ func build(world: GameWorld, level: LevelData, at_frame: int) -> Dictionary:
 		elif itf.kind == "delete":
 			SpriteDraw.flatten(ingame, "button_delete", 0, xf, Color.WHITE, _age(itf.id), q, {"@depth": true})
 	_quads(q, view2, 4)
+	if pc_interfaces_extra.is_valid():
+		pc_interfaces_extra.call(self, sim, view2, z)
 	for id in _itf_clocks.keys():
 		if not itf_seen.has(id):
 			_itf_clocks.erase(id)
@@ -569,7 +575,7 @@ func build(world: GameWorld, level: LevelData, at_frame: int) -> Dictionary:
 		tmenu.draw(q, {"label_popup_bg": false})
 		_quads(q, screen2)
 		_label_at(tmenu.item_box("label_popup_text"), BmFont.get_font("white_small"), String(_tut_last.get("text", "")), 7,
-			tmenu.item_color("label_popup_text"), screen2, _tut_count)
+			tmenu.item_color("label_popup_text"), screen2, _typed_count())
 	# UserInterface::Draw -> Toolbar::Draw: the toolbar menu and its text fields, the top-right menu (ui_top), the
 	# banner (ToolbarBanner: its black band and text) and the simple banner (the last ten seconds' countdown)
 	_begin(view, "UserInterface::Draw")
@@ -646,12 +652,26 @@ func _tutorial_update(tut: Tutorial) -> void:
 		var s := F32.sub(_vslide, F32.mul(_frame_time, 4.0))
 		_vslide = s if s >= 0.0 else 0.0
 	if tut.menu_shown and tut.steps.has(tut.step):
-		_tut_last = {"text": String(_text.get(tut.steps[tut.step].key, ""))}
+		var key := String(tut.steps[tut.step].key)
+		var orig := String(_text.get(key, ""))
+		_tut_last = {"text": Pc.text(key, orig), "len": orig.to_utf8_buffer().size()}
 	if tut.menu_shown and (_tut_menu.anim == GameMenu.NONE or _tut_menu.anim == GameMenu.OUTRO):
 		_tut_menu.start_animation(GameMenu.INTRO)
 	elif not tut.menu_shown and _tut_menu.anim == GameMenu.IDLE:
 		_tut_menu.exit()
 	_tut_prev = _tut_state(tut)
+
+
+## The message's characters to show: the tutorial's typed count; a PC text (Pc.text, another length than the
+## original the simulation types) is shown in step with it, whole once the original is typed out.
+func _typed_count() -> int:
+	var t := String(_tut_last.get("text", ""))
+	var n := int(_tut_last.get("len", 0))
+	if n <= 0 or t.to_utf8_buffer().size() == n:
+		return _tut_count
+	if _tut_count >= n:
+		return t.length()
+	return int(float(_tut_count) * t.length() / n)
 
 
 ## TutorialSystem::IsActive (0x301210): the menu runs (an animation started) and its outro is not over.
@@ -772,6 +792,8 @@ func _toolbar(sim: Simulator, view2: Array, hidden := false) -> void:
 	_ui_label("label_resources", small, _text.get("game_ui_resources", "Food:"), 3, view2)
 	_ui_label("label_wave", bold, "%d/%d" % [mini(sim.spawns.wave_index + 1, n_waves), n_waves], 7, view2)
 	_ui_label("label_wave_text", small, _text.get("game_ui_wave", "wave"), 3, view2)
+	if pc_toolbar_extra.is_valid():
+		pc_toolbar_extra.call(self, sim, hidden)
 
 
 ## Toolbar::Draw's end (0x384f04): while the flash is on (t = Toolbar+0x100 > 0), a red frame around the screen
