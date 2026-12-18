@@ -97,7 +97,7 @@ python -I tools/compare_play.py level0                                 # first d
 Godot --headless --audio-driver Dummy --path game -s res://tests/spline_check.gd   # splines vs oracle dumps
 ```
 
-Matches the oracle up to frame 7949 of 10680 (ids, positions, rotations, health, random state, food,
+Matches the oracle up to frame 8025 of 10680 (ids, positions, rotations, health, random state, food,
 score). Ported for it, each step checked on the frame where it first mattered:
 
 - Trails: Catmull-Rom `Spline2D` with its arc-length table, the CreepTrail side path (out 8 to the left,
@@ -107,7 +107,8 @@ score). Ported for it, each step checked on the frame where it first mattered:
 - Workers: FollowPath / SkipPath / ResumePath, FindResource (ResourceDefinition kinds as `Load` decides
   them), GatherResource (bite a pool, walk to a piece's place), AttachCreep and worker_groups carrying
   pieces along their outline (`data/bodies.json` `_outlines`), CarrySpeedMultiplier, ReturnAnt (food,
-  score, score floaters), the 0.25 s statebeat and fleeing (FindEnemyToFleeFrom, Flee).
+  score, score floaters), the 0.25 s statebeat and fleeing from any state (FindEnemyToFleeFrom, Flee,
+  then back to the interrupted state).
 - Soldiers: FindPreferredEnemy (FindPreferredTargetCreep with group masks and preferred types from
   `data/creep_defs.json`, candidates in the cell system's order: 256 x 256 cells, row, column, group bit,
   arrival in the cell), Attack. FindResource walks resources in the same cell order.
@@ -124,4 +125,4 @@ score). Ported for it, each step checked on the frame where it first mattered:
 The input layer (touches to camera, trail drawing, trail menu, toolbar, tutorial buttons) and the real
 TutorialSystem (the replay feeds their results as commands); the spitter and its projectiles; the
 remaining bug machines; healing resources, milk larvae, upgrades, DisbandGroup; waves won/lost and the
-level end. Level 0 from frame 7950 on (see the report of the current divergence in docs/PLAN.md).
+level end. Level 0 from frame 8026 on (see the report of the current divergence in docs/PLAN.md).

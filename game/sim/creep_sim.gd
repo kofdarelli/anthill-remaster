@@ -233,11 +233,16 @@ func _input(c: Dictionary, ev: String) -> void:
 ## GatherResource -subGatherResource-> SubGatherResource; notFoundResource and doneGatherResource /
 ## doneSubGatherResource lead back to FollowPath.
 func _input_ant(c: Dictionary, ev: String) -> void:
+	# Workers check for enemies on every statebeat, whatever they are doing, and go back to that state
+	# afterwards (oracle rows 7243 and 7950, workers 699 and 762: GatherResource -statebeat->
+	# FindEnemyToFleeFrom -notFoundEnemy / Flee -doneFleeing-> GatherResource).
+	if ev == "statebeat" and c.machine == "Worker" and not c.state in ["FindEnemyToFleeFrom", "Flee"]:
+		c.before_flee = c.state
+		c.state = "FindEnemyToFleeFrom"
+		return
 	match c.state:
 		"FollowPath":
-			if ev == "statebeat" and c.machine == "Worker":
-				c.state = "FindEnemyToFleeFrom"
-			elif ev == "heartbeat":
+			if ev == "heartbeat":
 				if c.machine == "Worker":
 					c.state = "FindResource"
 				elif c.machine in ["Soldier", "Spitter"]:
@@ -246,10 +251,10 @@ func _input_ant(c: Dictionary, ev: String) -> void:
 			if ev == "foundEnemy":
 				c.state = "Flee"
 			elif ev == "notFoundEnemy":
-				c.state = "FollowPath"
+				c.state = c.get("before_flee", "FollowPath")
 		"Flee":
 			if ev == "doneFleeing":
-				c.state = "FollowPath"
+				c.state = c.get("before_flee", "FollowPath")
 		"FindPreferredEnemy":
 			if ev == "foundEnemy":
 				c.state = "Attack"
@@ -265,7 +270,9 @@ func _input_ant(c: Dictionary, ev: String) -> void:
 				c.state = "FollowPath"
 		"GatherResource":
 			if ev == "doneGatherResource":
-				c.state = "FollowPath"
+				# FindResource first (oracle row 7950, worker 762: doneGatherResource FindResource
+				# notFoundResource FollowPath); a worker that carries or flees finds nothing there
+				c.state = "FindResource"
 			elif ev == "subGatherResource":
 				c.state = "SubGatherResource"
 		"SubGatherResource":
@@ -517,9 +524,9 @@ func _follow_path(c: Dictionary, dt: float) -> int:
 func _gather_resource(c: Dictionary, dt: float) -> int:
 	var r := _entity(c.target)
 	c.on_path = false
-	if r.is_empty():
-		return _done_gather(c)
-	if r.type == 2 and r.cat != 0:
+	if r.is_empty() or not r.has("kind"):
+		return _done_gather(c)  # (Simulator::GetResource finds no resource: e.g. the enemy it fled from)
+	if r.cat != 0:
 		var speed := _move_speed(c)
 		var g := _entity(r.get("group", 0))
 		var p: Vector2 = r.pos
