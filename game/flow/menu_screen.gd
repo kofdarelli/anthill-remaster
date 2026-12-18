@@ -20,6 +20,7 @@ var scene: SceneFile
 var menu: GameMenu
 var order: Array = []  # the LabelMenuItems in the menu's item order
 var labels := {}  # item -> [font, text, SetText alignment]
+var item_draws := {}  # other items drawn in the item walk (PathMenuItem::Draw): item -> Callable(vis)
 var buttons := {}  # ButtonMenuItem -> {points, pressed, disabled, visible}
 var actions := {}  # ButtonMenuItem -> Callable (fired on release)
 var panel := ""  # the PanelMenuItem, if any
@@ -144,6 +145,9 @@ func draw(vis: Visualizer) -> void:
 	vis._quads(q, SCREEN2)
 	if menu.switch.visible:
 		for item in order:
+			if item_draws.has(item):
+				item_draws[item].call(vis)
+				continue
 			if not labels.has(item) or not _shown(item):
 				continue
 			var l: Array = labels[item]

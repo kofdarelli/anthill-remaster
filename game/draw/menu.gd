@@ -120,6 +120,12 @@ func item_color(item: String) -> Color:
 	return st.color
 
 
+## AbstractMenuItem::SpriteGotoAndPlay(f): every node named `item` plays (looping) from frame f.
+func goto_and_play(item: String, f: int) -> void:
+	for n in items(item):
+		n.goto_and_play(f)
+
+
 ## AbstractMenuItem::SpriteGotoAndStop (ButtonMenuItem::UpdateAnimation: "idle", "active", "disabled").
 func goto_and_stop(item: String, label: String) -> void:
 	for n in items(item):

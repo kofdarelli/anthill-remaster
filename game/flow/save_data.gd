@@ -47,6 +47,13 @@ func is_unlocked(level: String) -> bool:
 	return unlocked.has(level)
 
 
+## The level's state as MapMenu reads it (Location+0x14): 0 locked, 1 open, 2 cleared (won at least once).
+func state(level: String) -> int:
+	if best.has(level):
+		return 2
+	return 1 if is_unlocked(level) else 0
+
+
 func best_score(level: String) -> int:
 	return int(best.get(level, 0))
 
@@ -66,8 +73,8 @@ func stars(level: String) -> int:
 
 ## A won level: its best score and the levels it opens (SessionSystem after GameWonMenu's Continue).
 func level_won(level: String, score: int) -> void:
-	if score > best_score(level):
-		best[level] = score
+	if score > best_score(level) or not best.has(level):
+		best[level] = maxi(score, best_score(level))
 	var lv: Dictionary = Campaign.get_campaign().levels.get(level, {})
 	for c in lv.get("connections", []):
 		unlocked[String(c)] = true

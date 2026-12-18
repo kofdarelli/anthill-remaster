@@ -39,7 +39,11 @@ func _init(f: GameFlow) -> void:
 		screen.label("label_minimap%d" % i, "white_small", f.t("menu_campaign_map%d_title" % i), 1)
 		var open := i == 3 or _territory_open(camp, "map%d" % i)
 		screen.button(b, _open_territory.bind(i), not open)
-	# the New! badges: Infinity's (map3) on a new install; The Expanse's (map4) and map5's hidden (oracle frame 500)
+	# the New! badges: CampaignMenu's ctor plays each label_<map>_new from frame 0 (SpriteGotoAndPlay(0); the
+	# wobble at label_new_anim frames 35-63: oracle boot frames 523-530, the menu made at 473), then shows it or not:
+	# Infinity's (map3) on a new install; The Expanse's (map4) and map5's hidden (oracle frame 500)
+	for i in 7:
+		screen.menu.goto_and_play("label_map%d_new" % i, 0)
 	screen.hide("label_map4_new")
 	screen.hide("label_map5_new")
 	control = MenuScreen.make(s, "menu_campaigncontroller", CONTROL_LABELS)
