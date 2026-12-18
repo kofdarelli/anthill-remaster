@@ -81,7 +81,7 @@ class Godot:
     def _thread(self, e):
         """Thread::create(func, userdata, settings): the oracle has one CPU and no scheduler, so the
         thread body runs to the end right here, before create() returns. Deterministic by construction."""
-        self.threads += 1; t = e.malloc(16); e.uc.mem_write(t, bytes(16))
+        self.threads += 1; t = self.generic("Thread", 16, {})   # its virtuals (get_ID, destructor) do nothing
         e.run_inline(e.arg(0), (e.arg(1),), t); return None
 
     def _load_image(self, e):

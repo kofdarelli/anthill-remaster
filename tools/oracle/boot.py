@@ -9,7 +9,7 @@ way the campaign map does (Menus::StartGame).
 import sys, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
-import emu, godot
+import emu, godot, fastbin
 from unicorn.arm_const import UC_ARM_REG_C1_C0_2, UC_ARM_REG_FPEXC
 
 
@@ -48,6 +48,7 @@ class Game:
 
     def __init__(self, quiet=False):
         self.E, self.G = new_emu(); E = self.E
+        fastbin.install(E)                     # same tree as the original reader (tools/oracle/fastbin.py), 10x faster
         ran, failed = static_init(E)
         if failed: raise RuntimeError(f"static constructors failed: {failed[:3]}")
         E.call("_ZN10StringName5setupEv")
@@ -61,6 +62,20 @@ class Game:
 
     @property
     def state(self): return self.E.r32(self.state_addr)
+
+    def trace(self, n=4000):
+        """Keep the last n basic blocks run, to explain a crash (slow: use for a few frames)."""
+        from unicorn import UC_HOOK_BLOCK
+        import collections
+        self.blocks = collections.deque(maxlen=n)
+        self.E.uc.hook_add(UC_HOOK_BLOCK, lambda uc, a, size, _: self.blocks.append(a))
+
+    def last_blocks(self, k=25):
+        out, prev = [], None
+        for a in list(self.blocks)[-k * 3:]:
+            w = self.E.where(a).split(" (")[0].rsplit("+", 1)[0]
+            if w != prev: out.append(self.E.where(a)); prev = w
+        return out[-k:]
 
     def step(self, draw=False):
         self.E.call("_ZN3imf6System6UpdateEf", self.DT)
@@ -83,7 +98,10 @@ def main():
             if g.state != last: print(f"frame {g.frame}: System state {g.state} ({time.time() - t1:.1f} s)"); last = g.state
             if g.menus and not started and g.frame > 300:
                 print(f"frame {g.frame}: Menus at {g.menus:#x}; StartGame({level})"); g.start_level(level); started = True
-    except Exception as ex: print(f"frame {g.frame}: stopped:", ex)
+                if "--trace" in sys.argv: g.trace()
+    except Exception as ex:
+        print(f"frame {g.frame}: stopped:", ex)
+        if hasattr(g, "blocks"): print("last functions run:"); [print("   ", w) for w in g.last_blocks()]
     print(f"{g.frame} frames in {time.time() - t1:.1f} s")
     opened = [l for l in E.log if l.startswith(("open", "missing"))]; print(f"files: {len(opened)}", opened[-8:])
     print("log tail:", [l for l in E.log if not l.startswith(("open", "missing", "image"))][-8:])
