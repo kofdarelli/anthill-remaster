@@ -210,5 +210,7 @@ while f <= last:
             print(f"frame {f}: {sum(o[0] == 'quad' for o in ops)} quads, {len(ops)} ops -> {p} ({time.time() - t0:.0f} s)", flush=True)
         on[0] = False
     f += 1
-with open(out / f"{level}_log.jsonl", "w") as fh:
+# boot: the log of a run that stops before the last tap would lose the later taps the port's test replays
+log_name = f"{level}_log.jsonl" if not BOOT or max(want) > max(BOOT_TAPS) + 3 else f"{level}_log_partial.jsonl"
+with open(out / log_name, "w") as fh:
     for r in log: fh.write(json.dumps(r) + "\n")
