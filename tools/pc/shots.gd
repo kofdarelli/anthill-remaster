@@ -1,0 +1,151 @@
+extends SceneTree
+## Pictures of PC play in the real game window (main.gd with Pc on, default settings, nothing saved): the options menu
+## (its original page, Picture, Keys, Keys scrolled to the bindings, the Reset box), the controls guide, a level with
+## the toolbar's key hints and the trail pop-up's. Needs a window (not --headless).
+##   ANTHILL_HD=1 ANTHILL_WIDE=1 godot --audio-driver Dummy [--screen 1] --path game -s ../tools/pc/shots.gd -- OUT W H
+## Writes OUT/<W>x<H>_<name>.png.
+
+var main: Node
+var out := ""
+var tag := ""
+var _want := Vector2i.ZERO
+
+
+func _initialize() -> void:
+	var a := OS.get_cmdline_user_args()
+	out = a[0]
+	_want = Vector2i(int(a[1]), int(a[2]))
+	tag = "%dx%d" % [_want.x, _want.y]
+	DirAccess.make_dir_recursive_absolute(out)
+	Pc.on = true
+	Pc.persist = false
+	Pc.s = Pc.DEFAULTS.duplicate(true)
+	Pc.s.window_size = [_want.x, _want.y]
+	Pc.s.hd = Atlas.hd
+	Pc.s.wide = Wide.on
+	Pc.keys = Pc.default_keys()
+	Pc._loaded = true
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	main = load("res://main.gd").new()
+	root.add_child(main)
+	if main.save == null:
+		main._ready()
+	main.set_physics_process(false)
+	main.save.persist = false
+	main.save.unlocked = {"level0": true}
+	main.save.best = {}
+	_run.call_deferred()
+
+
+func vp() -> Vector2:
+	return root.get_visible_rect().size
+
+
+func mouse(p: Vector2, pressed: bool, button := MOUSE_BUTTON_LEFT) -> void:
+	var e := InputEventMouseButton.new()
+	e.button_index = button
+	e.pressed = pressed
+	e.position = Wide.to_window(p, vp())
+	main._unhandled_input(e)
+
+
+func tap(p: Vector2) -> void:
+	mouse(p, true)
+	main._physics_process(0.0)
+	mouse(p, false)
+
+
+func key(code: Key) -> void:
+	var e := InputEventKey.new()
+	e.physical_keycode = code
+	e.keycode = code
+	e.pressed = true
+	main._unhandled_input(e)
+
+
+func step(n: int) -> void:
+	for i in n:
+		main._physics_process(0.0)
+		if i % 200 == 199:
+			await process_frame
+
+
+func shot(name: String) -> void:
+	await process_frame
+	await process_frame
+	await RenderingServer.frame_post_draw
+	var img := root.get_texture().get_image()
+	var p := out.path_join("%s_%s.png" % [tag, name])
+	img.save_png(p)
+	print("shot %s %dx%d" % [p, img.get_width(), img.get_height()])
+
+
+func _menu_ready() -> bool:
+	var f: GameFlow = main.flow
+	return f.current != null and f.next_menu == null and f.fade_state == 0 and f.current.menu.anim != GameMenu.OUTRO
+
+
+func _wait_menu(name: String) -> void:
+	for i in 1500:
+		if main.flow.current != null and main.flow.current.name == name and _menu_ready():
+			break
+		await step(1)
+	await step(5)
+
+
+func _run() -> void:
+	main.set_physics_process(false)
+	for i in 30:
+		if root.size == _want:
+			break
+		root.mode = Window.MODE_WINDOWED
+		root.borderless = true
+		root.size = _want
+		await process_frame
+	print("window ", root.size, " viewport ", vp())
+	await step(40)
+	key(KEY_SPACE)  # the logos end
+	await _wait_menu("menu_main")
+	await shot("main_menu")
+	tap(main.flow.current.menu.item_box("button_options").get_center())
+	await _wait_menu("menu_options")
+	await shot("options_game")
+	var o: OptionsScreen = main.flow.options
+	key(KEY_DOWN)  # the keyboard's highlight on Music Volume
+	await step(2)
+	await shot("options_game_focus")
+	tap(o._tab_box(1).get_center())
+	await step(3)
+	await shot("options_picture")
+	tap(o._tab_box(2).get_center())
+	await step(3)
+	await shot("options_keys")
+	o.wheel(5)
+	key(KEY_DOWN)
+	key(KEY_DOWN)
+	await step(3)
+	await shot("options_keys_bindings")
+	o.wheel(30)
+	await step(3)
+	await shot("options_keys_end")
+	o.show_page(0)
+	await step(2)
+	tap(main.flow.current.menu.item_box("button_resetprogress").get_center())
+	await step(40)
+	await shot("options_reset")
+	o._confirm_done(false)
+	await step(2)
+	# the controls guide (as the first Play shows it)
+	main.flow.show_controls_guide()
+	await _wait_menu("menu_rate")
+	await shot("controls_guide")
+	# a level: the toolbar's key hints, then the trail pop-up's
+	main._start_level("level11")
+	await step(700)
+	await shot("level_hints")
+	var sim: Simulator = main.sim
+	var at: Vector2 = main.world.camera.to_world(Vector2(240, 170))
+	sim.create_trail_menu(at)
+	await step(20)
+	await shot("popup_hints")
+	quit(0)

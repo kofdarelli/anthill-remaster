@@ -148,5 +148,185 @@ func _initialize() -> void:
 	tap(sm.menu.item_box("button_mainmenu").get_center())
 	run(120)
 	check("Back from the best scores to the main menu", main.flow.current != null and main.flow.current.name == "menu_main")
+	_pc_checks()
 	print("fails: %d" % fails)
 	quit(1 if fails else 0)
+
+
+# ---- PC play: the keyboard, the mouse's other buttons, the options menu's pages --------------------------------
+
+func key(code: Key) -> void:
+	var e := InputEventKey.new()
+	e.physical_keycode = code
+	e.keycode = code
+	e.pressed = true
+	main._unhandled_input(e)
+
+
+func _win(p: Vector2) -> Vector2:
+	if not main.is_inside_tree():
+		return p
+	return Wide.to_window(p, main.get_viewport().get_visible_rect().size)
+
+
+func mouse(button: MouseButton, p: Vector2, pressed: bool, shift := false) -> void:
+	var e := InputEventMouseButton.new()
+	e.button_index = button
+	e.position = _win(p)
+	e.pressed = pressed
+	e.shift_pressed = shift
+	e.factor = 1.0
+	main._unhandled_input(e)
+
+
+func motion(p: Vector2) -> void:
+	var e := InputEventMouseMotion.new()
+	e.position = _win(p)
+	main._unhandled_input(e)
+
+
+## A fresh level for the PC checks, run `n` updates in.
+func _level(name: String, n: int) -> void:
+	main._start_level(name)
+	run(n)
+
+
+func _pc_checks() -> void:
+	# a second game with PC play on (default settings and keys, nothing saved, no HD or widescreen)
+	get_root().remove_child(main)
+	main.free()
+	Pc.on = true
+	Pc.persist = false
+	Pc.s = Pc.DEFAULTS.duplicate(true)
+	Pc.s.hd = false
+	Pc.s.wide = false
+	Pc.keys = Pc.default_keys()
+	Pc._loaded = true
+	main = load("res://main.gd").new()
+	get_root().add_child(main)
+	if main.save == null:
+		main._ready()
+	main.save.persist = false
+	main.save.unlocked = {"level0": true}
+	main.save.best = {}
+	check("PC play on in the second game", main.pcg != null)
+	# the logos: a key ends them
+	for i in 400:
+		run(1)
+		if main.flow.state == 0 and main.flow.frame > 30:
+			break
+	key(KEY_ENTER)
+	check("a key ends the logos", main.flow._logos_done)
+	for i in 900:
+		run(1)
+		if main.flow.current != null and main.flow.current.name == "menu_main" and main.flow.next_menu == null and main.flow.fade_state == 0:
+			break
+	run(60)
+	check("main menu reached", main.flow.current != null and main.flow.current.name == "menu_main")
+	# Options from the main menu (a tap on its button), its Picture and Keys pages
+	tap(main.flow.current.menu.item_box("button_options").get_center())
+	run(90)
+	var o: OptionsScreen = main.flow.options
+	check("Options opens from the main menu", o != null and main.flow.current == o.screen)
+	tap(o._tab_box(1).get_center())
+	run(2)
+	var pic: Array = o._rows()
+	check("Picture page shown (%d rows)" % pic.size(), o.page == 1 and pic.size() >= 6 and pic[0].label == "Window mode")
+	tap(o._tab_box(2).get_center())
+	run(2)
+	var kr: Array = o._rows()
+	check("Keys page lists every action (%d rows)" % kr.size(), o.page == 2 and kr.size() == Pc.ACTIONS.size() + 5)
+	# rebinding: a click on unit1's first key, then Q; then W (cam_up's) swaps: cam_up gets Q
+	var idx := -1
+	for i in kr.size():
+		if kr[i].kind == "key" and kr[i].action == "unit1":
+			idx = i
+	o.scroll = idx
+	tap(o._row_box(0).position + Vector2(100, 9))
+	run(1)
+	check("a click on a key waits for a new one", o.capture == ["unit1", 0])
+	key(KEY_Q)
+	check("unit1 rebound to Q", Pc.keys.unit1[0] != null and int(Pc.keys.unit1[0].k) == KEY_Q)
+	tap(o._row_box(0).position + Vector2(100, 9))
+	run(1)
+	key(KEY_W)
+	check("a taken key swaps (cam_up gets Q)", int(Pc.keys.unit1[0].k) == KEY_W and int(Pc.keys.cam_up[0].k) == KEY_Q)
+	Pc.reset_keys()
+	check("reset keys", int(Pc.keys.unit1[0].k) == KEY_1 and int(Pc.keys.cam_up[0].k) == KEY_W)
+	# a rebound key works in the game: unit1 on Q buys as 1 did (below, after the comparison)
+	key(KEY_ESCAPE)
+	run(120)
+	check("Esc goes back from Options to the main menu", main.flow.current != null and main.flow.current.name == "menu_main")
+	# keyboard buying matches tapping: the same level twice, a tap on the worker button vs the key, same events after
+	var lv := "level11"
+	_level(lv, 400)
+	var hidden: bool = main.sim.tutorial.has_flag("HideToolbar")
+	var wb: Dictionary = main.world.toolbar[0]
+	var c := Vector2.ZERO
+	for p in wb.points:
+		c += Vector2(p[0], p[1])
+	c /= float(wb.points.size())
+	tap(c)
+	run(30)
+	var by_tap := [main.sim.food, main.sim.update_count, main.sim.creeps.size()]
+	_level(lv, 400)
+	key(KEY_1)
+	run(1)
+	run(30)
+	var by_key := [main.sim.food, main.sim.update_count, main.sim.creeps.size()]
+	_level(lv, 400)
+	run(31)
+	var none := [main.sim.food, main.sim.update_count, main.sim.creeps.size()]
+	check("key 1 buys as a tap on the worker button does (food, updates, creeps: tap %s, key %s, neither %s; toolbar hidden: %s)"
+		% [by_tap, by_key, none, hidden], by_tap == by_key and by_tap != none)
+	_level(lv, 400)
+	Pc.rebind("unit1", 0, {"k": KEY_Q, "alt": false, "ctrl": false, "shift": false})
+	key(KEY_Q)
+	run(31)
+	var by_q := [main.sim.food, main.sim.update_count, main.sim.creeps.size()]
+	check("a rebound key (Q) buys the same", by_q == by_tap)
+	Pc.reset_keys()
+	# the level 0 tutorial's scroll and zoom steps with the keyboard, the right button and the wheel; Enter = Next
+	_level("level0", 1)
+	var tut: Tutorial = main.sim.tutorial
+	var seen := {}
+	var dragging := false
+	for f in 6000:
+		seen[tut.step] = true
+		if tut.step == "the_hive" or seen.has("the_hive"):
+			break
+		if tut.menu_idle() and tut.next_enabled() and f % 10 == 0:
+			key(KEY_ENTER)
+		if tut.step == "scroll" and tut.menu_idle():
+			if f % 200 < 100:
+				Pc.fake_held["cam_right"] = true
+			else:
+				Pc.fake_held.erase("cam_right")
+				var p := Vector2(240 + 60 * sin(f * 0.1), 160)
+				if not dragging:
+					mouse(MOUSE_BUTTON_RIGHT, p, true)
+					dragging = true
+				motion(p)
+		else:
+			Pc.fake_held.erase("cam_right")
+			if dragging:
+				mouse(MOUSE_BUTTON_RIGHT, Vector2(240, 160), false)
+				dragging = false
+		if tut.step == "zoom" and tut.menu_idle() and f % 4 == 0:
+			mouse(MOUSE_BUTTON_WHEEL_UP if f % 16 < 8 else MOUSE_BUTTON_WHEEL_DOWN, Vector2(240, 160), true)
+		run(1)
+	Pc.fake_held.clear()
+	check("tutorial scroll step done with keys and right-drag", seen.has("zoom"))
+	check("tutorial zoom step done with the wheel", seen.has("the_hive"))
+	# Esc pauses, Enter continues
+	key(KEY_ESCAPE)
+	run(60)
+	check("Esc opens the pause menu", main.menus.is_pause())
+	key(KEY_ENTER)
+	run(10)
+	check("Enter continues", main.menus.open() == null)
+	key(KEY_P)
+	run(60)
+	key(KEY_P)
+	run(10)
+	check("P pauses and P again continues", main.menus.open() == null)
