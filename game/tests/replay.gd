@@ -68,6 +68,10 @@ func _check_queue(sim: Simulator, level: LevelData) -> bool:
 	while not heap.is_empty() and heap[0].time <= 0.0:
 		SpawnSystem.heap_pop(heap)
 	var bad := 0
+	if OS.get_environment("ANTHILL_DUMP_QUEUE") != "":
+		var qf := FileAccess.open("res://../build/port/%s.queue.json" % level.name, FileAccess.WRITE)
+		qf.store_string(JSON.stringify(heap.map(func(e): return [e.type, e.x, e.y, e.time])))
+		qf.close()
 	if heap.size() != want.size():
 		print("queue size: original %d port %d" % [want.size(), heap.size()])
 		bad += 1

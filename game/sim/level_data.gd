@@ -54,7 +54,9 @@ static func load_level(level_name: String, game_data: GameData) -> LevelData:
 			L.prespawns.append(so.attrs)
 	var wv := L.xml.child("Waves")
 	if wv != null:
-		for w in wv.all("Wave"):
+		# every child is a wave, whatever its name: level20.xml's "<<Wave" (an element named "<Wave") is read as one
+		# (oracle: level 20 has 13 waves, the second 40 s long)
+		for w in wv.children:
 			var objs: Array = []
 			for so in w.all("SpawnObject"):
 				objs.append(so.attrs)
