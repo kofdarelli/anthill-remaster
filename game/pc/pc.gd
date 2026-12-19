@@ -17,6 +17,10 @@ const PATH := "user://settings.json"
 const VERSION := 1
 
 static var on := _default()
+## Phone play: the Android app, or ANTHILL_PHONE=1 on the PC to try it in a phone-shaped window. The original's touch
+## controls only (fingers, pinch zoom): Pc is off (no keys, key hints, controls guide or PC Options pages), but the
+## Options volumes are kept in the settings file and the upgrades menu's message boxes are shown, as on the phone.
+static var phone := _is_phone()
 static var persist := true  # false in tests: nothing written
 static var s := {}  # the settings (defaults merged with the file)
 static var keys := {}  # action -> [binding or null, binding or null]; a binding: {"k": physical keycode, "alt", "ctrl", "shift"}
@@ -28,10 +32,16 @@ static var pointer := Vector2(-1e9, -1e9)
 static var listeners: Array[Callable] = []  # told after a setting changed (the window, the painter)
 
 
+static func _is_phone() -> bool:
+	return OS.has_feature("mobile") or OS.get_environment("ANTHILL_PHONE") == "1"
+
+
 static func _default() -> bool:
 	var e := OS.get_environment("ANTHILL_PC")
 	if e != "":
 		return e != "0"
+	if _is_phone():
+		return false
 	var a := OS.get_cmdline_args()
 	return not (a.has("-s") or a.has("--script"))
 

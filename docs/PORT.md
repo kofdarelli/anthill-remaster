@@ -934,6 +934,39 @@ for a key), `_options_reset`, `_options_reset_focus` (Yes highlighted, the point
 `_controls_guide_hover` (the pointer over Change keys), `_best_scores`, `_best_scores_2` (the second page: Next
 disabled), `_level_hints`, `_popup_hints`, `_main_menu`.
 
+## The phone: Android build (2026-12-20: `tools/build_android.py`, `Pc.phone`, `game/addons/outside_files`)
+
+`python tools/build_android.py` makes `../build/android/Anthill.apk` (beside the project folder: arm64-v8a only, Godot
+4.7.2's release template from 9 Heroes' `android/build/tools/templates`, gl_compatibility, immersive, sensor landscape,
+package `local.anthill.remaster`, signed with this PC's debug key `~/.android/debug.keystore`, v2 + v3 signatures,
+16 KB aligned). It copies the Godot editor to `build/tools/godot` with its own settings (`._sc_`: the SDK and JDK 17
+paths), so no other Godot settings change, and runs the export's ADB server on its own port (5098). It installs
+nothing and talks to no phone. The game's data (json, music, sounds), the original's pictures, fonts and scenes and the
+HD pictures go inside the app (`addons/outside_files`, the same folders `tools/build_release.py` puts beside
+Anthill.exe); `GameRoot` finds them at `res://`.
+
+**Phone mode** (`Pc.phone`: the `mobile` feature, or `ANTHILL_PHONE=1` on the PC; `Pc.on` is off then):
+- *Real fingers* (`main.gd _touch_input`): each finger by its index, as `AnthillMainLoop::input_event` keeps them; per
+  update the fingers that came down (Began), every finger down when one moved (Moved), the fingers lifted (Ended), so
+  two fingers make the InputHandler's pinch zoom and two-finger pan exactly as on the original; the touch screen's
+  mouse copy of the first finger is dropped. On the PC the mouse is the finger, as before.
+- *No PC layer*: no keys, key hints, controls guide, Picture or Keys pages; the tutorial's original texts ("tap",
+  "slide your finger"); the main menu's Exit hidden (as in the store builds). The Options volumes are kept in the
+  settings file and the upgrades menu's two message boxes are shown, as on the phone.
+- *Both screens of the Galaxy Z Fold 6* filled with widescreen (`Wide`, always on here): folded 2376 x 968 (2.45 : 1:
+  the world reaches further left and right) and open 2160 x 1856 (1.16 : 1: further up and down), the HUD pinned to
+  the edges. Tried on the PC in a window of the phone's shape (`ANTHILL_PHONE_SIZE`, default 1188 x 484, the folded
+  screen at half size).
+- *Back* (the gesture or key): the pause menu in a level, the menus' Back button, and on the main menu the app closes
+  (through `Sound.end`); the app sent away pauses the level and the sound (Menus::OnSleep / OnWake: SetMusicPaused).
+
+**Checked**: `ANTHILL_PHONE=1 godot --headless --audio-driver Dummy --path game -s res://tests/phone.gd` (`PHONE OK`: the
+boot's taps as finger touches to level 0, which starts and plays 1200 updates with its music; the Exit hidden; the
+mouse copy dropped; a two-finger pinch in level 11 zooms the camera 1.0 -> 0.5). The window in phone mode from the
+recorded touches: `build/shots/phone/folded_level0_300.png`, `folded_level0_1500.png` (1188 x 484),
+`unfolded_level0_1500.png` (1080 x 928). The app was built and verified (apksigner, zipalign, aapt2 badging), not
+installed.
+
 ## Sound (2026-12-19: `game/audio/`, `Sound`, `LevelSounds`)
 
 **How the original plays it** (evidence B: the decompile, and every call recorded in the oracle by

@@ -195,7 +195,7 @@ func _update(dt: float) -> void:
 
 ## Whether the boxes are shown: in play, not in the oracle comparisons (the oracle has no dialog layer).
 static func dialogs() -> bool:
-	return Pc.on
+	return Pc.on or Pc.phone
 
 
 ## UpgradeMenu::OnIntroEnded: the help, once (the UpgradeHelpShown setting, saved at once).

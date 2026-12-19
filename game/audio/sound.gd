@@ -93,7 +93,7 @@ static func out() -> Sound:
 		if ml is SceneTree and (ml as SceneTree).root != null:
 			_out = Sound.new()
 			_out.name = "Sound"
-			(ml as SceneTree).root.add_child.call_deferred(_out)
+			(ml as SceneTree).root.add_child.call_deferred(_out)  # main.gd makes it early: in the tree before a sound
 	return _out
 
 
@@ -157,6 +157,8 @@ static func stop_cue(handle: int) -> void:
 
 
 func _play(sample: Array, loop: bool) -> int:
+	if not is_inside_tree():
+		return -1
 	var st := _stream(String(sample[0]))
 	if st == null:
 		return -1
@@ -237,6 +239,8 @@ static func play_music(file: String) -> void:
 		push_warning("music missing: " + path)
 		return
 	st.loop = true
+	if not o.is_inside_tree():
+		return
 	o._music.stop()
 	o._music.stream = st
 	o._music.volume_db = linear_to_db(0.0001)

@@ -207,6 +207,13 @@ The converter now reads element names the same way. Not a bug for the player; no
 - **Effects from the .wav files.** The cue table names `.caf` files that are empty in the APK; the `.wav` file of the
   same name is played (`tools/convert_sounds.py` -> `data/sound/`).
 
+- **Moved carries every finger down.** The original's `AnthillMainLoop::idle` passes InputMoved the points of the
+  fingers that moved in the frame; the port passes every finger down whenever one moved, so a pinch with one finger
+  held still still zooms (the original's InputHandler would match both ends to the one moving point and do nothing).
+  With both fingers moving, as in a normal pinch, the two are the same.
+- **The phone build is an APK signed with this PC's debug key**, made without gradle from the official template, the
+  data inside it; the owner installs it. The phone keeps the original's controls only (no PC layer).
+
 ## Deliberate deviations from the original (bug fixes)
 
 Each entry names: the original behaviour, the evidence, the fix, the test that shows both, and whether level balance changes.

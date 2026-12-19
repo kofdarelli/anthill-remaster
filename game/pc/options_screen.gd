@@ -37,6 +37,7 @@ const GOLD := Color(1.0, 0.83, 0.25, 1.0)
 var flow: GameFlow
 var screen: MenuScreen
 var scene: SceneFile
+const WHEEL_REACH := 16.0  # how near a slider's line the pointer must be for the wheel to move it (screen units)
 var music := 0.5  # OptionsMenu+0x84
 var sound := 0.8  # +0x80
 var sliders := {}  # item -> {"value", "pressed"}
@@ -70,7 +71,7 @@ static func make(f: GameFlow, back: Callable) -> OptionsScreen:
 	m.button("button_mainmenu", o._back)
 	m.button("button_resetprogress", o._reset_pressed)
 	# the SoundVolume / MusicVolume settings (Pc keeps them; the original's defaults without it)
-	if Pc.on:
+	if Pc.on or Pc.phone:
 		o.music = float(Pc.get_s("music"))
 		o.sound = float(Pc.get_s("sound"))
 	o.sliders = {"slider_soundvolume": {"value": o.sound, "pressed": false}, "slider_musicvolume": {"value": o.music, "pressed": false}}
@@ -157,7 +158,7 @@ func _slider_done(sl: String) -> void:
 		music = sliders[sl].value
 	else:
 		sound = sliders[sl].value
-	if Pc.on:
+	if Pc.on or Pc.phone:
 		Pc.s.music = music
 		Pc.s.sound = sound
 		Pc.apply_audio()
@@ -209,7 +210,7 @@ func _back() -> void:
 	if confirm != null:
 		return
 	# OnBackPressed: the volumes saved, then the main menu
-	if Pc.on:
+	if Pc.on or Pc.phone:
 		Pc.s.music = music
 		Pc.s.sound = sound
 		Pc.save()
@@ -581,6 +582,14 @@ func right_click(p: Vector2) -> bool:
 func wheel(d: int) -> void:
 	if page == 2:
 		scroll = clampi(scroll + d, 0, maxi(0, _rows().size() - ROWS))
+	elif page == 0 and confirm == null:
+		# a volume slider under the pointer moves a twentieth per notch (up louder), as dragging its knob does
+		for sl in sliders:
+			var r := _range_screen(sl)
+			if Geometry2D.get_closest_point_to_segment(Pc.pointer, r[0], r[1]).distance_to(Pc.pointer) <= WHEEL_REACH:
+				_set_value(sl, float(sliders[sl].value) - 0.05 * d)
+				_slider_done(sl)
+				return
 
 
 ## A key while a slot waits for one: Esc cancels, any other key is bound (a conflict swaps). True when used.

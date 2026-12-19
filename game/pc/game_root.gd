@@ -1,6 +1,7 @@
 ## The folder that holds the game's data (data/, assets_original/, assets_hd/): the project's root while developing
 ## (the folder above game/, res://..), the program's own folder in the Windows build (build/release: Anthill.exe with
-## the data next to it, tools/build_release.py), or the working folder. Found once, by data/text/en.json.
+## the data next to it, tools/build_release.py), the working folder, or res:// in the Android app (the folders packed
+## in by addons/outside_files). Found once, by data/text/en.json.
 class_name GameRoot
 extends RefCounted
 
@@ -16,6 +17,7 @@ static func path() -> String:
 		tries.append(g.path_join(".."))
 	tries.append(OS.get_executable_path().get_base_dir())
 	tries.append(".")
+	tries.append("res://")  # the Android app: the folders are inside it (addons/outside_files)
 	for t: String in tries:
 		if FileAccess.file_exists(t.path_join("data/text/en.json")):
 			_root = t.simplify_path()

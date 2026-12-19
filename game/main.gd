@@ -35,6 +35,7 @@ var standalone := false  # started on a level by its args: no menus around it
 var pcg: PcGame = null  # PC play's input in a level
 var _drag := {}  # the right / middle button held: {"button", "pos" (screen units), "moved"}
 var _ticks := 0  # updates so far (a key's tap counts its release in them)
+var fingers := {}  # the touch screen's fingers down: index -> screen point
 var _tap_end: Array = []  # a key's tap on a menu button: [physics frame of its release, point]
 
 
@@ -55,12 +56,21 @@ func _enter_tree() -> void:
 		Pc.apply_window(get_window())
 		Wide.apply(get_window())
 		Pc.apply_audio()
+	elif Pc.phone:
+		# the phone fills its screen, folded (2376 x 968) or open (2160 x 1856), with widescreen; tried on the PC in a
+		# window of the phone's shape (ANTHILL_PHONE_SIZE, default the folded screen at half size)
+		Wide.apply(get_window())
+		Pc.apply_audio()
+		if not OS.has_feature("mobile"):
+			var sz := OS.get_environment("ANTHILL_PHONE_SIZE").split("x")
+			get_window().size = Vector2i(int(sz[0]), int(sz[1])) if sz.size() == 2 else Vector2i(1188, 484)
 
 
 func _ready() -> void:
 	if save != null:
 		return  # already readied (tests/chain.gd calls _ready before the tree's first frame)
-	get_tree().auto_accept_quit = false  # closing goes through Sound.end (_notification)
+	(Engine.get_main_loop() as SceneTree).auto_accept_quit = false  # closing goes through Sound.end (_notification)
+	Sound.out()  # the sound's players, in the tree before the first sound
 	var args := OS.get_cmdline_user_args()
 	save = SaveData.load_from("user://progress.json")
 	add_child(painter)
@@ -164,6 +174,8 @@ func _hud(kind: String, pts: Array) -> Array:
 func _unhandled_input(e: InputEvent) -> void:
 	if pcg != null and _pc_input(e):
 		return
+	if _touch_input(e):
+		return
 	if e is InputEventMouseButton:
 		var mb := e as InputEventMouseButton
 		if mb.button_index == MOUSE_BUTTON_LEFT:
@@ -174,6 +186,31 @@ func _unhandled_input(e: InputEvent) -> void:
 			_zoom_at(_screen(mb.position), 1.1 if mb.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0 / 1.1)
 	elif e is InputEventMouseMotion and down:
 		pending.append(["Moved", [_screen((e as InputEventMouseMotion).position)]])
+
+
+## Real fingers (the phone's touch screen): each finger by its index, as AnthillMainLoop::input_event keeps them; per
+## update the fingers that came down (Began), every finger down when one moved (Moved: two of them make the
+## InputHandler's pinch zoom and two-finger pan), the fingers lifted (Ended). The touch screen's copy of the first
+## finger as a mouse is dropped.
+func _touch_input(e: InputEvent) -> bool:
+	if e is InputEventScreenTouch:
+		var st := e as InputEventScreenTouch
+		var p := _screen(st.position)
+		if st.pressed:
+			fingers[st.index] = p
+			pending.append(["Began", [p]])
+		elif fingers.has(st.index):
+			fingers.erase(st.index)
+			pending.append(["Ended", [p]])
+		down = not fingers.is_empty()
+		return true
+	if e is InputEventScreenDrag:
+		var sd := e as InputEventScreenDrag
+		if fingers.has(sd.index):
+			fingers[sd.index] = _screen(sd.position)
+			pending.append(["Moved", fingers.values()])
+		return true
+	return e is InputEventMouse and e.device == InputEvent.DEVICE_ID_EMULATION
 
 
 ## The wheel: a pinch of one step about the pointer (GameWorld's pinch path: zoom from the base, then the
@@ -285,8 +322,13 @@ func _notification(what: int) -> void:
 			return
 		NOTIFICATION_APPLICATION_PAUSED:
 			Sound.set_paused(true)  # the phone's app sent away (Menus::OnSleep / OnWake: SetMusicPaused)
+			if Pc.phone:
+				_phone_pause()
 		NOTIFICATION_APPLICATION_RESUMED:
 			Sound.set_paused(false)
+		NOTIFICATION_WM_GO_BACK_REQUEST:
+			if Pc.phone:
+				_phone_back()
 	if pcg == null:
 		return
 	match what:
@@ -297,6 +339,26 @@ func _notification(what: int) -> void:
 			pcg.mouse_in = false
 		NOTIFICATION_WM_MOUSE_ENTER:
 			pcg.mouse_in = true
+
+
+## The phone's app sent away in a level: the pause menu, as its pause button opens it.
+func _phone_pause() -> void:
+	if sim != null and menus != null and vis.world_menu == null and vis.won == null and vis.fade_state == 0:
+		menus.open_pause()
+
+
+## The phone's Back (gesture or key): in a level the pause menu (Continue when it is open), in the menus their Back
+## button, as the PC's Back key; on the main menu the app closes.
+func _phone_back() -> void:
+	var menus_now := _key_menus()
+	if sim != null and menus_now.is_empty():
+		_phone_pause()
+		return
+	var p: Variant = MenuNav.back_point(menus_now)
+	if p != null:
+		_key_tap(p)
+	elif sim == null and flow != null and flow.state == 1 and flow.current != null and flow.current.menu.def_name == "menu_main":
+		Sound.end(get_tree())
 
 
 ## The menus a key works on now: a World menu or the won screen in a level, else the menus' current screen (the
