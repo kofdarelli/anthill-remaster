@@ -34,11 +34,11 @@ static func set_hd(on: bool) -> void:
 
 
 static func hd_dir() -> String:
-	return ProjectSettings.globalize_path("res://").path_join("..").simplify_path().path_join("assets_hd")
+	return GameRoot.path().path_join("assets_hd")
 
 
 static func assets_dir() -> String:
-	return ProjectSettings.globalize_path("res://").path_join("..").simplify_path().path_join("assets_original/apk/assets")
+	return GameRoot.path().path_join("assets_original/apk/assets")
 
 
 static func _load_frames() -> void:

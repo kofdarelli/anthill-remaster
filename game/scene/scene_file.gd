@@ -42,7 +42,7 @@ static var _cache := {}
 static func open(rel: String) -> SceneFile:
 	if _cache.has(rel):
 		return _cache[rel]
-	var root := ProjectSettings.globalize_path("res://").path_join("..").simplify_path()
+	var root := GameRoot.path()
 	var bytes := FileAccess.get_file_as_bytes(root.path_join("assets_original/apk/assets").path_join(rel))
 	if bytes.is_empty():
 		push_error("no scene file " + rel)

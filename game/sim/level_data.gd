@@ -18,7 +18,7 @@ var game: GameData
 
 
 static func data_dir() -> String:
-	return ProjectSettings.globalize_path("res://").path_join("../data").simplify_path()
+	return GameRoot.path().path_join("data")
 
 
 static func load_level(level_name: String, game_data: GameData) -> LevelData:
