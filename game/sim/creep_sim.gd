@@ -308,7 +308,14 @@ func _input_inner(c: Dictionary, ev: String) -> void:
 					if ev == "foundResource":
 						c.state = "MoveTarget"
 					elif ev == "notFoundResource":
-						c.state = "FindClosestResource" if s == "FindResource" else "NotPorted"
+						# ResourceHunterPart (tools/oracle/dump_machines.py): FindClosestResource -notFoundResource->
+						# MoveRandomly (oracle level 4, ladybug 12: no free pool left)
+						c.state = "FindClosestResource" if s == "FindResource" else "RandomDirector"
+				"RandomDirector", "RandomTurnLeft", "RandomTurnRight":
+					match ev:
+						"turnLeft": c.state = "RandomTurnLeft"
+						"turnRight": c.state = "RandomTurnRight"
+						"movebeat": c.state = "RandomDirector"
 				"MoveTarget":
 					match ev:
 						"heartbeat": c.state = "FindResource"
