@@ -90,6 +90,9 @@ func after_update(updated: bool) -> void:
 			_loops[c.id] = Sound.cue(d.LoopCue, true)
 		if float(c.get("cool68", 0.0)) > float(_cool.get(c.id, 0.0)) + 0.000001:
 			Sound.cue(String(d.get("AttackCue", "")))
+	# projectiles that arrived (their definition's cue: mortar_impact, bomb), after the creeps' attacks in the update
+	for cue in sim.projectile_cues:
+		Sound.cue(cue)
 	for i in n:
 		var e: Array = sim.events[i]
 		if e[0] == "Signal" and String(e[1]).ends_with("_collected"):

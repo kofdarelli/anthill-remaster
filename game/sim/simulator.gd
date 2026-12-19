@@ -42,6 +42,9 @@ var new_projectiles: Array = []
 ## Set once this update's resource pass is over: a body made after it (by a projectile) has already been drawn
 ## once when the next update's pass looks at it.
 var resources_done := false
+## The cues of the projectiles that arrived in this update (ProjectileDefinition+0x14, AudioHandler::PlayCue in
+## UpdateProjectile), for the sound side (game/audio/level_sounds.gd); the simulation never reads it.
+var projectile_cues: Array = []
 var trails: Array = []
 var creep_sim: CreepSim
 ## Machine instructions reached that are not ported yet (warned once each).
@@ -129,6 +132,7 @@ static func load_text(lang: String) -> Dictionary:
 
 func update() -> void:
 	resources_done = false
+	projectile_cues.clear()
 	var dt := 0.0 if update_count < HOLD_UPDATES else DT
 	# The lost screen: from the second update after the hive's destruction the game passes dt = 0, the
 	# same hold as at the start (oracle: every creep, timer and the randomizer stand still from row 4539).
@@ -837,6 +841,8 @@ func _update_projectile(p: Dictionary, dt: float) -> void:
 		hit_target(get_creep(int(p.profile.attacker)), tgt, float(p.damage), p.profile.def)
 	if float(pd.shake) > 0.0 and camera_shake < float(pd.shake):
 		camera_shake = float(pd.shake)
+	if String(pd.cue) != "":
+		projectile_cues.append(String(pd.cue))
 	p.zombie = true
 	if String(pd.hit_effect) != "":
 		create_effect(String(pd.hit_effect), p.at, rng.next_fp_scale(6.2831854820251465), 1, 0, -1.0, float(pd.effect_scale))
