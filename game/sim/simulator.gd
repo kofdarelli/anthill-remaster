@@ -37,6 +37,8 @@ var effects: Array = []
 var floaters: Array = []
 var trails: Array = []
 var creep_sim: CreepSim
+## Machine instructions reached that are not ported yet (warned once each).
+var missing_instructions: Dictionary = {}
 var trail_sim: TrailSim
 var tutorial := Tutorial.new()
 ## imf::Player: food (+0x00) and score.
@@ -593,6 +595,10 @@ func kill_target(attacker: Dictionary, t: Dictionary) -> void:
 					create_effect(String(td[k]), t.pos, a, 0, 1, 90.0)
 		t.zombie = true
 	else:
+		# a resource (GameObject+0x40 == 2): a "deathsplat" effect with a random angle, group 2 (KillTarget 0x37f660;
+		# oracle level 3, ladybug 28 finishing pool 80 at row 2199)
+		if t.has("kind"):
+			create_effect("deathsplat", t.pos, rng.next_fp_scale(6.2831854820251465), 2, 0, -1.0)
 		t.alive = false
 		_remove_resource(t)
 

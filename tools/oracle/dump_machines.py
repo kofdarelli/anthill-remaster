@@ -1,70 +1,87 @@
-"""Dump the behaviour machine graphs as the original builds them (imf::CreepSimulator's constructor), from the calls it
-makes: map_list_of / push_back (transition pairs, C strings), CreateState (state name), InsertMachine (a sub-machine
-inserted as a state), CreateMachine (machine name, start state). Evidence B for every machine's states and events.
+"""Dump the behaviour machine graphs as the original builds them (imf::CreepSimulator's constructor). Hooks the calls it
+makes: generic_list -> unordered_map<string, string> conversions (a state's transitions: input -> next state, read
+from the list's deque), StateCreationData::CreateState (an instruction state), InsertMachine (a sub-machine as a
+state), CreateMachine (machine name, start state, its states so far). Evidence B for every machine's graph.
 
-    .venv/Scripts/python -B tools/oracle/dump_machines.py > build/decompiled/machine_graphs.txt
+    .venv/Scripts/python -B tools/oracle/dump_machines.py      # writes data/machines.json, prints a listing
 """
-import sys
+import json, sys
 sys.path.insert(0, __import__("os").path.dirname(__file__))
 import boot, emu
 from unicorn import UC_HOOK_CODE
 from unicorn.arm_const import UC_ARM_REG_LR
 
-log = []
 ctor = "_ZN3imf14CreepSimulatorC1ERNS_9SimulatorE"
+log = []
 
 
 def setup(E):
-    rng = [(E.sym[c], E.sym[c] + E.fsize[c]) for c in (ctor, ctor.replace("C1E", "C2E")) if E.fsize.get(c, 0) > 0]
+    def cstr(a):
+        b = bytes(E.uc.mem_read(a, 64)).split(b"\0")[0]
+        return b.decode("latin1")
 
-    def s(a):
-        for p in (a, ):
-            try:
-                b = bytes(E.uc.mem_read(p, 64)).split(b"\0")[0]
-                if b and all(32 <= c < 127 for c in b): return b.decode()
-            except Exception: pass
-        try:                                   # a std::string (pointer to the characters)
-            c = E.r32(a); n = E.r32(c - 12)
-            if 0 < n < 64: return bytes(E.uc.mem_read(c, n)).decode("latin1")
-        except Exception: pass
-        try:                                   # a pointer to a std::string
-            return s2(E.r32(a))
-        except Exception: return None
+    def stdstr(p):
+        c = E.r32(p); n = E.r32(c - 12)
+        return bytes(E.uc.mem_read(c, n)).decode("latin1")
 
-    def s2(a):
-        c = E.r32(a); n = E.r32(c - 12)
-        if 0 < n < 64: return bytes(E.uc.mem_read(c, n)).decode("latin1")
-        return None
+    def deque_pairs(this, value_is_std):
+        out = []
+        cur, first, last, node = (E.r32(this + 8 + 4 * i) for i in range(4))
+        fcur, _, _, fnode = (E.r32(this + 0x18 + 4 * i) for i in range(4))
+        while True:
+            end = fcur if node == fnode else last
+            for p in range(cur, end, 8):
+                out.append([cstr(E.r32(p)), stdstr(p + 4) if value_is_std else cstr(E.r32(p + 4))])
+            if node == fnode: break
+            node += 4; first = E.r32(node); cur = first; last = first + 512
+        return out
 
-    def hook(n):
+    names = {
+        "_ZNK5boost13assign_detail12generic_listISt4pairIPKcS4_EEcvT_INS_13unordered_mapISsSsNS_4hashISsEESt8equal_toISsESaIS2_IKSsSsEEEEEEv": ("conv", False),
+        "_ZNK5boost13assign_detail12generic_listISt4pairIPKcSsEEcvT_INS_13unordered_mapISsSsNS_4hashISsEESt8equal_toISsESaIS2_IKSsSsEEEEEEv": ("conv", True)}
+    for n in E.sym:
+        if "StateCreationData11CreateState" in n: names[n] = ("state", None)
+        elif "StateCreationData13CreateMachine" in n: names[n] = ("machine", None)
+        elif "StateCreationData13InsertMachine" in n: names[n] = ("insert", None)
+
+    def hook(kind, std):
         def f(uc, ad, sz, _):
-            lr = uc.reg_read(UC_ARM_REG_LR)
-            if not any(lo <= lr < hi for lo, hi in rng): return
-            args = [uc.reg_read(emu.REGS[i]) for i in range(4)]
-            sp = uc.reg_read(emu.SP)
-            args += [E.r32(sp + 4 * i) for i in range(2)]
-            log.append((n, [f"r{i}={s(a)!r}" if s(a) and all(32 <= ord(ch) < 127 for ch in s(a)) else f"r{i}" for i, a in enumerate(args)]))
+            r = [uc.reg_read(emu.REGS[i]) for i in range(4)]
+            if kind == "conv": log.append(["conv", deque_pairs(r[1], std)])
+            elif kind == "state": log.append(["state", stdstr(r[1])])
+            elif kind == "insert": log.append(["insert", stdstr(E.r32(r[1]))])   # shared_ptr -> StateCreationData (name first)
+            elif kind == "machine": log.append(["machine", stdstr(r[1]), stdstr(r[2])])
         return f
 
-    for n in E.sym:
-        if E.fsize.get(n, 0) <= 0: continue
-        short = None
-        if "map_list_of" in n: short = "map"
-        elif "generic_list" in n and "push_back" in n: short = "push"
-        elif "StateCreationData11CreateState" in n: short = "CreateState"
-        elif "StateCreationData13CreateMachine" in n: short = "CreateMachine"
-        elif "StateCreationData13InsertMachine" in n: short = "InsertMachine"
-        elif "generic_list" in n and "clERK" in n: short = "op()"
-        if short:
-            a = E.sym[n]; E.uc.hook_add(UC_HOOK_CODE, hook(short), begin=a, end=a)
+    for n, (k, std) in names.items():
+        if E.fsize.get(n, 0) > 0:
+            a = E.sym[n]; E.uc.hook_add(UC_HOOK_CODE, hook(k, std), begin=a, end=a)
+    lo = E.sym[ctor]; hi = lo + E.fsize[ctor]
+    def start(uc, ad, sz, _): log.append(["ctor"])
+    E.uc.hook_add(UC_HOOK_CODE, start, begin=lo, end=lo)
 
 
 g = boot.Game(setup=setup)
-while not log and g.frame < 2000:
+while not any(e[0] == "ctor" for e in log) and g.frame < 3000:
     g.step()
-seen = 0
-for n, a in log:
-    print(n, " ".join(a))
-    if n == "CreateMachine":
-        seen += 1
-        if seen > 40: break
+# the first constructor run: from its "ctor" marker to the last machine (HiveSpawner)
+i = next(k for k, e in enumerate(log) if e[0] == "ctor")
+seq = []
+for e in log[i + 1:]:
+    seq.append(e)
+    if e[0] == "machine" and e[1] == "HiveSpawner": break
+machines = {}; pending = []; trans = None
+for e in seq:
+    if e[0] == "conv": trans = e[1]
+    elif e[0] in ("state", "insert"):
+        pending.append({"name": e[1], "kind": "instruction" if e[0] == "state" else "machine", "transitions": trans or []})
+        trans = None
+    elif e[0] == "machine":
+        machines[e[1]] = {"start": e[2], "states": pending}; pending = []
+for n, m in machines.items():
+    print(f"{n} (start {m['start']})")
+    for s in m["states"]:
+        print(f"  {s['name']}{' [machine]' if s['kind'] == 'machine' else ''}: " + ", ".join(f"{a} -> {b}" for a, b in s["transitions"]))
+out = emu.ROOT / "data/machines.json"
+out.write_text(json.dumps({"source": "imf::CreepSimulator::CreepSimulator, hooked in the oracle (tools/oracle/dump_machines.py)",
+                           "machines": machines}, indent=1) + "\n", encoding="utf-8")

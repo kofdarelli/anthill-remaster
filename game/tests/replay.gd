@@ -30,11 +30,24 @@ func _init() -> void:
 	DirAccess.make_dir_recursive_absolute(out_dir)
 	var f := FileAccess.open(out_dir.path_join(level_name + ".jsonl"), FileAccess.WRITE)
 	var frames := int(seconds * 60)
+	# ANTHILL_TRACE=from:to also writes ../build/port/<level>.trace.jsonl: per frame label, the machine inputs, the
+	# instructions run and the random draws (tools/oracle/trace_events.py's format, labels as the recording's rows)
+	var tr := OS.get_environment("ANTHILL_TRACE").split(":")
+	var tf: FileAccess = null
+	if tr.size() == 2:
+		tf = FileAccess.open(out_dir.path_join(level_name + ".trace.jsonl"), FileAccess.WRITE)
 	for i in frames:
+		if tf != null and i >= int(tr[0]) and i <= int(tr[1]):
+			rng.trace = []
 		sim.update()
+		if rng.trace != null:
+			tf.store_line(JSON.stringify({"f": i, "ev": rng.trace, "rng": [rng.z, rng.w]}))
+			rng.trace = null
 		if i % every == 0:
 			f.store_line(JSON.stringify(sim.snapshot(i)))
 	f.close()
+	if tf != null:
+		tf.close()
 	print("replay %s: %d frames, %d creeps made, %d random draws, spawn queue %s" % [
 		level_name, frames, sim.next_id, rng.draws, "matches the original" if ok else "DIFFERS"])
 	quit(0 if ok else 1)

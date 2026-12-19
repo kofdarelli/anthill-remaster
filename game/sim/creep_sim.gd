@@ -59,25 +59,15 @@ func on_creep_created(c: Dictionary) -> void:
 		"pushed_by_hives": String(d.get("AvoidHive", "true")) != "false",
 		"cd": sim.game.creep_defs.get(c.type, {"owner": 0, "group": 0, "target_mask": 0, "preferred": [], "search_radius": 0.0}),
 	})
-	match c.machine:
-		"HiveHunter", "Termite", "SpitterBug":
-			c.state = "FindClosestHive"
-		"TerritorialCreep":
-			# Creep+0x140/+0x144: the territory's centre is where it was made; CreepDefinition+0x64 its radius
-			# (TerritoryRadius). Oracle level 9, spitterbug_guard 6: RandomTerritoryDirector from its first update.
-			c.territory = Vector2(c.pos)
-			c.territory_r = GameData.num(d, "TerritoryRadius", 0.0)
-			c.state = "RandomTerritoryDirector"
-		"DoNothing":
-			c.state = "Idle"  # the bunker under a bunker creep (oracle level 5: CreepSimulator::Idle every update)
-		"ResourceHunter":
-			c.state = "FindClosestResource"
-		"Worker", "Soldier", "Spitter", "WorkerGroup":
-			c.state = "FollowPath"
-		"MoveRandomly":
-			c.state = "RandomDirector"  # the food bug (oracle: RandomDirector from its first update)
-		_:
-			c.state = ""  # not ported yet: the creep stands still
+	# the behaviour machine: pending inputs and each (sub-)machine's current state by path (see _machine_update)
+	c.pending = {}
+	c.mstate = {}
+	c.state = ""
+	if c.machine == "TerritorialCreep":
+		# Creep+0x140/+0x144: the territory's centre is where it was made; CreepDefinition+0x64 its radius
+		# (TerritoryRadius). Oracle level 9, spitterbug_guard 6: RandomTerritoryDirector from its first update.
+		c.territory = Vector2(c.pos)
+		c.territory_r = GameData.num(d, "TerritoryRadius", 0.0)
 
 
 func update(dt: float) -> void:
@@ -140,254 +130,86 @@ func _timers(c: Dictionary, dt: float) -> void:
 
 
 # --- the behaviour machines ---------------------------------------------------------------------------------
+#
+# imf::BehaviorMachine, as the original runs it (evidence C from BehaviorMachine::Input / TakeInput / Update / SetState,
+# the graphs evidence B: data/machines.json, dumped from CreepSimulator's constructor by tools/oracle/dump_machines.py).
+# - Input(event) puts the event into the creep's top machine's set of pending inputs (a set: a second heartbeat while one
+#   is pending changes nothing). Events no state takes stay pending until a state that has a way for them is reached
+#   (oracle level 3, ladybug 28 at row 2201: heartbeats taken in Attack wait, and send it from MoveTarget on to
+#   FindResource at once).
+# - Update(): while any input is pending (TreeHasInput: this machine's set or an outer one's), the current state's ways are
+#   tried in their hash order; every way whose input is pending takes it (TakeInput, from the innermost set outwards) and
+#   sets the state (SetState; a later way of the same old state may fire too). When no way fires (or the state has none),
+#   the state's own Update runs: for a sub-machine state that is the sub-machine's Update. With nothing pending it returns
+#   at once. A sub-machine keeps its state while the machine is elsewhere (SetState does not reset it).
+# - CreepSimulator::UpdateCreeps: Update(), then the instruction named by the innermost current state (GetVirtualState)
+#   runs; an instruction returning 1 repeats both, at most 9 instructions per creep and update.
 
-const WOBBLY := ["WobblyDirector", "MoveTarget", "TurnLeft", "TurnRight"]
-const RANDOMLY := ["RandomDirector", "RandomTurnLeft", "RandomTurnRight"]
+func _machine_def(name: String) -> Dictionary:
+	return sim.game.machines.get(name, {})
 
 
 func _input(c: Dictionary, ev: String) -> void:
-	var s: String = c.state
-	_input_inner(c, ev)
-	if c.state in WOBBLY:
-		c.wob = c.state  # the MoveWobbly sub-machine's own state
-	elif ev == "movebeat" and not s in WOBBLY and c.has("wob"):
-		c.wob = "WobblyDirector"  # it takes its movebeat while the creep is elsewhere
+	if sim.rng.trace != null:
+		sim.rng.trace.append([c.id, "in", ev])
+	c.pending[ev] = true
 
 
-func _input_inner(c: Dictionary, ev: String) -> void:
-	var s: String = c.state
-	if c.machine in ["Worker", "Soldier", "Spitter", "WorkerGroup"]:
-		_input_ant(c, ev)
-		return
-	match c.machine:
-		"MoveRandomly":
-			match ev:
-				"turnLeft": c.state = "RandomTurnLeft"
-				"turnRight": c.state = "RandomTurnRight"
-				"movebeat": c.state = "RandomDirector"
-		"HiveHunter", "Termite", "SpitterBug":
-			# SpitterBug: the same as Termite so far (oracle level 5, spitterbug_bunker 6: FindClosestHive -foundHive->
-			# MoveWobbly; heartbeat -> FindPreferredEnemy -notFoundEnemy-> back to MoveTarget).
-			# Termite (oracle trace of creep 730, rows 7560-7600): the HiveHunter machine plus, on every
-			# heartbeat, FindPreferredEnemy; notFoundEnemy goes back to the state it left.
-			if c.machine == "Termite" or c.machine == "SpitterBug":
-				var outer: bool = s == "FindPreferredEnemy" or (s == "Attack" and c.get("outer_attack", false))
-				if outer and ev == "movebeat":
-					# the hive-hunting sub-machine keeps its state and still takes its own inputs (oracle row
-					# 8026, termite 734: heartbeat and movebeat in MoveTarget -> back in WobblyDirector), also
-					# while the outer machine attacks (row 8531, termite 730)
-					if String(c.get("before_find_enemy", "")) in WOBBLY:
-						c.before_find_enemy = "WobblyDirector"
-						c.wob = "WobblyDirector"
-				if s == "FindPreferredEnemy":
-					if ev == "foundEnemy":
-						c.state = "Attack"
-						c.outer_attack = true
-					elif ev == "notFoundEnemy":
-						c.state = c.get("before_find_enemy", "FindClosestHive")
-						if c.state == "Attack":
-							c.outer_attack = false  # back to the hive-hunting part's own attack
-					return
-				# (not from the outer Attack: termite 738 attacking termite 740 ignores heartbeats, row 8021; the
-				# hive-hunting part's Attack on the hive takes them, row 9333)
-				if ev == "heartbeat" and s != "FindAttacker" and not (s == "Attack" and c.get("outer_attack", false)):
-					c.before_find_enemy = s
-					c.state = "FindPreferredEnemy"
-					return
-				if ev == "targetLost" and s == "Attack" and c.get("outer_attack", false):
-					# notFoundEnemy then resumes the sub-machine where it was, its target unchanged (oracle row
-					# 8531, termite 730: Attack -targetLost-> FindPreferredEnemy -> WobblyDirector, still
-					# targeting the dead firebeetle)
-					c.state = "FindPreferredEnemy"
-					if not c.has("before_find_enemy"):
-						c.before_find_enemy = "FindClosestHive"
-					return
-			# oracle: a fire beetle hit by a soldier while in MoveTarget goes hasAttacker -> FindAttacker ->
-			# foundAttacker -> Attack (row 4488, creep 148)
-			# The outer machine's Attack (reached by foundAttacker) ignores hasAttacker (row 4818, creep 158);
-			# the hive-hunting part's states, its own Attack included, answer it (row 5093, creep 168).
-			# notFoundAttacker goes back to where it was (row 6822, creep 457: Attack on the hive, busy with
-			# it (+0x7c), hit by an ant, FindAttacker -> notFoundAttacker -> Attack in the same update).
-			if ev == "hasAttacker" and s != "FindAttacker" and not (s == "Attack" and c.get("outer_attack", false)):
-				c.before_find_attacker = s
-				c.state = "FindAttacker"
-			elif s == "FindAttacker":
-				if ev == "foundAttacker":
-					c.state = "Attack"
-					c.outer_attack = true
-				elif ev == "notFoundAttacker":
-					c.state = c.get("before_find_attacker", "FindClosestHive")
-			elif s == "FindClosestHive":
-				if ev == "foundHive":
-					# MoveWobbly is a sub-machine: entering it again resumes the state it was left in (oracle
-					# row 8377, termite 738: WobblyDirector -moveTarget-> MoveTarget -targetLost->
-					# FindClosestHive -foundHive-> MoveTarget)
-					c.state = c.get("wob", "WobblyDirector")
-				elif ev == "notFoundHive":
-					c.state = "RandomDirector"  # the MoveRandomly machine
-			elif s in RANDOMLY:
-				# Oracle, after the hive died: a creep that lost it in MoveTarget goes notFoundHive ->
-				# RandomDirector -> turnLeft -> TurnLeft (creep 21, row 4537); one that lost it in Attack
-				# runs RandomDirector twice: its first turn event starts the sub-machine over (creep 9, row
-				# 4539). Probably the machine nesting (Attack sits in the outer HiveHunter machine); taken as
-				# observed until the machine graphs are dumped.
-				if s == "RandomDirector" and ev in ["turnLeft", "turnRight"] and c.get("from_attack", false):
-					c.from_attack = false
-					c.state = "RandomDirector"
-				else:
-					match ev:
-						"turnLeft": c.state = "RandomTurnLeft"
-						"turnRight": c.state = "RandomTurnRight"
-						"movebeat": c.state = "RandomDirector"
-			elif s in WOBBLY:
-				match ev:
-					"moveTarget": c.state = "MoveTarget"
-					"turnLeft": c.state = "TurnLeft"
-					"turnRight": c.state = "TurnRight"
-					"movebeat": c.state = "WobblyDirector"
-					"atTarget":
-						c.state = "Attack"
-						c.outer_attack = false
-					"targetLost": c.state = "FindClosestHive"
-			elif s == "Attack" and ev == "targetLost":
-				c.state = "FindClosestHive"
-				c.from_attack = true
-		"TerritorialCreep":
-			# Oracle level 9 (spitterbug_guard 6, rows 0-400): RandomTerritoryDirector -atTarget-> HoldTerritory
-			# -statebeat-> RandomTerritoryDirector; on every heartbeat FindPreferredEnemyInTerritory, notFoundEnemy back
-			# to the state it left.
-			# the territory part is a sub-machine that keeps its state and takes its statebeat while the creep looks
-			# for enemies (oracle row 2485, guard 8: heartbeat and statebeat in HoldTerritory -> FindPreferredEnemyInTerritory
-			# -notFoundEnemy-> RandomTerritoryDirector)
-			if ev == "statebeat" and s in ["FindPreferredEnemyInTerritory", "Attack"] and c.get("before_find_enemy", "") == "HoldTerritory":
-				c.before_find_enemy = "RandomTerritoryDirector"
-				return
-			if ev == "heartbeat" and s != "FindPreferredEnemyInTerritory" and not (s == "Attack"):
-				c.before_find_enemy = s
-				c.state = "FindPreferredEnemyInTerritory"
-				return
-			match s:
-				"FindPreferredEnemyInTerritory":
-					if ev == "foundEnemy":
-						c.state = "Attack"
-					elif ev == "notFoundEnemy":
-						c.state = c.get("before_find_enemy", "RandomTerritoryDirector")
-				"RandomTerritoryDirector":
-					if ev == "atTarget":
-						c.state = "HoldTerritory"
-				"HoldTerritory":
-					if ev == "statebeat":
-						c.state = "RandomTerritoryDirector"
-				"Attack":
-					if ev == "targetLost":
-						c.state = "RandomTerritoryDirector"
-		"ResourceHunter":
-			# Seen in the oracle (creep 19, a ladybug): FindClosestResource -> MoveTarget; every heartbeat
-			# FindResource (a near search) and, when that finds nothing, FindClosestResource again.
-			# Hit by a creep (oracle level 3, ladybug 30 at row 1797, bitten by termite_guard 8): hasAttacker ->
-			# FindAttacker -foundAttacker-> Attack (the outer machine's, which ignores hasAttacker and heartbeats: rows
-			# 1802-1827); notFoundAttacker goes back to where it was.
-			if ev == "hasAttacker" and s != "FindAttacker" and not (s == "Attack" and c.get("outer_attack", false)):
-				c.before_find_attacker = s
-				c.state = "FindAttacker"
-				return
-			if s == "FindAttacker":
-				if ev == "foundAttacker":
-					c.state = "Attack"
-					c.outer_attack = true
-				elif ev == "notFoundAttacker":
-					c.state = c.get("before_find_attacker", "FindClosestResource")
-				return
-			if s == "Attack" and c.get("outer_attack", false):
-				if ev == "targetLost":
-					c.state = "FindClosestResource"
-					c.outer_attack = false
-				return
-			match s:
-				"FindClosestResource", "FindResource":
-					if ev == "foundResource":
-						c.state = "MoveTarget"
-					elif ev == "notFoundResource":
-						# ResourceHunterPart (tools/oracle/dump_machines.py): FindClosestResource -notFoundResource->
-						# MoveRandomly (oracle level 4, ladybug 12: no free pool left)
-						c.state = "FindClosestResource" if s == "FindResource" else "RandomDirector"
-				"RandomDirector", "RandomTurnLeft", "RandomTurnRight":
-					match ev:
-						"turnLeft": c.state = "RandomTurnLeft"
-						"turnRight": c.state = "RandomTurnRight"
-						"movebeat": c.state = "RandomDirector"
-				"MoveTarget":
-					match ev:
-						"heartbeat": c.state = "FindResource"
-						"atTarget":
-							c.state = "Attack"
-							c.outer_attack = false
-						"targetLost": c.state = "FindClosestResource"
+## BehaviorMachine::Update for the machine at `path` (the creep's machine name, then the sub-machine states down to it).
+func _machine_update(c: Dictionary, path: String, m: Dictionary) -> void:
+	var cur: Dictionary = c.mstate
+	while not (c.pending as Dictionary).is_empty():
+		var st: String = cur.get(path, m.start)
+		var sd: Dictionary = m.states.get(st, {})
+		var ways: Array = sd.get("order", [])
+		var fired := false
+		for w in ways:
+			if c.pending.has(w[0]):
+				c.pending.erase(w[0])
+				cur[path] = w[1]
+				fired = true
+		if not fired:
+			if sd.get("kind", "") == "machine":
+				_machine_update(c, path + "/" + st, _machine_def(st))
+			return
 
 
-## The ant machines (assembled in CreepSimulator's constructor; tools/machines.py and the event names read
-## from its map literals): FindAndGather = FollowPath -heartbeat-> FindResource -foundResource->
-## GatherResource -subGatherResource-> SubGatherResource; notFoundResource and doneGatherResource /
-## doneSubGatherResource lead back to FollowPath.
-func _input_ant(c: Dictionary, ev: String) -> void:
-	# Workers check for enemies on every statebeat, whatever they are doing, and go back to that state
-	# afterwards (oracle rows 7243 and 7950, workers 699 and 762: GatherResource -statebeat->
-	# FindEnemyToFleeFrom -notFoundEnemy / Flee -doneFleeing-> GatherResource).
-	if ev == "statebeat" and c.machine == "Worker" and not c.state in ["FindEnemyToFleeFrom", "Flee"]:
-		c.before_flee = c.state
-		c.state = "FindEnemyToFleeFrom"
-		return
-	match c.state:
-		"FollowPath":
-			if ev == "heartbeat":
-				if c.machine == "Worker":
-					c.state = "FindResource"
-				elif c.machine in ["Soldier", "Spitter"]:
-					c.state = "FindPreferredEnemy"  # the SearchAndDestroy sub-machine
-		"FindEnemyToFleeFrom":
-			if ev == "foundEnemy":
-				c.state = "Flee"
-			elif ev == "notFoundEnemy":
-				c.state = c.get("before_flee", "FollowPath")
-		"Flee":
-			if ev == "doneFleeing":
-				c.state = c.get("before_flee", "FollowPath")
-		"FindPreferredEnemy":
-			if ev == "foundEnemy":
-				c.state = "Attack"
-			elif ev == "notFoundEnemy":
-				c.state = "FollowPath"
-		"Attack":
-			if ev == "targetLost":
-				c.state = "FindPreferredEnemy"
-		"FindResource":
-			if ev == "foundResource":
-				c.state = "GatherResource"
-			elif ev == "notFoundResource":
-				c.state = "FollowPath"
-		"GatherResource":
-			if ev == "doneGatherResource":
-				# FindResource first (oracle row 7950, worker 762: doneGatherResource FindResource
-				# notFoundResource FollowPath); a worker that carries or flees finds nothing there
-				c.state = "FindResource"
-			elif ev == "subGatherResource":
-				c.state = "SubGatherResource"
-		"SubGatherResource":
-			if ev == "doneSubGatherResource":
-				c.state = "FollowPath"
+## BehaviorMachine::GetVirtualState: the innermost current state's name.
+func virtual_state(c: Dictionary) -> String:
+	var path: String = c.machine
+	var m := _machine_def(path)
+	if m.is_empty():
+		return ""
+	var st: String = c.mstate.get(path, m.start)
+	while true:
+		var sd: Dictionary = m.states.get(st, {})
+		if sd.get("kind", "") != "machine":
+			return st
+		path = path + "/" + st
+		m = _machine_def(st)
+		st = c.mstate.get(path, m.start)
+	return st
 
 
 func _run(c: Dictionary, dt: float) -> void:
-	for i in 8:
+	var m := _machine_def(c.machine)
+	if m.is_empty():
+		return
+	for i in 9:
+		_machine_update(c, c.machine, m)
+		var s := virtual_state(c)
+		c.state = s
+		if sim.rng.trace != null:
+			sim.rng.trace.append([c.id, "fn", s])
 		var r := 0
-		match c.state:
+		match s:
 			"FindClosestHive": r = _find_closest_hive(c)
 			"FindClosestResource": r = _find_closest_resource(c)
 			"FindResource": r = _find_resource(c, c.home != 0 if c.has("home") else false)
 			"WobblyDirector": r = _wobbly_director(c, dt)
 			"MoveTarget": r = _move_target(c, dt)
-			"TurnLeft", "RandomTurnLeft": r = _turn(c, dt, -1.0)
-			"TurnRight", "RandomTurnRight": r = _turn(c, dt, 1.0)
+			"TurnLeft": r = _turn(c, dt, -1.0)
+			"TurnRight": r = _turn(c, dt, 1.0)
 			"RandomDirector": r = _random_director(c)
 			"Attack": r = _attack(c, dt)
 			"FollowPath": r = _follow_path(c, dt)
@@ -401,8 +223,14 @@ func _run(c: Dictionary, dt: float) -> void:
 			"Idle": r = _idle(c)
 			"GatherResource": r = _gather_resource(c, dt)
 			"SubGatherResource": r = _sub_gather_resource(c)
-			_: r = 0
-		if r == 0:
+			"StraightenDirector": r = _straighten_director(c, dt)
+			"MoveForwardTarget": r = _move_forward_target(c, dt)
+			_:
+				if not sim.missing_instructions.has(s):
+					sim.missing_instructions[s] = true
+					push_warning("CreepSim: instruction %s not ported (%s)" % [s, c.type])
+				r = 0
+		if r == 0 or not c.get("alive", true):
 			return
 
 
@@ -781,6 +609,61 @@ func _random_territory_director(c: Dictionary, dt: float) -> int:
 		c.statebeat = 0.009999999776482582
 	_input(c, "atTarget")
 	return 1
+
+
+## CreepSimulator::StraightenDirector (0x3d0864, evidence C): once inside the world, movebeat NextFp(0.7, 1.2) and a
+## waypoint 100 ahead along the path finder's way to goal 0 (PathFinder::GetDirection), then "moveForwardTarget".
+func _straighten_director(c: Dictionary, dt: float) -> int:
+	if _move_inside_world(c, dt) != 0:
+		return 0
+	c.movebeat = sim.rng.next_fp_range(0.699999988079071, 1.2000000476837158)
+	var d := pf.direction_internal(c.pos.x, c.pos.y, pf.lookup(c.pos.x, c.pos.y), 0)
+	c.has_wp = true
+	c.wp = Vector2(F32.mla(c.pos.x, d.x, 100.0), F32.mla(c.pos.y, d.y, 100.0))
+	_input(c, "moveForwardTarget")
+	return 1
+
+
+## CreepSimulator::MoveForwardTarget (0x3d1194, evidence C): turn towards the waypoint at 0.75 rad/s, faster near it
+## (7 - distance / 20.8 below 130), and walk ahead; "atTarget" once the target is within AttackRadius (centre distance,
+## Simulator::ObjectWithinRange), "targetLost" without a waypoint or a target.
+func _move_forward_target(c: Dictionary, dt: float) -> int:
+	if not c.has_wp:
+		_update_position_and_rotation(c, dt, c.pos.x, c.pos.y, 0.0, 0.0)
+		_input(c, "targetLost")
+		return 0
+	var vx := F32.sub(c.wp.x, c.pos.x)
+	var vy := F32.sub(c.wp.y, c.pos.y)
+	var dist := F32.sqrt32(F32.mla(F32.mul(vx, vx), vy, vy))
+	var n := _safe_normalized(vx, vy)
+	if n.x == 0.0 and n.y == 0.0:
+		n = Vector2(1.0, 0.0)
+	var goal := F32.get_angle(n.x, n.y)
+	var k := F32.mla(7.0, dist, -0.048076923936605453) if dist < 130.0 else 0.75
+	var max_turn := F32.mul(k, dt)
+	var delta := F32.smallest_angle_delta(c.rot, goal)
+	var a := goal
+	if not (max_turn > absf(delta)):
+		var s := max_turn if delta > 0.0 else (-max_turn if delta < 0.0 else 0.0)
+		a = F32.add(s, c.rot)
+	var tx := F32.mla(c.pos.x, F32.cosf(a), 1000.0)
+	var ty := F32.mla(c.pos.y, F32.sinf(a), 1000.0)
+	_update_position_and_rotation(c, dt, tx, ty, F32.mul(_move_speed(c), dt), 0.0)
+	var t := _entity(c.target)
+	if t.is_empty():
+		_input(c, "targetLost")
+		return 0
+	if _object_within_range(c, t):
+		_input(c, "atTarget")
+	return 0
+
+
+## Simulator::ObjectWithinRange: centre distance <= the target's radius + AttackRadius.
+func _object_within_range(c: Dictionary, t: Dictionary) -> bool:
+	var dx := F32.sub(t.pos.x, c.pos.x)
+	var dy := F32.sub(t.pos.y, c.pos.y)
+	var dist := F32.sqrt32(F32.mla(F32.mul(dx, dx), dy, dy))
+	return F32.add(float(t.get("radius", 0.0)), c.attack_radius) >= dist
 
 
 ## CreepSimulator::HoldTerritory: stand (UpdatePositionAndRotation to its own place, step 0).

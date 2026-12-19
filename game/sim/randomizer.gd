@@ -8,6 +8,8 @@ var z: int = 0x159A55E5
 var w: int = 0
 ## Number of uint draws so far (for tests: compare with the oracle's draw count).
 var draws: int = 0
+## When not null, every draw appends [-1, "rand", kind] (tests/replay.gd's trace, the format of tools/oracle/trace_events.py).
+var trace = null
 
 
 func _init(seed_value: int = 0) -> void:
@@ -21,6 +23,8 @@ func set_state(z_value: int, w_value: int) -> void:
 
 func get_uint() -> int:
 	draws += 1
+	if trace != null:
+		trace.append([-1, "rand", "draw"])
 	z = (36969 * (z & 0xFFFF) + (z >> 16)) & 0xFFFFFFFF
 	w = (18000 * (w & 0xFFFF) + (w >> 16)) & 0xFFFFFFFF
 	return ((z << 16) + w) & 0xFFFFFFFF

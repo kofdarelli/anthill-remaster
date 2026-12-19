@@ -15,6 +15,9 @@ var bodies: Dictionary = {}
 var creep_defs: Dictionary = {}
 ## The upgrades bought (Upgrades.apply has rewritten the unit table for them; Courage is read where it acts).
 var upgrades: Array = []
+## The behaviour machines (data/machines.json, tools/oracle/dump_machines.py): name -> {"start", "states": {name ->
+## {"kind": "instruction" | "machine", "order": [[input, next state], ...] in the original's hash order}}}.
+var machines: Dictionary = {}
 
 
 static func load_all() -> GameData:
@@ -27,6 +30,23 @@ static func load_all() -> GameData:
 	var bf := FileAccess.open(LevelData.data_dir().path_join("bodies.json"), FileAccess.READ)
 	if bf:
 		G.bodies = JSON.parse_string(bf.get_as_text())
+	var mf := FileAccess.open(LevelData.data_dir().path_join("machines.json"), FileAccess.READ)
+	if mf:
+		var raw: Dictionary = JSON.parse_string(mf.get_as_text()).machines
+		for n in raw:
+			var states := {}
+			for s in raw[n].states:
+				var ways := {}
+				var keys: Array = []
+				for w in s.transitions:
+					ways[w[0]] = w[1]
+					keys.append(w[0])
+				# BehaviorMachine::Update tries a state's ways in its unordered map's order (11 buckets)
+				var order: Array = []
+				for k in Simulator.boost_order(keys, 11):
+					order.append([k, ways[k]])
+				states[s.name] = {"kind": s.kind, "order": order}
+			G.machines[n] = {"start": raw[n].start, "states": states}
 	return G
 
 
