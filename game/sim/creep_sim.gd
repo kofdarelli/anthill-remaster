@@ -62,6 +62,12 @@ func on_creep_created(c: Dictionary) -> void:
 	match c.machine:
 		"HiveHunter", "Termite", "SpitterBug":
 			c.state = "FindClosestHive"
+		"TerritorialCreep":
+			# Creep+0x140/+0x144: the territory's centre is where it was made; CreepDefinition+0x64 its radius
+			# (TerritoryRadius). Oracle level 9, spitterbug_guard 6: RandomTerritoryDirector from its first update.
+			c.territory = Vector2(c.pos)
+			c.territory_r = GameData.num(d, "TerritoryRadius", 0.0)
+			c.state = "RandomTerritoryDirector"
 		"DoNothing":
 			c.state = "Idle"  # the bunker under a bunker creep (oracle level 5: CreepSimulator::Idle every update)
 		"ResourceHunter":
@@ -246,9 +252,57 @@ func _input_inner(c: Dictionary, ev: String) -> void:
 			elif s == "Attack" and ev == "targetLost":
 				c.state = "FindClosestHive"
 				c.from_attack = true
+		"TerritorialCreep":
+			# Oracle level 9 (spitterbug_guard 6, rows 0-400): RandomTerritoryDirector -atTarget-> HoldTerritory
+			# -statebeat-> RandomTerritoryDirector; on every heartbeat FindPreferredEnemyInTerritory, notFoundEnemy back
+			# to the state it left.
+			# the territory part is a sub-machine that keeps its state and takes its statebeat while the creep looks
+			# for enemies (oracle row 2485, guard 8: heartbeat and statebeat in HoldTerritory -> FindPreferredEnemyInTerritory
+			# -notFoundEnemy-> RandomTerritoryDirector)
+			if ev == "statebeat" and s in ["FindPreferredEnemyInTerritory", "Attack"] and c.get("before_find_enemy", "") == "HoldTerritory":
+				c.before_find_enemy = "RandomTerritoryDirector"
+				return
+			if ev == "heartbeat" and s != "FindPreferredEnemyInTerritory" and not (s == "Attack"):
+				c.before_find_enemy = s
+				c.state = "FindPreferredEnemyInTerritory"
+				return
+			match s:
+				"FindPreferredEnemyInTerritory":
+					if ev == "foundEnemy":
+						c.state = "Attack"
+					elif ev == "notFoundEnemy":
+						c.state = c.get("before_find_enemy", "RandomTerritoryDirector")
+				"RandomTerritoryDirector":
+					if ev == "atTarget":
+						c.state = "HoldTerritory"
+				"HoldTerritory":
+					if ev == "statebeat":
+						c.state = "RandomTerritoryDirector"
+				"Attack":
+					if ev == "targetLost":
+						c.state = "RandomTerritoryDirector"
 		"ResourceHunter":
 			# Seen in the oracle (creep 19, a ladybug): FindClosestResource -> MoveTarget; every heartbeat
 			# FindResource (a near search) and, when that finds nothing, FindClosestResource again.
+			# Hit by a creep (oracle level 3, ladybug 30 at row 1797, bitten by termite_guard 8): hasAttacker ->
+			# FindAttacker -foundAttacker-> Attack (the outer machine's, which ignores hasAttacker and heartbeats: rows
+			# 1802-1827); notFoundAttacker goes back to where it was.
+			if ev == "hasAttacker" and s != "FindAttacker" and not (s == "Attack" and c.get("outer_attack", false)):
+				c.before_find_attacker = s
+				c.state = "FindAttacker"
+				return
+			if s == "FindAttacker":
+				if ev == "foundAttacker":
+					c.state = "Attack"
+					c.outer_attack = true
+				elif ev == "notFoundAttacker":
+					c.state = c.get("before_find_attacker", "FindClosestResource")
+				return
+			if s == "Attack" and c.get("outer_attack", false):
+				if ev == "targetLost":
+					c.state = "FindClosestResource"
+					c.outer_attack = false
+				return
 			match s:
 				"FindClosestResource", "FindResource":
 					if ev == "foundResource":
@@ -258,7 +312,9 @@ func _input_inner(c: Dictionary, ev: String) -> void:
 				"MoveTarget":
 					match ev:
 						"heartbeat": c.state = "FindResource"
-						"atTarget": c.state = "Attack"
+						"atTarget":
+							c.state = "Attack"
+							c.outer_attack = false
 						"targetLost": c.state = "FindClosestResource"
 
 
@@ -332,6 +388,10 @@ func _run(c: Dictionary, dt: float) -> void:
 			"FindEnemyToFleeFrom": r = _find_enemy_to_flee_from(c)
 			"Flee": r = _flee(c)
 			"FindPreferredEnemy": r = _find_preferred_enemy(c)
+			"FindPreferredEnemyInTerritory": r = _find_preferred_enemy(c, c.territory, c.territory_r)
+			"RandomTerritoryDirector": r = _random_territory_director(c, dt)
+			"HoldTerritory": r = _hold_territory(c, dt)
+			"Idle": r = _idle(c)
 			"GatherResource": r = _gather_resource(c, dt)
 			"SubGatherResource": r = _sub_gather_resource(c)
 			_: r = 0
@@ -470,16 +530,19 @@ func _find_attacker(c: Dictionary) -> int:
 ## radius + their radius), in the order of its preferred types, the first living creep (not a worker_group,
 ## def+8 = 2) that attacks a hive or is within EnemySearchRadius + its radius.
 ## (The cell system's visiting order only matters for ties; here it is the creep list's order.)
-func _find_preferred_enemy(c: Dictionary) -> int:
-	var R: float = c.cd.search_radius
+## FindPreferredEnemyInTerritory passes the territory (Creep::GetTerritory: its centre +0x140, radius def+0x64) as the
+## circle instead of the creep's position and EnemySearchRadius.
+func _find_preferred_enemy(c: Dictionary, centre = null, radius := -1.0) -> int:
+	var R: float = c.cd.search_radius if radius < 0.0 else radius
+	var at: Vector2 = c.pos if centre == null else centre
 	var q := maxf(R, 80.0)
 	var mask := int(c.cd.target_mask)
 	var cands: Array = []
 	for o in sim.creeps:
 		if o == c or o.fresh or not o.get("alive", true) or (int(o.cd.group) & mask) == 0:
 			continue
-		var dx := F32.sub(o.pos.x, c.pos.x)
-		var dy := F32.sub(o.pos.y, c.pos.y)
+		var dx := F32.sub(o.pos.x, at.x)
+		var dy := F32.sub(o.pos.y, at.y)
 		var d2 := F32.add(F32.mul(dx, dx), F32.mul(dy, dy))
 		var qr := F32.add(q, o.radius)
 		if d2 < F32.mul(qr, qr):
@@ -505,8 +568,8 @@ func _find_preferred_enemy(c: Dictionary) -> int:
 		var tgt := _entity(o.get("target", 0))
 		var ok: bool = not tgt.is_empty() and tgt == sim.hive
 		if not ok:
-			var dx := F32.sub(c.pos.x, o.pos.x)
-			var dy := F32.sub(c.pos.y, o.pos.y)
+			var dx := F32.sub(at.x, o.pos.x)
+			var dy := F32.sub(at.y, o.pos.y)
 			var rr := F32.add(o.radius, R)
 			ok = F32.add(F32.mul(dx, dx), F32.mul(dy, dy)) < F32.mul(rr, rr)
 		if ok:
@@ -680,6 +743,49 @@ func _wobbly_director(c: Dictionary, dt: float) -> int:
 		1: _input(c, "turnRight")
 		_: _input(c, "moveTarget")
 	return 1
+
+
+## CreepSimulator::RandomTerritoryDirector (0x3d1a5c, evidence C; oracle level 9): pick a point in the territory (up to 20
+## tries: NextNormal = FromAngle(NextFp(2 pi)), then NextFp(radius x 0.5) along it from the centre, until the path finder
+## says the point is free), walk to it at MoveSpeed (arrived within twice the step); there the statebeat is NextFp(1.2, 5),
+## or 0.01 when Next(2) is 0, and "atTarget".
+func _random_territory_director(c: Dictionary, dt: float) -> int:
+	if _move_inside_world(c, dt) != 0:
+		return 0
+	if not c.has_wp:
+		var p := Vector2.ZERO
+		for i in 20:
+			var a := sim.rng.next_fp_scale(F32.TWO_PI)
+			var nx := F32.cosf(a)
+			var ny := F32.sinf(a)
+			var f := sim.rng.next_fp_scale(F32.mul(c.territory_r, 0.5))
+			p = Vector2(F32.mla(c.territory.x, f, nx), F32.mla(c.territory.y, f, ny))
+			if not pf.is_overlapped(p.x, p.y):
+				break
+		c.has_wp = true
+		c.wp = p
+		return 0
+	var step := F32.mul(_move_speed(c), dt)
+	if _update_position_and_rotation(c, dt, c.wp.x, c.wp.y, step, F32.add(step, step)) == 0:
+		return 0
+	c.has_wp = false
+	c.statebeat = sim.rng.next_fp_range(1.2000000476837158, 5.0)
+	if sim.rng.next_n(2) == 0:
+		c.statebeat = 0.009999999776482582
+	_input(c, "atTarget")
+	return 1
+
+
+## CreepSimulator::HoldTerritory: stand (UpdatePositionAndRotation to its own place, step 0).
+func _hold_territory(c: Dictionary, dt: float) -> int:
+	_update_position_and_rotation(c, dt, c.pos.x, c.pos.y, 0.0, 0.0)
+	return 0
+
+
+## CreepSimulator::Idle: TriggerAnimation("idle") only.
+func _idle(c: Dictionary) -> int:
+	trigger_animation(c, "idle")
+	return 0
 
 
 ## CreepSimulator::RandomDirector: like WobblyDirector, but only turns (Next(0, 2): 0 left, 1 right).
