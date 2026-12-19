@@ -872,7 +872,9 @@ and the PC settings stay). The oracle has no stand-in for the native box, so it 
   (Defaults), then every action with two key slots and its mouse alternative; a click on a slot waits for the next key
   (Esc cancels), a key taken by another action of an overlapping group is swapped, right click clears. Saved at once.
   The original's page is unchanged (the draw lists above are taken with `Pc.on` false).
-- *The main menu's Exit* (the store builds' hidden "Return to Games Menu") is shown and quits.
+- *The main menu's Exit* (the store builds' hidden "Return to Games Menu") is shown and quits; it and closing the
+  window go through `Sound.end` (the sound stopped and its playbacks freed first).
+- *The wheel over a volume slider* moves it a twentieth per notch (up louder), as its knob's drag does (2026-12-20).
 - *The controls guide* (`ControlsGuide`, the `menu_rate` dialog with General Hardass's close-up): shown once before the
   first Play, again from Options > Keys; it names the current keys as a two-column list (what, then how), the general
   right of it, Change keys and Got it as round buttons in the panel's bottom corners (the dialog's own Back is hidden:
