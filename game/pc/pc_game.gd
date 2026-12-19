@@ -13,7 +13,7 @@ class_name PcGame
 extends RefCounted
 
 const PAN_SPEED := 6.0  # screen units per frame (360 a second) for the camera keys
-const KEY_ZOOM := 1.025  # per frame, + / -
+const KEY_ZOOM := 1.025  # per frame, the zoom keys (= / -)
 const WHEEL_ZOOM := 1.1  # per wheel step
 const WHEEL_PAN := 40.0  # screen units per Shift+wheel step
 const EDGE := 6.0  # screen units from the window's edge where edge scrolling starts

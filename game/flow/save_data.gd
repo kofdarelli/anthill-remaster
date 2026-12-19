@@ -16,6 +16,9 @@ var best := {}  # level name -> best score
 var cheats := {"stars_tier1": false, "stars_tier2": false}  # the two star packs the shop sold
 var upgrades: Array = []  # the upgrades bought, in the order bought (SessionSystem+0x18)
 var persist := true  # false in tests: nothing written
+## Settings the original kept in its SettingsHandler beside the progress: "UpgradeHelpShown" (the upgrades menu's
+## first-visit help was shown; UpgradeMenu::OnIntroEnded). A reset of the progress keeps them.
+var seen := {}
 
 
 static func load_from(p: String) -> SaveData:
@@ -33,6 +36,8 @@ static func load_from(p: String) -> SaveData:
 			for k in d.get("upgrades", []):
 				if Upgrades.table().has(String(k)) and not String(k) in s.upgrades:
 					s.upgrades.append(String(k))
+			for k in d.get("seen", {}):
+				s.seen[String(k)] = bool(d.seen[k])
 	return s
 
 
@@ -43,7 +48,7 @@ func save() -> void:
 	if f == null:
 		push_error("cannot write " + path)
 		return
-	f.store_string(JSON.stringify({"version": VERSION, "unlocked": unlocked.keys(), "best": best, "cheats": cheats, "upgrades": upgrades}, "  "))
+	f.store_string(JSON.stringify({"version": VERSION, "unlocked": unlocked.keys(), "best": best, "cheats": cheats, "upgrades": upgrades, "seen": seen}, "  "))
 	f.close()
 
 

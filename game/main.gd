@@ -72,7 +72,7 @@ func _ready() -> void:
 		return
 	standalone = true
 	level_name = args[0]
-	var root := ProjectSettings.globalize_path("res://").path_join("..").simplify_path()
+	var root := GameRoot.path()
 	if args.size() > 1 and args[1] == "replay":
 		const ReplayPlay := preload("res://tests/replay_play.gd")
 		replay = ReplayPlay.read_touches(root.path_join("build/oracle/%s.play.jsonl" % level_name))
@@ -214,6 +214,8 @@ func _physics_process(_dt: float) -> void:
 	if moved != null:
 		world.touch("Moved", _hud("Moved", moved[1]))
 	pending.clear()
+	# widescreen: the trail drawing's edge scroll starts as far from the window's edge as on the phone's screen
+	sim.trail_sim.edge_margin = Wide.margin(get_viewport().get_visible_rect().size) if Wide.on and is_inside_tree() else Vector2.ZERO
 	var list := run.step(replay.get(frame, []))
 	if sim == null:
 		# the level's fade out ended in this frame: the System switches to the menus and they run and draw in the
@@ -244,7 +246,10 @@ func _save_shot(f: int) -> void:
 func _menus_process() -> void:
 	_key_tap_release()
 	for t in pending:
-		flow.touch(t[0], t[1])
+		# widescreen: a finger on a menu button pinned to the window's corner goes to the button where the original
+		# has it (a key's tap is there already)
+		flow.touch(t[0], t[1] if t.size() > 2 or not Wide.on or not is_inside_tree() \
+			else Wide.remap_menu_touch(t[0], t[1], get_viewport().get_visible_rect().size))
 	pending.clear()
 	var list := flow.step()
 	if sim == null:
@@ -292,6 +297,8 @@ func _key_menus() -> Array:
 		return [vis.world_menu, vis.won].filter(func(m): return m != null)
 	if flow == null or flow.state != 1 or flow.current == null or flow.next_menu != null or flow.fade_state != 0:
 		return []
+	if flow.current.overlay != null:
+		return [flow.current.overlay]  # a message box over the menu takes the keys alone
 	return [flow.current]
 
 
@@ -368,6 +375,10 @@ func _pc_input(e: InputEvent) -> bool:
 				if click and mb.button_index == MOUSE_BUTTON_RIGHT:
 					_right_click(p)
 			return true
+		MOUSE_BUTTON_XBUTTON1:
+			if mb.pressed and not _options_capturing():
+				_back_action()
+			return true
 		MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN, MOUSE_BUTTON_WHEEL_LEFT, MOUSE_BUTTON_WHEEL_RIGHT:
 			if not mb.pressed:
 				return true
@@ -392,21 +403,39 @@ func _pc_input(e: InputEvent) -> bool:
 	return false
 
 
+## The mouse's side Back button (XBUTTON1): what the Back key does, wherever (a level: pause or cancel; a menu: its own
+## back first, then its Back button).
+func _back_action() -> void:
+	if sim == null and flow != null and flow.state == 0:
+		flow._logos_end()
+		return
+	var menus_now := _key_menus()
+	if sim != null and menus_now.is_empty():
+		pcg.back()
+		return
+	for m in menus_now:
+		if m is MenuScreen and (m as MenuScreen).on_key.is_valid() and (m as MenuScreen).on_key.call("back"):
+			return
+	_key_tap(MenuNav.back_point(menus_now))
+
+
 func _options_capturing() -> bool:
 	return flow != null and flow.options != null and flow.current == flow.options.screen and not flow.options.capture.is_empty()
 
 
-## A right click: in a level the pop-up's cancel or a selected trail's deselection; in the menus Back (on the Keys
-## page over a key: that key cleared).
+## A right click: in a level the pop-up's cancel or a selected trail's deselection; in the menus (the pause menu
+## too) Back, as the Back key (on the Keys page over a key: that key cleared).
 func _right_click(p: Vector2) -> void:
-	if sim != null:
-		var menus_now := _key_menus()
-		if menus_now.is_empty():
-			pcg.actions.append("cancel")
+	var menus_now := _key_menus()
+	if sim != null and menus_now.is_empty():
+		pcg.actions.append("cancel")
 		return
 	if flow != null and flow.options != null and flow.current == flow.options.screen and flow.options.right_click(p):
 		return
-	_key_tap(MenuNav.back_point(_key_menus()))
+	for m in menus_now:
+		if m is MenuScreen and (m as MenuScreen).on_key.is_valid() and (m as MenuScreen).on_key.call("back"):
+			return
+	_key_tap(MenuNav.back_point(menus_now))
 
 
 func _pc_key(k: InputEventKey) -> bool:

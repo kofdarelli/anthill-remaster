@@ -51,7 +51,7 @@ const ACTIONS := [
 	["delete_trail", "Delete trail", "game", [KEY_DELETE, null], "Click the X"],
 	["pause", "Pause", "game", [KEY_P, null], "Pause button"],
 	["confirm", "Next, OK", "both", [KEY_ENTER, KEY_SPACE], "Left click"],
-	["back", "Back, cancel, pause", "both", [KEY_ESCAPE, KEY_BACKSPACE], "Right click"],
+	["back", "Back, cancel, pause", "both", [KEY_ESCAPE, KEY_BACKSPACE], "Right, side Back"],
 	["menu_up", "Menu: up", "menu", [KEY_UP, null], "Mouse"],
 	["menu_down", "Menu: down", "menu", [KEY_DOWN, null], "Mouse"],
 	["menu_left", "Menu: left", "menu", [KEY_LEFT, null], "Mouse"],
@@ -257,7 +257,8 @@ static func reset_keys() -> void:
 	save()
 
 
-## A binding's name as the keyboard shows it ("W", "Up", "Alt+Enter", "Num 1").
+## A binding's name as the keyboard shows it ("W", "Up", "Alt+Enter", "Num 1"): what is printed on the key (the zoom-in
+## key is "=", the one left of Backspace on a US keyboard; "+" is only its shifted sign).
 static func key_name(b: Variant) -> String:
 	if b == null:
 		return ""
@@ -266,10 +267,8 @@ static func key_name(b: Variant) -> String:
 	var shown := DisplayServer.keyboard_get_keycode_from_physical(k) if k < KEY_SPECIAL and DisplayServer.get_name() != "headless" else k
 	var n := OS.get_keycode_string(shown if shown != KEY_NONE else k)
 	var nice := {"Kp 1": "Num 1", "Kp 2": "Num 2", "Kp 3": "Num 3", "Kp 4": "Num 4", "Kp Add": "Num +",
-		"Kp Subtract": "Num -", "Equal": "+", "Minus": "-", "Escape": "Esc", "Pageup": "PgUp", "Pagedown": "PgDn",
+		"Kp Subtract": "Num -", "Equal": "=", "Minus": "-", "Escape": "Esc", "Pageup": "PgUp", "Pagedown": "PgDn",
 		"Backspace": "Backspace", "Kp Enter": "Num Enter", "Delete": "Del", "Space": "Space"}
-	if k == KEY_EQUAL:
-		n = "+"
 	n = nice.get(n, n)
 	var pre := ""
 	if b.ctrl:

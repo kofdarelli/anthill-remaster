@@ -16,8 +16,13 @@
 ##     Upgrade button is disabled unless the upgrade can be bought.
 ## Update: each ant's close-up grows to 1.15 (the info box's unit) or shrinks to 0.85 and greys (the others) at 0.7 per
 ## second; on screen 0 all go back to 1.
-## The original also shows two native message boxes, the first-visit help (OnIntroEnded) and "Skip upgrade?" (Back
-## with nothing bought); they are platform dialogs and not drawn by the game, so the port leaves them out.
+## The original also shows two native message boxes (Android dialogs, outside the game's drawing): the first-visit help
+## (OnIntroEnded 0x281498: once, the "UpgradeHelpShown" setting; MessageBoxHandler::ShowAlert with
+## menu_upgrades_help_title / _message / _button_text) and "Skip upgrade?" (OnBackPressed 0x283ae8: with more than 2
+## stars won and none spent, GetUnlockedStarsCount > 2 and GetFreeStarsCount >= it, ShowYesNo with
+## menu_upgrades_reminder_title / _message / _button_yes / _button_no; ExitScreenCallback(1), Yes, leaves, No stays).
+## In play the port draws them in the game's own dialog art over the menu (MessageBox, the menu's overlay); in the
+## oracle comparisons (Pc.on false) they are left out, as the oracle has no dialog layer.
 class_name UpgradeScreen
 extends RefCounted
 
@@ -48,6 +53,8 @@ var selected := ""  # +0x9c: the upgrade the info box shows
 var scales := {}  # CharacterItem +4 per unit
 var _dirty := false  # +0xa0: text fields to update in the next Update (a purchase came in)
 var main_items: Array = []  # +0x80: the columns' items
+var _back: Callable
+var _intro_seen := false  # OnIntroEnded ran
 
 
 func _init(f: GameFlow, back: Callable, store: Callable) -> void:
@@ -58,7 +65,8 @@ func _init(f: GameFlow, back: Callable, store: Callable) -> void:
 	m.panel = "panel_upgrades"
 	m.panel_grow = 18.0
 	m.label("label_mainmenu", "white_menu_medium", f.t("menu_upgrades_button_back"), 7)
-	m.button("button_mainmenu", back)
+	_back = back
+	m.button("button_mainmenu", _back_pressed)
 	m.label("label_buystars", "white_menu_medium", f.t("menu_upgrades_button_buystars"), 3)
 	m.button("button_buystars", store)
 	m.label("label_upgrades", "map_title", f.t("menu_upgrades_title"), 7)
@@ -151,6 +159,9 @@ func _buy() -> void:
 ## UpgradeMenu::Update: the close-ups' scale and colour, then the menu (AbstractMenu::Update runs before this hook in
 ## MenuScreen.update; the original scales first, which only matters for the frame a scale changes).
 func _update(dt: float) -> void:
+	if not _intro_seen and screen.menu.anim == GameMenu.IDLE:
+		_intro_seen = true
+		_on_intro_ended()
 	if _dirty:
 		_dirty = false
 		update_text_fields()
@@ -178,3 +189,49 @@ func _update(dt: float) -> void:
 				var t := F32.add(F32.mul(F32.add(s, -SMALL), -6.666667938232422), 1.0)
 				var g := F32.add(F32.mul(t, 0.4000000059604645), F32.sub(1.0, t))
 				n.tint = Color(g, g, g, 1.0)
+
+
+# ---- the two native message boxes, in the game's dialog art (MessageBox) ---------------------------------------
+
+## Whether the boxes are shown: in play, not in the oracle comparisons (the oracle has no dialog layer).
+static func dialogs() -> bool:
+	return Pc.on
+
+
+## UpgradeMenu::OnIntroEnded: the help, once (the UpgradeHelpShown setting, saved at once).
+func _on_intro_ended() -> void:
+	if save.seen.get("UpgradeHelpShown", false):
+		return
+	if dialogs():
+		screen.overlay = MessageBox.make(flow, flow.t("menu_upgrades_help_title"), flow.t("menu_upgrades_help_message"),
+			["m", "icon_star_upgraded_gfx"],
+			[["button_rate", RoundButton.make("glyph", "button_check_gfx", flow.t("menu_upgrades_help_button_text"), true), _close_box]],
+			"button_rate")
+		screen.overlay.set_focus("button_rate")
+	save.seen["UpgradeHelpShown"] = true
+	save.save()
+
+
+## UpgradeMenu::OnBackPressed: with more than 2 stars won and none of them spent, "Skip upgrade?" first; else back.
+func _back_pressed() -> void:
+	var free := save.free_stars()
+	var won := save.unlocked_stars()
+	if (won < 1 or won <= free) and won > 2 and dialogs():
+		screen.overlay = MessageBox.make(flow, flow.t("menu_upgrades_reminder_title"), flow.t("menu_upgrades_reminder_message"),
+			["m", "icon_star_upgraded_gfx"], [
+				["button_dontrate", RoundButton.make("menu", "menubutton_exit_gfx", flow.t("menu_upgrades_reminder_button_no")), _close_box],
+				["button_rate", RoundButton.make("glyph", "button_check_gfx", flow.t("menu_upgrades_reminder_button_yes"), true), _leave],
+			], "button_dontrate")
+		screen.overlay.set_focus("button_dontrate")
+		return
+	_back.call()
+
+
+func _close_box() -> void:
+	screen.overlay = null
+
+
+## ExitScreenCallback(1): Yes, the upgrades menu is left.
+func _leave() -> void:
+	screen.overlay = null
+	_back.call()

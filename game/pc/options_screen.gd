@@ -220,48 +220,15 @@ func _back() -> void:
 # ---- Reset progress: the native Yes / No box, in the game's dialog art ---------------------------------------
 
 func _reset_pressed() -> void:
-	var m := MenuScreen.make(scene, "menu_rate", ExtraScreens.ORDER)
-	m.panel = "panel_rate"
-	m.panel_grow = 18.0
-	m.label("label_title", "map_title", flow.t("menu_options_reset_title"), 7)
-	m.label("label_rate_text", "map_medium", flow.t("menu_options_reset_message"), 8)
-	m.label("label_dontrate", "map_medium", flow.t("menu_options_reset_button_no"), 3)
-	m.label("label_rate", "map_medium", flow.t("menu_options_reset_button_yes"), 3)
-	m.label("label_mainmenu", "white_menu_medium", flow.t("menu_options_back"), 7)
-	for art in ["$126$", "$122$", "$124$"]:
-		m.menu.set_visible(art, false)
-	m.button("button_dontrate", _confirm_done.bind(false))
-	m.button("button_rate", _confirm_done.bind(true))
-	m.button("button_mainmenu", _confirm_done.bind(false))
-	m.hide("button_mainmenu")
-	m.back_item = "button_dontrate"
-	# the message centred under the Reset progress button's own picture (button_resetprogress_gfx), between the title
-	# and the two buttons, so the box is not a block of text in one corner
-	var msg: Array = m.labels.label_rate_text
-	m.labels.erase("label_rate_text")
-	m.post_draw = func(vis: Visualizer) -> void:
-		var st: Variant = m.menu.item_state("label_rate_text")
-		if st == null or not m.menu.switch.visible:
-			return
-		var p := m.menu.item_box("panel_rate")
-		var q := []
-		RoundButton._fit(q, "m", "button_resetprogress_gfx", Vector2(p.get_center().x, p.position.y + 78.0), 44.0, st.color)
-		vis._begin(Visualizer.IDENTITY, "AbstractMenu::Draw")
-		vis._quads(q, MenuScreen.SCREEN2)
-		vis._label_at(Rect2(p.position.x + 30.0, p.position.y + 104.0, p.size.x - 60.0, 70.0), BmFont.get_font(msg[0]),
-			msg[1], 0, st.color, MenuScreen.SCREEN2)
-	# No and Yes as round buttons in the panel's bottom corners (RoundButton): No with the menus' Exit icon (the
-	# yellow cross), Yes with the in-game Yes button's tick
-	RoundButton.attach(m, {
-		"button_dontrate": RoundButton.make("menu", "menubutton_exit_gfx", flow.t("menu_options_reset_button_no")),
-		"button_rate": RoundButton.make("glyph", "button_check_gfx", flow.t("menu_options_reset_button_yes"), true),
-	}, func() -> Dictionary:
-		var p := m.menu.item_box("panel_rate")
-		return {"button_dontrate": p.position + Vector2(26.0, p.size.y - 26.0),
-			"button_rate": p.position + Vector2(p.size.x - 26.0, p.size.y - 26.0)})
+	# the message centred under the Reset progress button's own picture (button_resetprogress_gfx); No and Yes as
+	# round buttons in the panel's bottom corners: No with the menus' Exit icon (the yellow cross), Yes with the
+	# in-game Yes button's tick (MessageBox)
+	confirm = MessageBox.make(flow, flow.t("menu_options_reset_title"), flow.t("menu_options_reset_message"),
+		["m", "button_resetprogress_gfx"], [
+			["button_dontrate", RoundButton.make("menu", "menubutton_exit_gfx", flow.t("menu_options_reset_button_no")), _confirm_done.bind(false)],
+			["button_rate", RoundButton.make("glyph", "button_check_gfx", flow.t("menu_options_reset_button_yes"), true), _confirm_done.bind(true)],
+		], "button_dontrate")
 	_confirm_focus = "button_dontrate"
-	m.start_intro()
-	confirm = m
 
 
 ## ResetMessageCallback(1) -> Menus::ResetProgress; the box closes, the options menu stays.

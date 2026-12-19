@@ -51,6 +51,7 @@ func _init(f: GameFlow) -> void:
 	control.label("label_mainmenu", "white_menu_medium", f.t("menu_campaign_button_back"), 7)
 	control.button("button_upgrades", f.start_upgrade_menu)
 	control.button("button_mainmenu", _back)
+	control.wide_pin = "corners"  # widescreen: Back and Upgrades in the window's bottom corners, as the level's HUD
 	screen.on_update = _update
 	screen.on_input = input
 	screen.post_draw = _draw_rest

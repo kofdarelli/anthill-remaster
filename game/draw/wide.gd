@@ -92,6 +92,10 @@ static func hud_side(hud: String, c: Vector2, label: bool) -> Vector2:
 			return Vector2(-1.0 if c.x < 160.0 else (1.0 if c.x > 400.0 else 0.0), -1.0)
 		"top":
 			return Vector2(1.0, -1.0)
+		"corners":
+			# a menu's buttons pinned to the window's corners (the campaign control menu's Back and Upgrades): each to
+			# the corner of the quarter of the original screen it stands in
+			return Vector2(-1.0 if c.x < 240.0 else 1.0, -1.0 if c.y < 160.0 else 1.0)
 	return Vector2.ZERO
 
 
@@ -242,4 +246,33 @@ static func touch_to_window(kind: String, pts: Array, world: GameWorld, vp: Vect
 		out.append(to_window_xy(p.x + d.x, p.y + d.y, vp))
 	if kind == "Ended":
 		state.clear()
+	return out
+
+
+# ---- menus with buttons pinned to the window's corners -------------------------------------------------------
+
+## The pinned menu buttons drawn this frame: [box on the original screen (screen units), side] (MenuScreen.draw with
+## `wide_pin`, cleared by GameFlow.step each frame).
+static var menu_buttons: Array = []
+static var _menu_shift := {}
+
+
+## A menu touch with pinned buttons: a single finger that comes down on one where it is drawn is moved back by its
+## shift until it is lifted, so it reaches the button where the original has it. Anything else is unchanged.
+static func remap_menu_touch(kind: String, pts: Array, vp: Vector2) -> Array:
+	if kind == "Began":
+		_menu_shift = {}
+		if on and pts.size() == 1:
+			for b in menu_buttons:
+				var d: Vector2 = b[1] * margin(vp)
+				if d != Vector2.ZERO and (b[0] as Rect2).has_point(pts[0] - d):
+					_menu_shift = {"d": d}
+					break
+	if _menu_shift.is_empty():
+		return pts
+	var out := []
+	for p in pts:
+		out.append(p - _menu_shift.d)
+	if kind == "Ended":
+		_menu_shift = {}
 	return out

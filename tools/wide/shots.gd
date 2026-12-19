@@ -5,6 +5,8 @@ extends SceneTree
 ## with the recorded touches (build/oracle/level0.play.jsonl), level frames 1500 and 5000, the won screen (10530).
 ## RUN "b": the same to level frame 1500, then the pause button where it is drawn, the pause menu.
 ## RUN "e": level frame 5000, then the camera dragged against the level's top left edge (what lies beyond it).
+## RUN "m": the menus only (title, territory, map), then the map's Back clicked where it is drawn (pinned to the
+## window's bottom left corner) and checked: the map closes ("map_back").
 ## Taps go in as mouse events at the window point where the item is drawn (Wide.to_window), so the window's own
 ## mapping and the HUD's touch remap are what is used. Writes OUT/<W>x<H>_<name>.png. Needs a window (not --headless).
 
@@ -88,7 +90,7 @@ func _run(run_name: String) -> void:
 		if line.begins_with("[\"tap\""):
 			var r: Array = JSON.parse_string(line)
 			taps[int(r[1])] = Vector2(r[3], r[4])
-	var shots := {360: "title", 500: "territory", 600: "map"} if run_name == "a" else {}
+	var shots := {360: "title", 500: "territory", 600: "map"} if run_name in ["a", "m"] else {}
 	for f in range(1, 700):
 		if taps.has(f):
 			tap(taps[f])
@@ -98,6 +100,15 @@ func _run(run_name: String) -> void:
 			await shot(shots[main.flow.frame])
 		if main.sim != null:
 			break
+		if run_name == "m" and main.flow.frame == 601:
+			var c: CampaignScreens = main.flow.campaign
+			var bb: Rect2 = c.control.button_box("button_mainmenu")
+			tap(bb.get_center() + Wide.hud_side("corners", bb.get_center(), false) * Wide.margin(vp()))
+			await step(30)
+			print("map closed by the pinned Back: ", c.sub == null)
+			await shot("map_back")
+			quit(0)
+			return
 	# the level again from its first frame without the menus' fade-in, as the recording was made (tools/oracle/play.py:
 	# level frame 0 = boot frame 316), so the recorded touches play the same game; the pause and won menus are kept
 	main._load_level("level0")

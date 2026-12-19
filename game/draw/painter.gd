@@ -107,7 +107,10 @@ func _draw() -> void:
 			if o[0] == "begin":
 				var who := String(o[4]) if o.size() > 4 else ""
 				_label_batch = who == "LabelMenuItem::Draw"
-				if not _label_batch:
+				var pin: String = list.get("pins", {}).get(o[1], "")  # a menu pinned to the window's corners
+				if pin != "":
+					hud = pin
+				elif not _label_batch or hud == "corners":
 					hud = Wide.HUD.get(who, "")
 			elif o[0] == "pbegin":
 				_tutorial_mask = absf(float(o[2][0]) - 2.0) < 1e-3 and absf(float(o[2][5]) - 1.0) < 1e-6

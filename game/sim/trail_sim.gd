@@ -31,6 +31,10 @@ var bt_clamped := false  # +0xa2
 var bt_clamp := Vector2.ZERO  # +0xa4
 var bt_min := 0.0  # +0x90: the hive's radius (StartTrail's third argument)
 var bt_reach := 1.0  # Trail+0x2c: 1 / camera zoom, set by PostUpdate
+## Widescreen play only (main.gd sets it; zero everywhere else, so the original's rule is unchanged): the window's
+## margin around the original screen in screen units. The edge scroll then starts at the same distance from the
+## window's edge as on the phone's 3:2 screen.
+var edge_margin := Vector2.ZERO
 var bt_menu := 0  # Trail+0x84: the trail menu's interface id
 var hold_pending := false  # TrailSimulator+0xc: a hold selects; still down after it keeps selecting
 var hold_point := Vector2.ZERO  # TrailSimulator+0x10
@@ -436,6 +440,9 @@ func _edge_scroll() -> void:
 	var e := cam.to_screen(end_point())
 	var cx := F32.sub(e.x, 240.0)
 	var cy := F32.sub(e.y, 160.0)
+	if edge_margin != Vector2.ZERO:
+		cx = signf(cx) * maxf(absf(cx) - edge_margin.x, 0.0)
+		cy = signf(cy) * maxf(absf(cy) - edge_margin.y, 0.0)
 	var my := absf(cy)
 	var m := absf(F32.div(cx, 1.5))
 	if m < my:

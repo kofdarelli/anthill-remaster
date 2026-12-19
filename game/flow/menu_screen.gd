@@ -44,6 +44,13 @@ var on_key: Callable
 ## PC play: the button Esc / Backspace tap when the screen has no Back of its own (the controls guide's Got it, the
 ## Reset box's No); "" for the usual back buttons (MenuNav.BACK).
 var back_item := ""
+## A message box shown over this menu (MessageBox: the original's native alerts, drawn in the game's art): drawn over it
+## under a half-dark rect, updated with it, and taking the input alone while it is open. null for none (always in the
+## oracle comparisons: the native boxes were not part of the game's drawing).
+var overlay: MenuScreen = null
+## Widescreen (Wide.on): "corners" pins the menu's quads, labels and buttons to the window's corners, as the level's
+## HUD is (the campaign control menu's Back and Upgrades); "" keeps the menu centred.
+var wide_pin := ""
 
 
 static func make(s: SceneFile, def: String, label_order: Array) -> MenuScreen:
@@ -120,6 +127,8 @@ func update(dt: float) -> void:
 			ghosts[it] = menu.item_box(it)
 	if on_update.is_valid():
 		on_update.call(dt)
+	if overlay != null:
+		overlay.update(dt)
 
 
 ## The subclass's Input (CampaignMenu: its submenu and control menu first); it calls own_input for the menu's items.
@@ -127,6 +136,8 @@ var on_input: Callable
 
 
 func input(gi: Dictionary) -> bool:
+	if overlay != null:
+		return overlay.input(gi)
 	if on_input.is_valid():
 		return on_input.call(gi)
 	return own_input(gi)
@@ -172,6 +183,7 @@ func _shown(item: String) -> bool:
 
 
 func draw(vis: Visualizer) -> void:
+	var first_batch := vis._batch + 1
 	if pre_draw.is_valid():
 		pre_draw.call(vis)
 	if panel != "":
@@ -207,6 +219,26 @@ func draw(vis: Visualizer) -> void:
 		_draw_focus(vis)
 	if post_draw.is_valid():
 		post_draw.call(vis)
+	if wide_pin != "" and Wide.on:
+		_pin(vis, first_batch)
+	if overlay != null:
+		vis.ops.append(["pbegin", 1, Visualizer.IDENTITY])
+		vis.ops.append(["prect", [-11.0, -11.0, 491.0, 332.0], Visualizer.c32(Color(0, 0, 0, 0.5))])
+		overlay.draw(vis)
+
+
+## Widescreen: the batches this menu began are drawn pinned (the Painter reads the frame's "pins", GameFlow.step), and
+## its shown buttons are registered for the touches (Wide.remap_menu_touch).
+func _pin(vis: Visualizer, first_batch: int) -> void:
+	var pins: Dictionary = vis.get_meta("pins", {})
+	for b in range(first_batch, vis._batch + 1):
+		pins[b] = wide_pin
+	vis.set_meta("pins", pins)
+	for b in buttons:
+		if buttons[b].get("hidden", false) or not menu.switch.visible or menu.item_state(b) == null:
+			continue
+		var box := button_box(b)
+		Wide.menu_buttons.append([box, Wide.hud_side(wide_pin, box.get_center(), false)])
 
 
 ## PC play: the keyboard's button's label again in gold, over its own (only while the arrow keys point at it; buttons

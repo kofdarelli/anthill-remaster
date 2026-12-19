@@ -281,6 +281,115 @@ func motion(p: Vector2) -> void:
 	main._unhandled_input(e)
 
 
+## The credits (a tap on the main menu's Credits, the next pane after 5 s, Esc back) and the upgrades menu's two boxes
+## (the first-visit help, Enter closes it; Back with stars unspent: "Skip upgrade?", Esc is No, Right + Enter leaves).
+func _credits_and_upgrade_boxes() -> void:
+	tap(main.flow.current.menu.item_box("button_credits").get_center())
+	run(90)
+	var cr: CreditsScreen = main.flow.credits
+	check("Credits opens from the main menu", cr != null and main.flow.current == cr.screen and cr.pane == 0)
+	run(320)
+	check("the credits turn to their next pane after 5 s (pane %d)" % cr.pane, cr.pane == 1)
+	key(KEY_ESCAPE)
+	run(120)
+	check("Esc goes back from the credits", main.flow.current != null and main.flow.current.name == "menu_main")
+	main.save.seen = {}
+	main.save.best = {"level0": 99999, "level1": 99999, "level2": 99999}
+	main.flow.start_upgrade_menu()
+	var up: UpgradeScreen = main.flow.upgrades
+	for i in 400:
+		run(1)
+		if up.screen.overlay != null:
+			break
+	check("the upgrades menu's first visit shows its help box", up.screen.overlay != null
+		and up.screen.overlay.buttons.button_rate.has("box_fn") and main.save.seen.get("UpgradeHelpShown", false))
+	key(KEY_ENTER)
+	run(5)
+	check("Enter closes the help", up.screen.overlay == null and main.flow.current == up.screen)
+	key(KEY_ESCAPE)
+	run(5)
+	check("Back with stars unspent asks \"Skip upgrade?\"", up.screen.overlay != null and up.screen.overlay.focus == "button_dontrate")
+	key(KEY_ESCAPE)
+	run(5)
+	check("Esc is No: the upgrades menu stays", up.screen.overlay == null and main.flow.current == up.screen)
+	key(KEY_ESCAPE)
+	run(5)
+	key(KEY_RIGHT)
+	run(1)
+	key(KEY_ENTER)
+	run(150)
+	check("Yes leaves the upgrades menu", main.flow.current != up.screen)
+	main.save.best = {}
+	main.flow._start_main_menu()
+	for i in 300:
+		run(1)
+		if main.flow.current != null and main.flow.current.name == "menu_main" and main.flow.next_menu == null and main.flow.fade_state == 0:
+			break
+	run(30)
+
+
+## The mouse's other ways in: the middle-button drag and Shift+wheel move the view, a touchpad pinch zooms, the side
+## Back button and a right click go back (a level: pause and continue; the menus: Back).
+func _mouse_extras() -> void:
+	_level("level11", 400)
+	var cam: GameCamera = main.world.camera
+	var moved := func(f: Callable) -> Array:
+		var t0: Vector2 = cam.trans
+		var z0: float = cam.zoom
+		f.call()
+		run(3)
+		return [cam.trans - t0, cam.zoom - z0]
+	var r: Array = moved.call(func() -> void:
+		mouse(MOUSE_BUTTON_MIDDLE, Vector2(300, 160), true)
+		for i in 10:
+			motion(Vector2(300 - 8 * (i + 1), 160 - 3 * (i + 1)))
+			run(1)
+		mouse(MOUSE_BUTTON_MIDDLE, Vector2(220, 130), false))
+	if r[0] == Vector2.ZERO:  # at the map's edge: the other way
+		r = moved.call(func() -> void:
+			mouse(MOUSE_BUTTON_MIDDLE, Vector2(180, 160), true)
+			for i in 10:
+				motion(Vector2(180 + 8 * (i + 1), 160 + 3 * (i + 1)))
+				run(1)
+			mouse(MOUSE_BUTTON_MIDDLE, Vector2(260, 190), false))
+	check("middle-drag moves the view (%s), no zoom" % r[0], r[0] != Vector2.ZERO and r[1] == 0.0)
+	r = moved.call(func() -> void:
+		for i in 3:
+			mouse(MOUSE_BUTTON_WHEEL_DOWN, Vector2(240, 160), true, true)
+			run(1))
+	if r[0] == Vector2.ZERO:
+		r = moved.call(func() -> void:
+			for i in 3:
+				mouse(MOUSE_BUTTON_WHEEL_UP, Vector2(240, 160), true, true)
+				run(1))
+	check("Shift+wheel moves the view sideways (%s), no zoom" % r[0], r[0].x != 0.0 and r[0].y == 0.0 and r[1] == 0.0)
+	r = moved.call(func() -> void:
+		var g := InputEventMagnifyGesture.new()
+		g.factor = 0.8
+		g.position = _win(Vector2(240, 160))
+		main._unhandled_input(g))
+	if r[1] == 0.0:
+		r = moved.call(func() -> void:
+			var g := InputEventMagnifyGesture.new()
+			g.factor = 1.25
+			g.position = _win(Vector2(240, 160))
+			main._unhandled_input(g))
+	check("a touchpad pinch zooms (%.3f)" % r[1], r[1] != 0.0)
+	mouse(MOUSE_BUTTON_XBUTTON1, Vector2(240, 160), true)
+	mouse(MOUSE_BUTTON_XBUTTON1, Vector2(240, 160), false)
+	run(60)
+	check("the side Back button pauses a level", main.menus.is_pause())
+	mouse(MOUSE_BUTTON_RIGHT, Vector2(240, 160), true)
+	mouse(MOUSE_BUTTON_RIGHT, Vector2(240, 160), false)
+	run(10)
+	check("a right click on the pause menu continues", main.menus.open() == null)
+	mouse(MOUSE_BUTTON_XBUTTON1, Vector2(240, 160), true)
+	run(60)
+	mouse(MOUSE_BUTTON_XBUTTON1, Vector2(240, 160), true)
+	run(10)
+	check("the side Back button on the pause menu continues", main.menus.open() == null)
+
+
 ## A fresh level for the PC checks, run `n` updates in.
 func _level(name: String, n: int) -> void:
 	main._start_level(name)
@@ -319,6 +428,7 @@ func _pc_checks() -> void:
 			break
 	run(60)
 	check("main menu reached", main.flow.current != null and main.flow.current.name == "menu_main")
+	_credits_and_upgrade_boxes()
 	# Options from the main menu (a tap on its button), its Picture and Keys pages
 	tap(main.flow.current.menu.item_box("button_options").get_center())
 	run(90)
@@ -427,3 +537,4 @@ func _pc_checks() -> void:
 	key(KEY_P)
 	run(10)
 	check("P pauses and P again continues", main.menus.open() == null)
+	_mouse_extras()

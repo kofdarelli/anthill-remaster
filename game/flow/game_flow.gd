@@ -127,6 +127,8 @@ func step() -> Dictionary:
 	frame += 1
 	vis.ops = []
 	vis._batch = 0
+	vis.set_meta("pins", {})  # widescreen: the batches pinned to the window's corners this frame (MenuScreen.wide_pin)
+	Wide.menu_buttons = []
 	if fade_state != 0 and not _switched_now:
 		_fade_update()
 	_switched_now = false
@@ -166,7 +168,10 @@ func step() -> Dictionary:
 	if fade_alpha != 0.0:
 		vis.ops.append(["pbegin", 1, Visualizer.IDENTITY])
 		vis.ops.append(["prect", NORM_RECT, Visualizer.c32(Color(0, 0, 0, fade_alpha))])
-	return {"level": "boot", "frame": frame, "screen": [480, 320], "pixels": [960, 640], "statics": vis.statics, "ops": vis.ops}
+	var out := {"level": "boot", "frame": frame, "screen": [480, 320], "pixels": [960, 640], "statics": vis.statics, "ops": vis.ops}
+	if not (vis.get_meta("pins") as Dictionary).is_empty():
+		out["pins"] = vis.get_meta("pins")
+	return out
 
 
 ## Logos::OnDone (once): System::StartTransition towards the menus (System state 1: Menus::StartLoadingMenu).
@@ -367,7 +372,8 @@ func _start_main_menu() -> void:
 	m.label("label_facebook", "white_menu_medium", t("menu_main_button_facebook"), 3)
 	m.button("button_play", _play_pressed)
 	m.button("button_options", start_options_menu)
-	for b in ["button_credits", "button_facebook", "button_wantmore"]:
+	m.button("button_credits", start_credits_menu)
+	for b in ["button_facebook", "button_wantmore"]:
 		m.button(b)
 	m.button("button_exit", _exit_pressed)
 	m.button("button_gamecenter", func() -> void: transition_to(ExtraScreens.best_scores(self, _start_main_menu), 1))
@@ -396,6 +402,13 @@ func _exit_pressed() -> void:
 
 
 var options: OptionsScreen = null
+var credits: CreditsScreen = null
+
+
+## Menus::StartCreditsMenu (method 1): the credits; their Back is Menus::StartMainMenu.
+func start_credits_menu() -> void:
+	credits = CreditsScreen.make(self, _start_main_menu)
+	transition_to(credits.screen, 1)
 
 
 ## Menus::StartOptionsMenu (method 1): the original's options menu; on the PC with its Picture and Keys pages (page:

@@ -13,3 +13,8 @@ __pycache__/
 
 # HD art made from the game's pictures (tools/hd/upscale.py)
 /assets_hd/
+
+# the program's icon, made from the game's own launcher icon (tools/pc/make_icon.py)
+/game/pc/icon.png
+/game/pc/icon.ico
+/game/pc/icon.png.import

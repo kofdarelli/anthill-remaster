@@ -1,7 +1,8 @@
 extends SceneTree
 ## Pictures of PC play in the real game window (main.gd with Pc on, default settings, nothing saved): the options menu
 ## (its original page, Picture, Keys, Keys scrolled to the bindings, the Reset box, with the keyboard's highlight on Yes
-## and the pointer over No), the controls guide (and with the pointer over Change keys), the best scores' two pages, a level with
+## and the pointer over No), the controls guide (and with the pointer over Change keys), the best scores' two pages, the
+## credits' first two panes, the upgrades menu's help and "Skip upgrade?" boxes, a level with
 ## the toolbar's key hints and the trail pop-up's. Needs a window (not --headless).
 ##   ANTHILL_HD=1 ANTHILL_WIDE=1 godot --audio-driver Dummy [--screen 1] --path game -s ../tools/pc/shots.gd -- boot OUT W H
 ## Writes OUT/<W>x<H>_<name>.png.
@@ -176,6 +177,31 @@ func _run() -> void:
 	tap(main.flow.current.button_box("button_rate").get_center())
 	await step(3)
 	await shot("best_scores_2")
+	main.save.best = {}
+	# the credits (the original's CreditsMenu), the first pane and the next one 5 s later
+	main.flow.start_credits_menu()
+	await _wait_menu("menu_credits")
+	await shot("credits")
+	await step(300)
+	await shot("credits_2")
+	# the upgrades menu's first-visit help, then (three levels won, nothing bought) "Skip upgrade?" on Back
+	main.save.seen = {}
+	for lv in ["level0", "level1", "level2"]:
+		main.save.best[lv] = 99999
+	main.flow.start_upgrade_menu()
+	await _wait_menu("menu_upgrades")
+	await step(30)
+	await shot("upgrades_help")
+	var um: MenuScreen = main.flow.current
+	if um.overlay != null:
+		tap(um.overlay.button_box("button_rate").get_center())
+	await step(10)
+	tap(um.button_box("button_mainmenu").get_center())
+	await step(40)
+	await shot("upgrades_reminder")
+	if um.overlay != null:
+		tap(um.overlay.button_box("button_dontrate").get_center())
+	await step(5)
 	main.save.best = {}
 	# a level: the toolbar's key hints, then the trail pop-up's
 	main._start_level("level11")
