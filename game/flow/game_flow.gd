@@ -57,6 +57,7 @@ var next_menu: MenuScreen = null
 var method := 0
 var mfade := 0.0
 var _activate: Callable  # the next menu's OnActivate
+const MENU_MUSIC := "Music/menu.mp3"  # menu.xml's <Music>
 var world_on := false  # the menu world (menu.xml) drawn
 var world_t := Vector2.ZERO  # its camera translation (zoom 1)
 var _world_age := 0
@@ -185,6 +186,7 @@ func _logos_end() -> void:
 func _start_menus() -> void:
 	state = 1
 	_world_load_at = frame
+	Sound.world_made()  # the menu world's World (oracle, boot: StopMusic at 262)
 	transition_to(_loading_menu(true), 0)
 
 
@@ -347,7 +349,13 @@ func _loading_menu(boot: bool, title := "", after := Callable()) -> MenuScreen:
 		if m.menu.anim == GameMenu.IDLE and loading_done and boot:
 			m.menu.exit()
 	if boot:
-		m.set_meta("on_outro", after if after.is_valid() else _start_main_menu)
+		var then := after if after.is_valid() else _start_main_menu
+		# the loader's outro ends as the menu world starts (World::Start: menu.xml's music and the ambience; oracle:
+		# boot 316, back from level 0 10736)
+		m.set_meta("on_outro", func() -> void:
+			Sound.frame = frame
+			Sound.world_start(MENU_MUSIC)
+			then.call())
 	m.start_intro()
 	return m
 
@@ -394,11 +402,11 @@ func _play_pressed() -> void:
 	_start_campaign_menu()
 
 
-## The main menu's Exit (PC): the game closes.
+## The main menu's Exit (PC): the game closes, once its sound has stopped (Sound.end).
 func _exit_pressed() -> void:
 	var ml := Engine.get_main_loop()
 	if ml is SceneTree:
-		(ml as SceneTree).quit()
+		Sound.end(ml as SceneTree)
 
 
 var options: OptionsScreen = null
@@ -475,6 +483,7 @@ func return_to_map(level: String, rng_state: Array = [], won := false) -> void:
 	loading_done = false
 	world_t = Vector2.ZERO
 	_world_load_at = frame
+	Sound.world_made()  # the menu world's World (oracle, level 0 won: StopMusic at 10682)
 	current_territory = _territory_of(level)
 	if rng_state.size() == 2:
 		rng.set_state(int(rng_state[0]), int(rng_state[1]))

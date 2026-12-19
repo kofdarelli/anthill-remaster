@@ -199,6 +199,20 @@ The converter now reads element names the same way. Not a bug for the player; no
   places Play Again and Continue. The guide drops the dialog's Back (Got it does the same); hover is a PC addition
   (the ring at 0.7), the keyboard's highlight is the original's active look instead of the gold label.
 
+- **Sound has its own randomizer.** The original's `PlayCue` picks a sample (a death cry, a crunch, a pitch) with the
+  shared MathTools randomizer, the one the simulation uses; the oracle's silent PlayCue draws nothing, and the port's
+  simulation is checked against the oracle. `Sound` draws from its own `Randomizer`, so the cues played and their
+  frames are the original's (game/tests/sounds.gd) but which sample of a cue plays can differ, and playing a sound
+  never changes a game.
+- **Effects from the .wav files.** The cue table names `.caf` files that are empty in the APK; the `.wav` file of the
+  same name is played (`tools/convert_sounds.py` -> `data/sound/`).
+
 ## Deliberate deviations from the original (bug fixes)
 
-None yet. Each entry will name: the original behaviour, the evidence, the fix, the test that shows both, and whether level balance changes.
+Each entry names: the original behaviour, the evidence, the fix, the test that shows both, and whether level balance changes.
+
+- **One ambience at a time.** The original starts the `ambience1` loop in every `World::Start` (each level, each return
+  to the menus) and never stops it, so the loops pile up on the 4 voices and steal them from the effects as the game
+  goes on (evidence B: no StopCue for it in the decompile; the oracle's boot -> level 0 -> menus run starts it twice and
+  stops it never). The port stops the previous World's ambience when the next World is made (`Sound.world_made`). The
+  call log is the same (`tests/sounds.gd`); level balance does not change.

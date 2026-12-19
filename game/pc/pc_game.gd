@@ -163,6 +163,7 @@ func _do(a: String) -> void:
 					return
 				for b in tm.buttons:
 					if String(b.name) == kind and not b.disabled:
+						Sound.cue("menu_select")
 						sim.trail_sim.trail_menu_result(kind)
 				return
 			# the toolbar's buy button (Toolbar::OnBuyAnt -> TryBuyAnt): not while the tutorial hides the toolbar,
@@ -170,16 +171,18 @@ func _do(a: String) -> void:
 			if sim.tutorial.has_flag("HideToolbar") or not sim.unit_enabled(kind):
 				return
 			sim.events.append(["TryBuyAnt", kind])
-			sim.try_buy_ant(kind)
+			Sound.cue("menu_select" if sim.try_buy_ant(kind) else "menu_error")
 		"delete_trail":
 			var ts := sim.trail_sim
 			if ts.selected_trail != 0 and ts.selected_button != 0 and _sim_input_ok():
+				Sound.cue("menu_error")
 				ts.cancel_creep_trail(ts.selected_trail)
 		"cancel":
 			# Esc / a right click: the pop-up's cancel button, or what a tap does to a selected trail
 			if not _sim_input_ok():
 				return
 			if not _trail_menu().is_empty():
+				Sound.cue("menu_error")
 				sim.trail_sim.trail_menu_result("cancel")
 			elif sim.trail_sim.selected_trail != 0:
 				sim.trail_sim.clear_selected_trail()

@@ -157,6 +157,8 @@ func own_input(gi: Dictionary) -> bool:
 		var r := UiButtons.item_input(st, gi)
 		if was != st.pressed:
 			_anim(b)
+		if r[1]:
+			Sound.cue("menu_select")  # ButtonMenuItem::Input: the item's cue
 		if r[1] and actions[b].is_valid():
 			actions[b].call()
 		used = used or r[0]

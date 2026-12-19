@@ -15,6 +15,7 @@ var world: GameWorld
 var vis: Visualizer
 var menus: LevelMenus = null
 var frame := 0
+var sounds: LevelSounds
 
 
 ## The level from its start (its loading overlay, then the game); with_menus: the pause and game over menus;
@@ -35,6 +36,7 @@ static func make(name: String, with_menus := true, text := {}, upgrades: Array =
 	r.sim.make_interfaces = true
 	r.world.enable_ui()
 	r.sim.update()
+	r.sounds = LevelSounds.new(r.sim, r.level)
 	if with_menus:
 		r.menus = LevelMenus.new(r.vis, r.world, text if not text.is_empty() else Simulator.load_text("en"), name)
 	return r
@@ -45,11 +47,16 @@ func step(touches: Array = []) -> Dictionary:
 	for t in touches:
 		world.touch(t[0], t[1])
 	sim.events.clear()
+	Sound.frame = frame
+	sounds.before_input()
 	var gi: Dictionary = world.input_handler.gi
 	if menus == null or not menus.pause_input(gi):
 		world.input()
-	if menus == null or not menus.is_pause():
+	sounds.before_update()
+	var updated := menus == null or not menus.is_pause()
+	if updated:
 		sim.update()
+	sounds.after_update(updated)
 	world.input_handler.post_update(Simulator.DT)
 	var d := vis.build(world, level, frame)
 	frame += 1

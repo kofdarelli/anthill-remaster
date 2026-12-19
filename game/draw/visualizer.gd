@@ -742,6 +742,8 @@ func _toolbar(sim: Simulator, view2: Array, hidden := false) -> void:
 		_hive_flash = F32.sub(_hive_flash, _ui_dt)
 	for d in sim.hive_warnings:
 		var v := F32.mul(minf(maxf(F32.mul(maxf(float(d), 0.02500000037252903), 10.0), 0.0), 1.0), 0.699999988079071)
+		if _hive_flash <= 0.0:
+			Sound.cue("hive_warning")  # ShowHiveWarning plays it when no flash is on
 		if _hive_flash < v:
 			_hive_flash = v
 	sim.hive_warnings.clear()
@@ -873,11 +875,13 @@ func _banners(sim: Simulator, view2: Array) -> void:
 		var n := int(ceilf(left) + 0.5)
 		if n == 20 and _time_left != 20:
 			_time_left = 20
+			Sound.cue("counter")  # Toolbar::SetTimeLeft
 			_banner_text = _text.get("game_ui_shorttime", "20 seconds left")
 			_banner.start_animation(GameMenu.INTRO)
 		if left <= 10.0 and n != _time_left and n != 0:
 			_time_left = n
 			_simple_text = str(n)
+			Sound.cue("counter")
 			_simple_hold = 0.0
 			_simple.start_animation(GameMenu.INTRO)
 	var bg := _banner.item_box("label_banner_bg")

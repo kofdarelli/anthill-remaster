@@ -150,6 +150,7 @@ func update(dt: float) -> void:
 		var clk: SpriteClock = st.clock
 		if st.threshold <= n and not st.earned and scene.defs["star_levelwon"].labels.get(clk.frame, "") == "inactive":
 			clk.goto_and_stop(scene, "active")
+			Sound.cue("collect_resource")  # GameWonMenu::Update: a star earned
 			var ch := clk.first_child_at_frame(scene)
 			if ch != null:
 				ch.once = false
@@ -184,6 +185,7 @@ func input(gi: Dictionary) -> bool:
 		if was != st.pressed:
 			_button_anim(b)
 		if r[1]:
+			Sound.cue("menu_select")  # ButtonMenuItem::Input
 			if b == "button_continue":
 				if score_final():
 					if on_continue.is_valid():

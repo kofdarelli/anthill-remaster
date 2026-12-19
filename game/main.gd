@@ -60,6 +60,7 @@ func _enter_tree() -> void:
 func _ready() -> void:
 	if save != null:
 		return  # already readied (tests/chain.gd calls _ready before the tree's first frame)
+	get_tree().auto_accept_quit = false  # closing goes through Sound.end (_notification)
 	var args := OS.get_cmdline_user_args()
 	save = SaveData.load_from("user://progress.json")
 	add_child(painter)
@@ -239,7 +240,7 @@ func _save_shot(f: int) -> void:
 	print("shot ", f)
 	shots.erase(f)
 	if shots.is_empty():
-		get_tree().quit()
+		Sound.end(get_tree())
 
 
 ## The menus (GameFlow) while no level runs: the mouse's touches go to its input, its step gives the draw list.
@@ -278,6 +279,14 @@ func _pc_changed(k: String) -> void:
 
 ## The window lost focus: a level pauses (World::DoPause, as the pause button does).
 func _notification(what: int) -> void:
+	match what:
+		NOTIFICATION_WM_CLOSE_REQUEST:
+			Sound.end(get_tree())  # the window closed: the sound stopped and let go first, then quit
+			return
+		NOTIFICATION_APPLICATION_PAUSED:
+			Sound.set_paused(true)  # the phone's app sent away (Menus::OnSleep / OnWake: SetMusicPaused)
+		NOTIFICATION_APPLICATION_RESUMED:
+			Sound.set_paused(false)
 	if pcg == null:
 		return
 	match what:

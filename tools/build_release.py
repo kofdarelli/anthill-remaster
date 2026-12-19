@@ -41,7 +41,8 @@ r = subprocess.run([GODOT, "--headless", "--path", ROOT / "game", "--export-rele
 bad = [l for l in (r.stdout + r.stderr).splitlines() if "ERROR" in l and "at exit" not in l and "still in use" not in l]
 if bad or not EXE.exists():
     sys.exit("export failed:\n" + "\n".join(bad[:10]))
-print(copy(ROOT / "data", OUT / "data", lambda p: p.suffix == ".json"), "value and text files")   # no sound yet
+print(copy(ROOT / "data", OUT / "data", lambda p: p.suffix in (".json", ".ogg", ".wav")),
+      "value, text, music and sound files")   # data/music (convert_music.py), data/sound (convert_sounds.py)
 print(copy(ROOT / "assets_original/apk/assets", OUT / "assets_original/apk/assets",
            lambda p: p.relative_to(ROOT / "assets_original/apk/assets").parts[0] in
            ("Backdrops", "Fonts", "Levels", "Menus", "Sprites", "Textures")),

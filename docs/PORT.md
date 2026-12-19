@@ -934,10 +934,57 @@ for a key), `_options_reset`, `_options_reset_focus` (Yes highlighted, the point
 `_controls_guide_hover` (the pointer over Change keys), `_best_scores`, `_best_scores_2` (the second page: Next
 disabled), `_level_hints`, `_popup_hints`, `_main_menu`.
 
+## Sound (2026-12-19: `game/audio/`, `Sound`, `LevelSounds`)
+
+**How the original plays it** (evidence B: the decompile, and every call recorded in the oracle by
+`tools/audio/oracle_sounds.py`, which swaps the oracle's silent `AudioHandler::PlayCue` / `StopCue` for loggers and hooks
+the music calls and the master volumes; it writes `build/oracle/sounds/<run>.jsonl` and the cue table `cues.json`):
+- `imf::AudioHandler` has **4 voices**. `PlayCue(name, mode)` looks the cue up (25 cues, from `Sounds/sounds.xml`);
+  a cue lists samples (file, volume, pitch, weight; all weights 1). Mode 0 picks one uniformly (`Randomizer::Next(n)`),
+  mode 1 deals them like a deck without replacement (reshuffled when empty). The voice: the next one after the last used
+  that is free, else the oldest that does not loop, else the last. PlaybackMode 1 loops the whole sample. Volume =
+  sample volume x master sound volume; pitch = sample pitch x the base mix rate (played as Godot's `pitch_scale`).
+- The table names `Sounds/<x>.caf`, which are empty (0 bytes) in the APK; the `.wav` beside each (16-bit PCM mono,
+  22050 or 44100 Hz) is what plays. `tools/convert_sounds.py` rewrites the 24 of them to `data/sound/` with ffmpeg
+  (same length, rate and channels checked).
+- **Music**: the World's constructor calls `StopMusic` (at once: the fade argument is not used); `World::Start` (the level
+  frame 53, when the simulation's hold ends; the menu world when its loading menu's outro ends: boot frame 316) calls
+  `LoadMusic(<Music> of the level XML)` and `PlayMusicLoop(0.5)` (a 0.5 s fade-in to the master music volume), then
+  `RunAmbienceLoop` (cue `ambience1`, looped). Levels use `time_lapse`, `boa_vista`, `the_search_continues` or `menu`;
+  the menus `menu`. Winning: `StopAllLoops`, `StopMusic`, cue `victory`; losing: the same with `loss`.
+- **Master volumes**: sound 0.8, music 0.5 (`System::InitializeSystems`); the Options sliders set them on release
+  (`OnSoundChanged` / `OnMusicChanged`).
+- **Who plays what**: `ButtonMenuItem::Input` its item's cue (`menu_select`; the toolbar's buy buttons have none);
+  `Simulator::TryBuyAnt` `menu_select`, or `menu_error` when the food is short (and at the maximum count, with the
+  `game_ui_maxcount` banner); the trail pop-up's kinds `menu_select`, its cancel `menu_error`; the selected trail's
+  delete `menu_error`; `Simulator::AttackTarget` the attacker's `AttackCue` (`attack`, `spit`, `spit_fast`,
+  `attack_mortar`); `ReturnAnt` with a load the resource's `CollectCue` (`collect_treasure` for emerald and ruby, else
+  `collect_resource`); `Audiolizer::EntityAdded` the creep's `LoopCue` looped (the bombers' `bomber_loop`),
+  `EntityRemoved` its `KilledCue` when it was killed (`ant_death`, `bug_death`, `bomb`); `Simulator::NewWave` (after the
+  first) `new_wave`; `Toolbar::ShowHiveWarning` `hive_warning` when no flash is on; `Toolbar::SetTimeLeft` `counter` at
+  20 s and each second from 10; `TutorialSystem::Update` `text_blip_<speaker>` in each update that types more;
+  `GameWonMenu::Update` `collect_resource` when a star is earned.
+
+**The port**: `Sound` (`game/audio/sound.gd`) is the AudioHandler: the cue table as recovered, 4 `AudioStreamPlayer`
+voices on the `Sound` bus with the same voice choice, a music player on the `Music` bus with the fade-in, its own
+`Randomizer` for the sample choice (see DECISIONS), `world_made()` / `world_start(music)`. `LevelSounds` watches each
+`LevelRun.step` (before World::Input, after it, after World::Update) and plays the level's calls from what changed, so
+the simulation is untouched; the toolbar's and won screen's are played where the Visualizer and `WonMenu` run them,
+menu buttons in `MenuScreen.own_input`, the PC keys' buys and pop-up choices in `PcGame`. The Options sliders set the
+buses live (`Pc.apply_audio`). Closing (the window, Exit) goes through `Sound.end`: every player stopped and its
+stream let go, then the program waits until the playbacks are freed (250 ms to 2 s) before quitting.
+
+**Checked** (`game/tests/sounds.gd`: the port's calls from the same touches, per cue: counts and frames within 2):
+`level0` to frame 10600: all 16 kinds equal (attack 694, text_blip_worker 446, text_blip_soldier 254,
+collect_resource 60, hive_warning 49, bug_death 35, menu_select 25, counter 11, ant_death 2, menu_error, new_wave,
+victory, ambience1, the music and its stops); `level11` (no input, to 4700): attack 889, hive_warning 18, new_wave,
+loss, music; `boot` (Play, map 0, level 0 to frame 650): StopMusic 262, menu music and ambience 316, three
+menu_select. Every one: `SOUND MATCH`.
+
 ## Not ported yet
 
 Obstacle pushes in ActiveTrailInput (level 0's only polygon is the world rim; a warning is printed if reached),
 the upgrades menu's two native message boxes; the spitter and its projectiles; the remaining bug machines; the
 bomber's and spitter's upgrades and the soldier's grenades in play (their definitions are already rewritten);
-healing resources, milk larvae, DisbandGroup; the credits screen; sound (the volumes are stored and set on the Music
-and Sound buses, nothing plays yet).
+healing resources, milk larvae, DisbandGroup; the credits screen; the projectiles' impact cues (`mortar_impact`,
+`spitter_impact`: UpdateProjectile; the projectiles are not drawn yet).
