@@ -285,6 +285,9 @@ func _run(c: Dictionary, dt: float) -> void:
 			"SpawnCreeps": r = _spawn_creeps(c, dt)
 			"StraightenDirector": r = _straighten_director(c, dt)
 			"MoveForwardTarget": r = _move_forward_target(c, dt)
+			"AttackedSwitchToCreep": r = _attacked_switch_to_creep(c)
+			"ShieldAttack": r = _shield_attack(c)
+			"ShieldDone": r = _shield_done(c)
 			_:
 				if not sim.missing_instructions.has(s):
 					sim.missing_instructions[s] = true
@@ -704,6 +707,47 @@ func _spawn_creeps(c: Dictionary, dt: float) -> int:
 			var nc: Dictionary = sim.create_creep(e.type, c.pos, "")
 			nc.score_mul = 0.0
 			e.ids.append(nc.id)
+	return 0
+
+
+## CreepSimulator::AttackedSwitchToCreep (0x3c5334, evidence C): the shield bug, hit, turns into its
+## AttackedSwitchToCreep (def+0x100) at its place with its angle and hit points, that one's statebeat at 3 s; while its
+## own statebeat runs (the cool-down it came back with) it only hears "inCooldown".
+func _attacked_switch_to_creep(c: Dictionary) -> int:
+	if c.statebeat > 0.0:
+		_input(c, "inCooldown")
+		return 1
+	var nc: Dictionary = sim.create_creep(String(c.def.get("AttackedSwitchToCreep", "")), c.pos, "")
+	nc.rot = c.rot
+	nc.statebeat = 3.0
+	nc.hp = c.hp
+	c.zombie = true
+	c.alive = false
+	return 0
+
+
+## CreepSimulator::ShieldAttack (0x3c2eb0, evidence C): whenever its cooldown (+0x68) is over, splash damage around
+## itself (DamageSplashRadius, AttackDamage on DamageGroup, no falloff), cooldown AttackDelayTime.
+func _shield_attack(c: Dictionary) -> int:
+	if c.cool68 > 0.0:
+		return 0
+	sim.damage_splash({"def": c.def, "attacker": c.id, "target": 0, "aim": c.pos}, c.pos, c.splash, c.attack_damage,
+		c.damage_mask, 0)
+	c.cool68 = c.attack_delay
+	trigger_animation(c, String(c.def.get("AttackAnimation", "attack")))
+	return 0
+
+
+## CreepSimulator::ShieldDone (0x3d1d58, evidence C): back into its AttackedSwitchToCreep (the shield bug) with its
+## angle and hit points, that one's statebeat at SwitchToCreepCoolDown (def+0xfc); "idle" animation.
+func _shield_done(c: Dictionary) -> int:
+	var nc: Dictionary = sim.create_creep(String(c.def.get("AttackedSwitchToCreep", "")), c.pos, "")
+	nc.rot = c.rot
+	nc.hp = c.hp
+	nc.statebeat = GameData.num(c.def, "SwitchToCreepCoolDown", 0.0)
+	trigger_animation(nc, "idle")
+	c.zombie = true
+	c.alive = false
 	return 0
 
 
