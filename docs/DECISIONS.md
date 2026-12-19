@@ -121,6 +121,32 @@ The converter now reads element names the same way. Not a bug for the player; no
 - **Window stretch** (`canvas_items`, aspect kept): needed for HD to show at all in a larger window; at 960 x 640
   nothing changes. Widescreen and layout stay for later.
 
+## Reviewing the HD assets (2026-12-19)
+
+- **Every unit checked, by numbers and by eye** (owner: "have the AI check the photos after we upscale them, and
+  manually fix what needs fixing", all assets). `tools/hd/review.py` measures each of the 1708 frames, glyphs and loose
+  pictures against its original (colour shift, difference, structure, halos, black fringes, bleed, the pixel grid, the
+  dither checker, broken strokes, sharpness, banding, tile seams) and ranks them; contact sheets of every unit
+  (original | HD) were then looked at, the flagged ones zoomed. Calibrated against a plain bicubic enlargement, so a
+  flag means "worse than a plain resample", not just "different".
+- **Fixes are rules, not pictures.** `tools/hd/overrides/settings.json` (per picture or per frame / glyph), always
+  applied by `upscale.py`; `LOG.md` beside it says what was wrong and which before / after crop shows it. The HD
+  pictures and the crops come from the game's art, so they stay out of git like `assets_hd/` (the project's rule);
+  a hand fix would be a scripted edit (`edit()`), remade from the original on every run.
+- **Lightest fix first**: model and settings, then smoothing the 4-bit dither before the models, a clamp, a colour
+  match, and only then a clean resample (panel border pieces, one silver star). Nothing needed hand-painting.
+- **The black-line clamp is on for all transparent art.** The main fault was opaque black lines the line model draws
+  where light art meets a soft dark shadow (every white font glyph, the panel's edge, legs, stars). Each HD pixel,
+  laid over black and over white, is kept within what the original shows within one pixel; this is a property the
+  original must have, so it applies everywhere rather than to a list (it changed faces and outlines of the other
+  sprites only slightly, checked on the crops).
+- **Dither smoothing where the dither showed**: backdrops, the level sheet, the panel middle, dirt sprites, flat
+  yellow icons. A bilateral filter (colour reach 20 to 28) before the models; `check.py` then measures "detail kept"
+  against the smoothed original there (the dither is not detail to keep), "close to the original" still against the
+  real one.
+- **Left as they are** (looked at, not faults): thin map-font glyphs, flat round buttons, dithered shading on shiny
+  shells, the aphids, the panel's bottom step (in the original), see `LOG.md`.
+
 ## Widescreen (2026-12-18)
 
 - **Drawing only.** The original's camera clamps a 480 x 320 view to the level, and the camera is part of the

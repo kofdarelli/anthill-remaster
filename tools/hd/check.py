@@ -7,7 +7,7 @@ import cv2
 import numpy as np
 from PIL import Image
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from upscale import OUT, ROOT, box, frames, load, names_all, regions, spread
+from upscale import OUT, ROOT, box, dedither, frames, load, names_all, regions, settings, spread
 Image.MAX_IMAGE_PIXELS = None
 OUTLINE = 1.0        # px the visible outline of a frame may move
 CLOSE = 10.0         # mean colour difference (0-255) of the shrunk HD picture
@@ -49,9 +49,12 @@ def check(name, hd_dir):
         c = spread(a[..., :3], a[..., 3]).astype(np.float32); hc = b[..., :3].astype(np.float32)
         wa = oa[..., None] / 255; pa = c * wa; pb = shrink(hc * (ha[..., None] / 255), S); see = oa > 8
         sums[0] += np.abs(pa - pb)[see].mean(1).sum() + np.abs(oa - shrink(ha, S))[see].sum(); sums[1] += see.sum()
-        g0, g1 = (grow(c, S) * big[..., None] / 255).clip(0, 255).mean(2), (hc * ha[..., None] / 255).mean(2)
+        # detail is measured against what went to the models: where an override smooths the dither first, the dither
+        # is not detail to keep
+        cd = dedither(c.astype(np.uint8), settings(name, r)['dedither']).astype(np.float32); pd = cd * wa
+        g0, g1 = (grow(cd, S) * big[..., None] / 255).clip(0, 255).mean(2), (hc * ha[..., None] / 255).mean(2)
         sums[2] += fine(g0).sum(); sums[3] += fine(g1).sum()
-        s0, s1 = pa.mean(2), pb.mean(2); sums[4] += np.abs(s0 - cv2.blur(s0, (3, 3))).sum(); sums[5] += np.abs(s1 - cv2.blur(s1, (3, 3))).sum()
+        s0, s1 = pd.mean(2), pb.mean(2); sums[4] += np.abs(s0 - cv2.blur(s0, (3, 3))).sum(); sums[5] += np.abs(s1 - cv2.blur(s1, (3, 3))).sum()
         rim = (ha > 12) & (ha < 243)
         if rim.any():
             lo, up = [cv2.resize(f(c, box(2)), None, fx=S, fy=S, interpolation=cv2.INTER_LINEAR) for f in (cv2.erode, cv2.dilate)]

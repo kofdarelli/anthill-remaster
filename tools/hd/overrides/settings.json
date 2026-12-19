@@ -1,0 +1,209 @@
+{
+ "about": "Per-picture / per-frame overrides of tools/hd/upscale.py, from the review of 2026-12-19 (tools/hd/review.py). Later rules win. Why and before / after pictures: LOG.md.",
+ "rules": [
+  {
+   "match": ".*",
+   "set": {
+    "clamp": 6,
+    "colour": true
+   },
+   "why": "Models draw black lines where light art meets a soft dark shadow (fonts, panel, stars, legs, shells) and tint small frames; every pixel over black and over white is kept within what the original shows within a pixel, and each frame's mean colour is put back."
+  },
+  {
+   "match": "Backdrops/.*",
+   "set": {
+    "dedither": 24
+   },
+   "why": "Dither of the 4-bit originals turned into a grainy checker in flat dark ground; smoothed before the models."
+  },
+  {
+   "match": "Levels/.*",
+   "set": {
+    "dedither": 28
+   },
+   "why": "Dither noise in the level art (2x sheet); smoothed before the models."
+  },
+  {
+   "match": "Levels/.*",
+   "frames": [
+    [
+     296,
+     1552
+    ],
+    [
+     456,
+     654
+    ],
+    [
+     0,
+     1004
+    ],
+    [
+     310,
+     1004
+    ],
+    [
+     0,
+     1426
+    ],
+    [
+     546,
+     1604
+    ],
+    [
+     1116,
+     1326
+    ],
+    [
+     1022,
+     468
+    ],
+    [
+     0,
+     1692
+    ],
+    [
+     1660,
+     508
+    ],
+    [
+     590,
+     468
+    ],
+    [
+     1372,
+     1486
+    ],
+    [
+     1184,
+     776
+    ],
+    [
+     1116,
+     1118
+    ],
+    [
+     904,
+     828
+    ],
+    [
+     1330,
+     1210
+    ],
+    [
+     1086,
+     1422
+    ],
+    [
+     310,
+     1374
+    ],
+    [
+     1258,
+     1610
+    ],
+    [
+     456,
+     770
+    ],
+    [
+     1184,
+     926
+    ]
+   ],
+   "set": {
+    "models": "texture"
+   },
+   "why": "Rocks, moss, dirt, bark and spotted dry leaves: the line model turned their dither into worm-like squiggles; texture model only."
+  },
+  {
+   "match": "Textures/menubg.*",
+   "set": {
+    "dedither": 28,
+    "models": "texture",
+    "room": 20
+   },
+   "why": "Panel pieces: cream specks in the red turned into white squiggles and the border got an inked edge."
+  },
+  {
+   "match": "Sprites/ingame_0\\[4444\\]",
+   "frames": [
+    [
+     220,
+     1020
+    ],
+    [
+     412,
+     10
+    ],
+    [
+     710,
+     10
+    ],
+    [
+     1368,
+     166
+    ]
+   ],
+   "set": {
+    "dedither": 28,
+    "models": "texture"
+   },
+   "why": "Dirt mounds and holes: dither turned into worm-like texture."
+  },
+  {
+   "match": "Menus/menus_\\$sym_(113|115|293|295|472|475)\\[4444\\]|Menus/loader_\\$sym_21\\[4444\\]",
+   "set": {
+    "dedither": 20
+   },
+   "why": "Flat yellow icons and the yellow bar: the dither came out as a diagonal tick pattern and the yellow more saturated."
+  },
+  {
+   "match": "Sprites/ingame_0\\[4444\\]",
+   "frames": [
+    [
+     0,
+     0
+    ],
+    [
+     1658,
+     1396
+    ],
+    [
+     1420,
+     1636
+    ],
+    [
+     1520,
+     1550
+    ],
+    [
+     1584,
+     1474
+    ],
+    [
+     1710,
+     1468
+    ]
+   ],
+   "set": {
+    "dedither": 20
+   },
+   "why": "The same flat yellow (bar, cross, tick, arrows) in the game sheet."
+  },
+  {
+   "match": "Menus/menus_\\$sym_268\\[4444\\]",
+   "set": {
+    "resample": true
+   },
+   "why": "Silver star (30 x 30, soft): the models drew a black bevel line along its top edges that the clamp cannot remove (dark grey is nearby); a clean resample of the original."
+  },
+  {
+   "match": "Textures/menubg_.+",
+   "set": {
+    "resample": true
+   },
+   "why": "Panel border pieces (corners and sides): even with the dither smoothed and the clamp, the models kept an inked dark rim on the outer edge and white squiggles where cream specks sit in the red; a clean resample of the original matches it best. The middle keeps the texture model."
+  }
+ ]
+}

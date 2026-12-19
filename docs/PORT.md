@@ -752,10 +752,20 @@ at 2880 x 1920 each: `build/shots/hd/{logo,title,territory,map,level0_1500,level
   transparent edge (outlines moved 6 to 12 px, 2.8 % fringe pixels); now each piece wraps only along the axis it
   repeats in.
 
-**Still to judge.** The original pictures are RGBA4444 with ordered dither; held to the original, the HD art keeps a
-faint 4-pixel checker in flat dark areas of the backdrops. The panel's bottom side shows a step every tile in both
-modes (the original tile is not seamless). The aphids are a little paler in HD. Not packed for the GPU (BC7, as
-9 Heroes does) yet: plain PNG keeps the tools simple at 0.36 GiB.
+**Review (2026-12-19).** `python tools/hd/review.py [--sheets] [--zoom N] [--before DIR] [names]` measures every
+frame, glyph and loose picture against its original and ranks them (`build/hd_review/report.md`, `.json`); `--sheets`
+draws original | HD contact sheets of every unit (`build/hd_review/sheets/`), `--before DIR` original | before | after
+crops of what changed (`build/hd_review/fixes/`, `worst20_before_after.png`). Its findings are fixed by rules in
+`tools/hd/overrides/settings.json` (what, why and the crops: `tools/hd/overrides/LOG.md`): a clamp against the black
+lines the line model drew between light art and its soft shadow (all transparent art), a colour match per frame,
+dither smoothing before the models (backdrops, level sheet, panel middle, dirt sprites, flat yellow icons), the
+texture model alone for textured level frames, and a clean resample for the panel's border pieces and one silver
+star. `HD_OVERRIDES=file` tries another rules file. Flagged units 1043 -> 333 (the rest looked at and
+left, listed in the log); all checks pass. New side pictures: `build/shots/hd/{title,map,level0_1500,level0_5000}_hd_side.png`.
+
+**Still to judge.** The panel's bottom side shows a step every tile in both modes (the original tile is not
+seamless). The dither checker in the backdrops is about halved, not gone (more smoothing turns the ground to paint).
+Not packed for the GPU (BC7, as 9 Heroes does) yet: plain PNG keeps the tools simple at 0.36 GiB.
 
 ## Widescreen (Stage 3 comfort option, 2026-12-18: `game/draw/wide.gd`, `Wide`)
 
