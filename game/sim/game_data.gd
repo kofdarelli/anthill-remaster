@@ -11,13 +11,17 @@ var resources: Dictionary = {}
 var bodies: Dictionary = {}
 ## What CreepDefinition::Load computes (data/creep_defs.json, tools/oracle/export_creep_defs.py): type ->
 ## {"owner": def+8 (1 = gatherer), "group": def+0x1c bits, "target_mask": def+0x20, "preferred": [types],
-## "search_radius": def+0x60}.
+## "search_radius": def+0x60, "raw": the definition's first 0x110 bytes (read by offset: CreepSim.def_u8/_i32/_f32)}.
 var creep_defs: Dictionary = {}
 ## The upgrades bought (Upgrades.apply has rewritten the unit table for them; Courage is read where it acts).
 var upgrades: Array = []
 ## The behaviour machines (data/machines.json, tools/oracle/dump_machines.py): name -> {"start", "states": {name ->
 ## {"kind": "instruction" | "machine", "order": [[input, next state], ...] in the original's hash order}}}.
 var machines: Dictionary = {}
+## The ProjectileDefinitionTable, built in the original's code (data/projectile_defs.json,
+## tools/oracle/export_projectile_defs.py): name -> {"type", "sprite", "hit_effect", "cue", "effect_scale", "kind"
+## (0 mortar arc, 1 straight / homing, 2 timed explosion, 3 bomb, 4 burner, 5 anti-air), "speed", "shake", "follow_up"}.
+var projectile_defs: Dictionary = {}
 
 
 static func load_all() -> GameData:
@@ -27,6 +31,9 @@ static func load_all() -> GameData:
 	var cf := FileAccess.open(LevelData.data_dir().path_join("creep_defs.json"), FileAccess.READ)
 	if cf:
 		G.creep_defs = JSON.parse_string(cf.get_as_text())
+	var pf := FileAccess.open(LevelData.data_dir().path_join("projectile_defs.json"), FileAccess.READ)
+	if pf:
+		G.projectile_defs = JSON.parse_string(pf.get_as_text())
 	var bf := FileAccess.open(LevelData.data_dir().path_join("bodies.json"), FileAccess.READ)
 	if bf:
 		G.bodies = JSON.parse_string(bf.get_as_text())
@@ -61,7 +68,10 @@ static func _table(rel: String) -> Dictionary:
 			else:
 				var items: Array = []
 				for it in c.children:
-					items.append(it.text if it.children.is_empty() else it)
+					if it.children.is_empty() and not it.attrs.is_empty():
+						items.append(it.attrs.duplicate())  # attribute-only items (SpawnDefinitions' SpawnObject)
+					else:
+						items.append(it.text if it.children.is_empty() else it)
 				d[c.tag] = items
 		out[d.get("Type", "")] = d
 	return out

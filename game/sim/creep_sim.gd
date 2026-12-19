@@ -31,7 +31,7 @@ func on_creep_created(c: Dictionary) -> void:
 		"inside": false,  # +0xa4 has entered the playable area
 		"speedmul": 1.0,  # +0x130
 		"move_speed": GameData.num(d, "MoveSpeed", 0.0),  # def+0x7c
-		"turn_speed": 0.4,  # def+0x80 (TurnLeft/TurnRight), default (evidence B: definition read in the oracle)
+		"turn_speed": GameData.num(d, "MoveRotationSpeed", 0.4),  # def+0x80 (TurnLeft/TurnRight; 0.4 when not given, read in the oracle)
 		"rot_speed": GameData.num(d, "RotationSpeed", 3.0),  # def+0x84
 		# def+0x88, used when more than 45 degrees off; RotationSpeed x 2.2 when not given (3 -> 6.6 for the
 		# bugs of level 11, 5 -> 11 for the worker in level 0's oracle)
@@ -40,7 +40,7 @@ func on_creep_created(c: Dictionary) -> void:
 		"attack_damage": GameData.num(d, "AttackDamage", 0.0),  # def+0x94
 		"attack_delay": GameData.num(d, "AttackDelayTime", 0.5),  # def+0x98 (firebeetle: 0.5 read in the oracle)
 		"resource_damage": GameData.num(d, "ResourceDamage", 0.0),  # def+0xb0
-		"inaccuracy": GameData.num(d, "Inaccuracy", 0.0),  # def+0xb4
+		"inaccuracy": GameData.num(d, "AttackInaccuracy", 0.0),  # def+0xb4
 		"mass": GameData.num(d, "Mass", 0.0),  # def+0x6c
 		"machine": String(d.get("AIMachine", "")),
 		"state": "",
@@ -63,11 +63,68 @@ func on_creep_created(c: Dictionary) -> void:
 	c.pending = {}
 	c.mstate = {}
 	c.state = ""
+	c.score_mul = 1.0  # Creep+0x12c: ScoreOnKill is multiplied by it (0 for a termite hive's creeps)
+	# fights, from the loaded definition (data/creep_defs.json "raw"; the XML value where an upgrade can change it)
+	var cd: Dictionary = c.cd
+	c.no_damage = def_u8(cd, 0x5) != 0  # TakesNoDamage (the bunker)
+	c.ignore_attackers = def_u8(cd, 0xc) != 0  # IgnoreAttackers
+	c.hold_in_range = def_u8(cd, 0xd) != 0  # ranged: stands still once in range (CreepSimulator::Attack)
+	c.indirect = def_u8(cd, 0xe) != 0  # IndirectionalAttack: needs not face its target
+	c.no_aggro = def_u8(cd, 0xf) != 0  # NoAggro: its victims do not turn on it
+	c.attack_kind = def_i32(cd, 0x14)  # 2: fires a projectile (Projectile), else hits at once
+	c.damage_mask = def_i32(cd, 0x24)  # DamageGroup: what its splash hurts
+	c.angle_segments = GameData.num(d, "AttackAngleSegments", def_f32(cd, 0xf0, 8.0))  # def+0xf0
+	c.ammo_max = int(GameData.num(d, "Ammo", 0.0))  # def+0xa8
+	c.ammo = c.ammo_max  # Creep+0x74
+	c.reload = GameData.num(d, "ReloadTime", 0.0)  # def+0xac, into +0x70 when the ammunition runs out
+	c.splash = GameData.num(d, "DamageSplashRadius", 0.0)  # def+0xf8
+	c.projectile = String(d.get("Projectile", ""))  # def+0xf4
+	c.slow_effect = GameData.num(d, "SlowEffect", 0.0)  # def+0xbc (spitter upgrade Goo)
+	c.slow_min = def_f32(cd, 0x104, 0.2)  # SlowResistance: Creep+0x130 goes no lower
+	if c.machine == "HiveSpawner":
+		# Creep+0x110: one entry per SpawnObject of the definition (0x30 bytes: type, Count min|max, MaxCount,
+		# SpawnInterval, StartTime, EndTime (-1), the countdown and the time so far, the ids it made). Read in the oracle
+		# (level 22, termite_hive_easy): countdown and time start at 0.
+		c.spawn_defs = []
+		var sd: Variant = d.get("SpawnDefinitions", [])
+		for so in (sd if sd is Array else []):
+			if not so is Dictionary:
+				continue
+			var cnt := String(so.get("Count", "1")).split("|")
+			c.spawn_defs.append({"type": String(so.get("Type", "")), "min": int(cnt[0]), "max": int(cnt[-1]),
+				"max_alive": int(so.get("MaxCount", "1")), "interval": F32.r(float(so.get("SpawnInterval", "0"))),
+				"start": F32.r(float(so.get("StartTime", "-1"))), "end": F32.r(float(so.get("EndTime", "-1"))),
+				"timer": 0.0, "time": 0.0, "ids": []})
 	if c.machine == "TerritorialCreep":
 		# Creep+0x140/+0x144: the territory's centre is where it was made; CreepDefinition+0x64 its radius
 		# (TerritoryRadius). Oracle level 9, spitterbug_guard 6: RandomTerritoryDirector from its first update.
 		c.territory = Vector2(c.pos)
 		c.territory_r = GameData.num(d, "TerritoryRadius", 0.0)
+
+
+## The loaded CreepDefinition's bytes (data/creep_defs.json "raw", tools/oracle/export_creep_defs.py).
+static func def_u8(cd: Dictionary, off: int) -> int:
+	var raw: Array = cd.get("raw", [])
+	return int(raw[off]) if off < raw.size() else 0
+
+
+static func _def_bytes(cd: Dictionary, off: int) -> PackedByteArray:
+	var raw: Array = cd.get("raw", [])
+	var b := PackedByteArray()
+	if off + 4 <= raw.size():
+		for i in 4:
+			b.append(int(raw[off + i]))
+	return b
+
+
+static func def_i32(cd: Dictionary, off: int) -> int:
+	var b := _def_bytes(cd, off)
+	return b.decode_s32(0) if b.size() == 4 else 0
+
+
+static func def_f32(cd: Dictionary, off: int, fallback := 0.0) -> float:
+	var b := _def_bytes(cd, off)
+	return b.decode_float(0) if b.size() == 4 else fallback
 
 
 func update(dt: float) -> void:
@@ -217,12 +274,15 @@ func _run(c: Dictionary, dt: float) -> void:
 			"FindEnemyToFleeFrom": r = _find_enemy_to_flee_from(c)
 			"Flee": r = _flee(c)
 			"FindPreferredEnemy": r = _find_preferred_enemy(c)
+			# CreepSimulator::FindNewPreferredEnemy (0x3c8690): the same search, its own events
+			"FindNewPreferredEnemy": r = _find_preferred_enemy(c, null, -1.0, "foundNewEnemy", "notFoundNewEnemy")
 			"FindPreferredEnemyInTerritory": r = _find_preferred_enemy(c, c.territory, c.territory_r)
 			"RandomTerritoryDirector": r = _random_territory_director(c, dt)
 			"HoldTerritory": r = _hold_territory(c, dt)
 			"Idle": r = _idle(c)
 			"GatherResource": r = _gather_resource(c, dt)
 			"SubGatherResource": r = _sub_gather_resource(c)
+			"SpawnCreeps": r = _spawn_creeps(c, dt)
 			"StraightenDirector": r = _straighten_director(c, dt)
 			"MoveForwardTarget": r = _move_forward_target(c, dt)
 			_:
@@ -367,7 +427,7 @@ func _find_attacker(c: Dictionary) -> int:
 ## (The cell system's visiting order only matters for ties; here it is the creep list's order.)
 ## FindPreferredEnemyInTerritory passes the territory (Creep::GetTerritory: its centre +0x140, radius def+0x64) as the
 ## circle instead of the creep's position and EnemySearchRadius.
-func _find_preferred_enemy(c: Dictionary, centre = null, radius := -1.0) -> int:
+func _find_preferred_enemy(c: Dictionary, centre = null, radius := -1.0, found := "foundEnemy", not_found := "notFoundEnemy") -> int:
 	var R: float = c.cd.search_radius if radius < 0.0 else radius
 	var at: Vector2 = c.pos if centre == null else centre
 	var q := maxf(R, 80.0)
@@ -400,6 +460,11 @@ func _find_preferred_enemy(c: Dictionary, centre = null, radius := -1.0) -> int:
 	for o in cands:
 		if int(o.cd.owner) == 2:
 			continue
+		# a bunker someone (still living, Simulator::GetCreepEx) has taken is no target; a dead occupant frees it
+		if int(o.cd.group) == 0x80 and int(o.get("bunker_of", 0)) != 0:
+			if not sim.get_creep(int(o.bunker_of), true).is_empty():
+				continue
+			o.bunker_of = 0
 		var tgt := _entity(o.get("target", 0))
 		var ok: bool = not tgt.is_empty() and tgt == sim.hive
 		if not ok:
@@ -410,9 +475,9 @@ func _find_preferred_enemy(c: Dictionary, centre = null, radius := -1.0) -> int:
 		if ok:
 			c.target = o.id
 			c.cool6c = 0.0
-			_input(c, "foundEnemy")
+			_input(c, found)
 			return 1
-	_input(c, "notFoundEnemy")
+	_input(c, not_found)
 	return 1
 
 
@@ -611,6 +676,37 @@ func _random_territory_director(c: Dictionary, dt: float) -> int:
 	return 1
 
 
+## CreepSimulator::SpawnCreeps (0x3d2374, evidence C; the entries read in the oracle): the time stands still while the
+## tutorial flag FreezeSpawnSystem is on. Per entry: time += dt, countdown -= dt; at <= 0, inside [StartTime, EndTime]
+## (each when >= 0), the countdown restarts at SpawnInterval, dead creeps leave its list, Next(min, max + 1) more are
+## made at the spawner (no more than MaxCount alive), each worth no score (+0x12c = 0).
+func _spawn_creeps(c: Dictionary, dt: float) -> int:
+	var step := 0.0 if sim.tutorial.has_flag("FreezeSpawnSystem") else dt
+	for e in c.spawn_defs:
+		e.time = F32.add(step, e.time)
+		e.timer = F32.sub(e.timer, step)
+		if e.timer > 0.0:
+			continue
+		if e.start >= 0.0 and e.time < e.start:
+			continue
+		if e.end >= 0.0 and e.time > e.end:
+			continue
+		e.timer = e.interval
+		var alive: Array = []
+		for id in e.ids:
+			if not sim.get_creep(id).is_empty():
+				alive.append(id)
+		e.ids = alive
+		var n := alive.size()
+		var k := sim.rng.next_int(e.min, e.max + 1)
+		var count: int = k if n + k <= int(e.max_alive) else int(e.max_alive) - n
+		for i in count:
+			var nc: Dictionary = sim.create_creep(e.type, c.pos, "")
+			nc.score_mul = 0.0
+			e.ids.append(nc.id)
+	return 0
+
+
 ## CreepSimulator::StraightenDirector (0x3d0864, evidence C): once inside the world, movebeat NextFp(0.7, 1.2) and a
 ## waypoint 100 ahead along the path finder's way to goal 0 (PathFinder::GetDirection), then "moveForwardTarget".
 func _straighten_director(c: Dictionary, dt: float) -> int:
@@ -772,7 +868,10 @@ func _move_away_from_obstacle(c: Dictionary, dt: float) -> int:
 	return 1
 
 
-## CreepSimulator::Attack: hit the target when Simulator::AttackTarget allows it, otherwise close in on it.
+## CreepSimulator::Attack (0x3d0e64, evidence C): hit the target when Simulator::AttackTarget allows it, otherwise
+## close in on it. A bunker (group 0x80) is taken by the first creep that comes for it (Creep+0x124 / bunker+0x120);
+## when it reaches it, it is replaced by its BunkerType made there with its angle. A ranged creep (def+0xd) without a
+## territory loses a target out of its range, and turns on the spot towards one in range.
 func _attack(c: Dictionary, dt: float) -> int:
 	var t := _entity(c.target)
 	c.on_path = false
@@ -780,21 +879,46 @@ func _attack(c: Dictionary, dt: float) -> int:
 	if t.is_empty():
 		_input(c, "targetLost")
 		return 0
-	if _attack_target(c, t, dt):
+	if t.has("cd") and int(t.cd.group) == 0x80:
+		var dx := F32.sub(t.pos.x, c.pos.x)
+		var dy := F32.sub(t.pos.y, c.pos.y)
+		var dist := F32.sqrt32(F32.mla(F32.mul(dx, dx), dy, dy))
+		if int(t.get("bunker_of", 0)) == 0:
+			c.bunker = t.id
+			t.bunker_of = c.id
+		elif int(c.get("bunker", 0)) == t.id:
+			if step >= dist:
+				var nc := sim.create_creep(String(c.def.get("BunkerType", "")), t.pos, "")
+				nc.rot = c.rot
+				nc.bunker = t.id
+				t.bunker_of = nc.id
+				c.bunker = 0
+				c.zombie = true
+				c.alive = false
+		else:
+			_input(c, "targetLost")
+			return 0
+	elif _attack_target(c, t, dt):
 		return 0
-	# No territory (definition+0x64 = 0) and definition byte +0xd = 0 for the bugs ported so far.
+	elif def_f32(c.cd, 0x64) <= 0.0 and c.hold_in_range:
+		if not _object_within_range(c, t):
+			_input(c, "targetLost")
+			return 0
+		step = 0.0
 	_update_position_and_rotation(c, dt, t.pos.x, t.pos.y, step, 0.0)
 	return 0
 
 
-## Simulator::AttackTarget: in range and facing it, no cooldown left: start the cooldown (AttackDelayTime),
-## aim (two draws from a copy of the randomizer) and hit (Simulator::HitTarget). Warm-up and ammunition are 0 for
-## the bugs ported so far.
+## Simulator::AttackTarget (0x384230, evidence C): in range and facing it, no cooldown (+0x68 AttackDelayTime, +0x70
+## ReloadTime) and ammunition left (+0x74, when the definition has Ammo): after the warm-up (+0x6c up to
+## AttackWarmupTime) aim (two draws from a copy of the randomizer) and either fire a projectile (def+0x14 = 2: from
+## its position, at its angle or, indirectional, at the aim point's; damage AttackDamage, splash DamageSplashRadius
+## with linear falloff on DamageGroup) or hit at once (Simulator::HitTarget). True while it is busy attacking.
 func _attack_target(c: Dictionary, t: Dictionary, dt: float) -> bool:
 	if not _can_attack_object(c, t):
 		return false
 	c.has_wp = false
-	if c.cool68 > 0.0 or c.cool70 > 0.0:
+	if c.cool68 > 0.0 or c.cool70 > 0.0 or (c.ammo_max != 0 and c.ammo < 1):
 		return true
 	if c.cool6c < c.warmup:
 		trigger_animation(c, String(c.def.get("AttackAnimation", "attack")))
@@ -803,15 +927,28 @@ func _attack_target(c: Dictionary, t: Dictionary, dt: float) -> bool:
 	trigger_animation(c, String(c.def.get("AttackAnimation", "attack")))
 	c.cool6c = 0.0
 	c.cool68 = c.attack_delay
+	if c.ammo_max != 0:
+		c.ammo -= 1
+		if c.ammo < 1:
+			c.ammo = c.ammo_max
+			c.cool70 = c.reload
 	var dmg: float = c.resource_damage if t.has("kind") else c.attack_damage
 	# Simulator::Aim copies the shared randomizer onto the stack and draws from the copy, so the shared
 	# state does not advance (oracle: the global (z, w) is unchanged across the two NextFp calls).
 	var half := F32.mul(c.inaccuracy, -0.5)
 	var aim := Randomizer.new()
 	aim.set_state(sim.rng.z, sim.rng.w)
-	var _ax := F32.add(F32.add(half, t.pos.x), aim.next_fp_scale(c.inaccuracy))
-	var _ay := F32.add(F32.add(half, t.pos.y), aim.next_fp_scale(c.inaccuracy))
-	sim.hit_target(c, t, dmg)
+	var ax := F32.add(F32.add(half, t.pos.x), aim.next_fp_scale(c.inaccuracy))
+	var ay := F32.add(F32.add(half, t.pos.y), aim.next_fp_scale(c.inaccuracy))
+	if c.attack_kind == 2:
+		var ang: float = c.rot
+		if c.indirect:
+			ang = F32.get_angle(F32.sub(ax, c.pos.x), F32.sub(ay, c.pos.y))
+		sim.create_projectile(c.projectile, {"def": c.def, "attacker": c.id, "target": t.id, "aim": Vector2(ax, ay)},
+			{"damage": c.attack_damage, "splash": c.splash, "falloff": 1, "mask": c.damage_mask, "floater": false},
+			c.pos, ang)
+	else:
+		sim.hit_target(c, t, dmg)
 	return true
 
 
@@ -1043,16 +1180,22 @@ func _entity(id: int) -> Dictionary:
 	return {}
 
 
-## Simulator::CanAttackObject: IsAttackable (alive; hives and resources always; creeps by group masks,
-## not needed yet), ObjectWithinRange (centre distance <= target radius + AttackRadius), then facing it
-## within pi / 8 (MathTools::AngleWithinSegment, def+0xf0 = 8 segments).
+## Simulator::CanAttackObject: IsAttackable (alive; hives and resources always; creeps when their group meets its
+## AttackTargetGroup), ObjectWithinRange (centre distance <= target radius + AttackRadius), then, unless its attack is
+## indirectional (def+0xe), facing it within pi / AttackAngleSegments (MathTools::AngleWithinSegment, def+0xf0).
 func _can_attack_object(c: Dictionary, t: Dictionary) -> bool:
+	if not t.get("alive", true):
+		return false
+	if t.has("cd") and (int(t.cd.group) & int(c.cd.target_mask)) == 0:
+		return false
 	var dx := F32.sub(t.pos.x, c.pos.x)
 	var dy := F32.sub(t.pos.y, c.pos.y)
 	var dist := F32.sqrt32(F32.mla(F32.mul(dx, dx), dy, dy))
 	if F32.add(float(t.get("radius", 0.0)), c.attack_radius) < dist:
 		return false
-	var seg := F32.div(F32.PI_F, 8.0)
+	if c.get("indirect", false):
+		return true
+	var seg := F32.div(F32.PI_F, float(c.get("angle_segments", 8.0)))
 	if seg >= F32.PI_F:
 		return true
 	var delta := F32.smallest_angle_delta(c.rot, F32.get_angle(dx, dy))

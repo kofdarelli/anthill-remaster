@@ -35,6 +35,10 @@ var creeps: Array = []  # Simulator+0x58
 ## effect objects (Simulator+0x7c: fight clouds, death drops, splat marks) and floaters (score numbers).
 var effects: Array = []
 var floaters: Array = []
+## Projectiles (Simulator+0x88); the ones made during an update wait in +0x94 and join after the update's
+## projectile pass, so they first move in the next update.
+var projectiles: Array = []
+var new_projectiles: Array = []
 var trails: Array = []
 var creep_sim: CreepSim
 ## Machine instructions reached that are not ported yet (warned once each).
@@ -159,6 +163,10 @@ func update() -> void:
 	trail_sim.update(dt)
 	_update_resources(dt)
 	_update_effects(dt)
+	for p in projectiles:
+		_update_projectile(p, dt)
+	projectiles.append_array(new_projectiles)
+	new_projectiles.clear()
 	destroy_zombies()
 	# Simulator::DestroyEntity(hive) -> TrailSimulator::OnHiveRemoved: the build trail waiting at the hive is
 	# cancelled (oracle, level 11: its handle is drawn up to frame 4536 and not from 4537, the update the hive dies in)
@@ -480,6 +488,7 @@ func destroy_zombies() -> void:
 	for r in resources.duplicate():
 		if r.get("zombie", false):
 			_remove_resource(r)
+	projectiles = projectiles.filter(func(p): return not p.zombie)
 
 
 ## Simulator::TryBuyAnt(kind)
@@ -523,9 +532,24 @@ func create_creep(type: String, pos: Vector2, cname: String) -> Dictionary:
 	return c
 
 
+## Simulator::GetCreep: a living creep by id, or {}.
+func get_creep(id: int, ex := false) -> Dictionary:
+	# Simulator::GetCreep looks in the creep list (alive, +0xc); GetCreepEx also among the creeps made this update
+	for c in creeps:
+		if c.id == id:
+			if c.get("zombie", false) or not c.get("alive", true) or (c.fresh and not ex):
+				return {}
+			return c
+	return {}
+
+
 ## Simulator::HitTarget for hives and resources (creep targets: not ported yet). Attack and defence
 ## types are 0 for the bugs and resources ported so far and 3 for the hive, so the damage is not halved.
-func hit_target(attacker: Dictionary, t: Dictionary, damage: float) -> void:
+func hit_target(attacker: Dictionary, t: Dictionary, damage: float, adef := {}) -> void:
+	if t.has("cd"):
+		if t.get("alive", true):
+			_hit_creep(attacker, t, damage, attacker.def if adef.is_empty() and not attacker.is_empty() else adef)
+		return
 	if not t.get("alive", true) or damage <= 0.0:
 		return
 	if t.has("kind") and attacker.has("home") and t.cat != 1:
@@ -543,9 +567,6 @@ func hit_target(attacker: Dictionary, t: Dictionary, damage: float) -> void:
 		else:
 			t.zombie = true
 		return
-	if t.has("cd"):
-		_hit_creep(attacker, t, damage)
-		return
 	var hp := F32.sub(t.hp, damage)
 	if hp <= 0.0:
 		kill_target(attacker, t)
@@ -562,7 +583,8 @@ func hit_target(attacker: Dictionary, t: Dictionary, damage: float) -> void:
 		if camera_shake < v:
 			camera_shake = v
 		hive_warnings.append(F32.mul(damage, f))  # Toolbar::ShowHiveWarning(hp share, damage share)
-	attacker.seeking = true  # +0x7c
+	if not attacker.is_empty():
+		attacker.seeking = true  # +0x7c
 
 
 ## Simulator::KillTarget (hive and resources only, so far): the hive's destruction ends the level.
@@ -579,8 +601,23 @@ func kill_target(attacker: Dictionary, t: Dictionary) -> void:
 		t.alive = false  # (AddToZombieList: no longer found)
 		var td: Dictionary = t.def
 		if not attacker.is_empty() and String(attacker.def.get("Owner", "")) == "ants":
-			var sc := int(F32.add(F32.mul(GameData.num(td, "ScoreOnKill", 0.0), 1.0), 0.5))
+			var sc := int(F32.add(F32.mul(float(int(GameData.num(td, "ScoreOnKill", 0.0))), t.get("score_mul", 1.0)), 0.5))
 			add_score(0, sc, sc > 0, t.pos)
+		# DeathExplosionType (def+0xcc) when DeathExplosionDamage (def+0xd0) > 0: a projectile at its place, angle 0,
+		# that goes off after 0.07 s (+0x4c), full damage (no falloff) within DeathExplosionRadius (def+0xd4) on
+		# DeathExplosionDamageGroup (def+0xdc); DeathExplosionShake (def+0xd8) shakes the camera.
+		var xd := GameData.num(td, "DeathExplosionDamage", 0.0)
+		if xd > 0.0:
+			var xm: Variant = td.get("DeathExplosionDamageGroup", null)
+			var mask: int = int(xm) if (xm is int or xm is float) else CreepSim.def_i32(t.cd, 0xdc)
+			var xp := create_projectile(String(td.get("DeathExplosionType", "")), {"def": td, "attacker": t.id, "target": 0,
+				"aim": t.pos}, {"damage": xd, "splash": GameData.num(td, "DeathExplosionRadius", 0.0), "falloff": 0,
+				"mask": mask, "floater": false}, t.pos, 0.0)
+			if not xp.is_empty():
+				xp.timer = 0.07000000029802322
+		var xs := GameData.num(td, "DeathExplosionShake", 0.0)
+		if xs > 0.0 and camera_shake < xs:
+			camera_shake = xs
 		var body := String(td.get("DeathResource", ""))
 		if body != "" and game.resources.has(body):
 			var b := create_resource(body, t.pos, t.rot, "")
@@ -611,20 +648,25 @@ const ATTACK := {"normal": 0, "acid": 1, "bomb": 2, "bite": 3}
 ## damage); acid on armour, bombs on shells and bites on bases do half. The creep hears "wasAttacked", and
 ## "hasAttacker" when it can fight back (+0x88 = the attacker; BackupRadius > 0 calls for backup). A hit
 ## that does not kill shows a "fightsplat" effect (an entity, with a random angle).
-func _hit_creep(attacker: Dictionary, t: Dictionary, damage: float) -> void:
+func _hit_creep(attacker: Dictionary, t: Dictionary, damage: float, adef: Dictionary) -> void:
 	var td: Dictionary = t.def
 	var ev := GameData.num(td, "EvasionChance", 0.0)
 	if ev > 0.0:
 		if rng.next_fp() <= ev:
 			create_floater("game_evasion", t.pos)
 			damage = 0.0
-	var atk: int = ATTACK.get(String(attacker.def.get("AttackType", "normal")) if not attacker.is_empty() else "normal", 0)
+	if t.get("no_damage", false):
+		return  # TakesNoDamage (def+5): the bunker
+	# the attack's kind is the attack profile's definition's (the shooter's, also when it is dead by now)
+	var atk: int = ATTACK.get(String(adef.get("AttackType", "normal")), 0)
 	var dfn: int = DEFENSE.get(String(td.get("DefenseType", "normal")), 0)
 	var mult := 0.5 if (atk == dfn and atk != 0) else 1.0
 	var left := F32.sub(t.hp, F32.mul(mult, damage))
-	if not attacker.is_empty():
-		creep_sim._input(t, "wasAttacked")
-		if (int(t.cd.target_mask) & int(attacker.cd.group)) != 0:
+	creep_sim._input(t, "wasAttacked")
+	# Simulator::IsAttackable(t, attacker): it can turn on a living attacker whose group it attacks, unless it
+	# ignores attackers (def+0xc) or the attacker draws no aggression (def+0xf)
+	if not attacker.is_empty() and attacker.get("alive", true) and (int(t.cd.target_mask) & int(attacker.cd.group)) != 0:
+		if not t.get("ignore_attackers", false) and not attacker.get("no_aggro", false):
 			creep_sim._input(t, "hasAttacker")
 			t.attacker = attacker.id
 			if GameData.num(td, "BackupRadius", 0.0) > 0.0:
@@ -637,6 +679,159 @@ func _hit_creep(attacker: Dictionary, t: Dictionary, damage: float) -> void:
 			t.hp = left
 			if int(t.cd.owner) != 2:
 				create_effect("fightsplat", t.pos, rng.next_fp_scale(6.2831854820251465), 2, 0, -1.0)
+			if not attacker.is_empty():
+				# the attacker's SlowEffect (def+0xbc) slows it, no lower than its SlowResistance (def+0x104)
+				var s := F32.sub(t.speedmul, float(attacker.get("slow_effect", 0.0)))
+				t.speedmul = minf(maxf(s, float(t.get("slow_min", 0.2))), 1.0)
+
+
+## CellSystem::GetCellObjects(circle, mask): the creeps, resources (group 0x20) and the hive (0x40) whose group meets
+## the mask and whose centre is closer than the circle's radius plus their own, in the cell system's order (cell row,
+## cell column, group bit, arrival in the cell). Creeps made this update and the dead are not in it.
+func cell_objects(at: Vector2, R: float, mask: int) -> Array:
+	var found: Array = []
+	var near := func(o: Dictionary) -> bool:
+		var dx := F32.sub(o.pos.x, at.x)
+		var dy := F32.sub(o.pos.y, at.y)
+		var rr := F32.add(R, float(o.get("radius", 0.0)))
+		return F32.add(F32.mul(dx, dx), F32.mul(dy, dy)) < F32.mul(rr, rr)
+	if (mask & 0x40) != 0 and not hive.is_empty() and hive.alive and near.call(hive):
+		var hc := Vector2i(clampi(int(floorf(hive.pos.x / CELL)), 0, 4), clampi(int(floorf(hive.pos.y / CELL)), 0, 3))
+		found.append([[hc.y, hc.x, 6, -1], hive])
+	if (mask & 0x20) != 0:
+		for r in resources:
+			if r.alive and not r.get("zombie", false) and near.call(r):
+				found.append([[r.cell.y, r.cell.x, 5, r.cell_seq], r])
+	for c in creeps:
+		if c.fresh or not c.get("alive", true) or c.get("zombie", false):
+			continue
+		var g := int(c.cd.group) & mask
+		if g == 0 or not near.call(c):
+			continue
+		var bit := 0
+		while g > 1 and (g & 1) == 0:
+			g >>= 1
+			bit += 1
+		found.append([[c.cell.y, c.cell.x, bit, c.cell_seq], c])
+	found.sort_custom(func(a, b): return a[0] < b[0])
+	return found.map(func(e): return e[1])
+
+
+## Simulator::DamageSplash (0x383f00, evidence C): everything in the circle on the mask but the attacker is hit
+## (HitTarget) with GetFalloffFactor(damage, 1 - max(0, distance - 0.2 x its radius) / radius): falloff 0 = the full
+## damage, 1 = scaled by the share clamped to [0, 1].
+func damage_splash(profile: Dictionary, at: Vector2, R: float, damage: float, mask: int, falloff: int) -> void:
+	var attacker := get_creep(int(profile.attacker))
+	for o in cell_objects(at, R, mask):
+		if o.id == int(profile.attacker):
+			continue
+		var dx := F32.sub(o.pos.x, at.x)
+		var dy := F32.sub(o.pos.y, at.y)
+		var dist := F32.sqrt32(F32.mla(F32.mul(dx, dx), dy, dy))
+		var e := F32.mla(dist, float(o.get("radius", 0.0)), -0.20000000298023224)
+		if e < 0.0:
+			e = 0.0
+		var share := F32.sub(1.0, F32.div(e, R))
+		var f := 0.0
+		if falloff == 0:
+			f = damage
+		elif falloff == 1:
+			f = F32.mul(damage, minf(maxf(share, 0.0), 1.0))
+		hit_target(attacker, o, f, profile.def)
+
+
+## Simulator::CreateProjectile (0x37d378) / Projectile::Projectile (0x3b5670), evidence C: an entity (it takes an id)
+## at the shooter's position and the given angle, flying to the profile's aim point (+0x40) or, homing, to the
+## target (+0x3c). It waits in +0x94 until the update's projectile pass is over.
+func create_projectile(pname: String, profile: Dictionary, data: Dictionary, pos: Vector2, angle: float) -> Dictionary:
+	if not game.projectile_defs.has(pname):
+		push_warning("unknown projectile %s" % pname)
+		return {}
+	var p := {"id": new_id(), "pd": game.projectile_defs[pname], "pos": pos, "rot": angle,
+		"profile": profile, "target": int(profile.target), "aim": profile.aim, "at": Vector2.ZERO,
+		"damage": data.damage, "splash": data.splash, "falloff": data.falloff, "mask": data.mask,
+		"timer": 0.0, "t50": 0.0, "t54": 0, "zombie": false}
+	new_projectiles.append(p)
+	return p
+
+
+## Simulator::UpdateProjectile (0x3844a0, evidence C). It flies to +0x2c: a homing one (kind 1) to its target while
+## that exists, an anti-air one (kind 5) wobbles towards it (every 0.2 s Next(0, 6) picks: 0 turn left, 1 right at
+## dt x 2.5 / 6, else straight at it; within 100 straight at it), the others to the aim point. It arrives when the
+## step (speed x dt) reaches it (kind 5: within max(10, 1.2 x step); kind 2: when its timer +0x4c runs out); then the
+## splash (DamageSplash) or a hit on the target, the camera shake, and it goes, leaving its hit effect (random angle,
+## draw group 1, the definition's scale). Otherwise it moves the step and faces its way.
+func _update_projectile(p: Dictionary, dt: float) -> void:
+	if p.zombie:
+		return
+	var pd: Dictionary = p.pd
+	var kind := int(pd.kind)
+	var tgt := entity(int(p.target))
+	if kind == 1 and not tgt.is_empty():
+		p.at = tgt.pos
+	elif kind == 5:
+		if not tgt.is_empty():
+			var vx := F32.sub(tgt.pos.x, p.pos.x)
+			var vy := F32.sub(tgt.pos.y, p.pos.y)
+			p.t50 = F32.sub(p.t50, dt)
+			var d := F32.sqrt32(F32.mla(F32.mul(vx, vx), vy, vy))
+			if p.t50 <= 0.0:
+				p.t50 = 0.20000000298023224
+				p.t54 = rng.next_int(0, 6)
+			var lim := F32.mul(dt, 2.5)
+			var turn: float
+			if d < 100.0:
+				p.t54 = 10
+				turn = F32.smallest_angle_delta(p.rot, F32.get_angle(vx, vy))
+			elif p.t54 == 0:
+				turn = F32.mul(lim, -0.1666666716337204)
+			elif p.t54 == 1:
+				turn = F32.mul(lim, 0.1666666716337204)
+			else:
+				turn = F32.smallest_angle_delta(p.rot, F32.get_angle(vx, vy))
+			turn = minf(maxf(turn, -lim), lim)
+			var a := F32.add(turn, p.rot)
+			p.at = Vector2(F32.mla(p.pos.x, d, F32.cosf(a)), F32.mla(p.pos.y, d, F32.sinf(a)))
+	else:
+		p.at = p.aim
+	var step := F32.mul(dt, float(pd.speed))
+	var vx := F32.sub(p.at.x, p.pos.x)
+	var vy := F32.sub(p.at.y, p.pos.y)
+	var dist := F32.sqrt32(F32.mla(F32.mul(vx, vx), vy, vy))
+	var dx := 0.0
+	var dy := 0.0
+	if dist > 0.0:
+		dx = F32.div(vx, dist)
+		dy = F32.div(vy, dist)
+	if dx == 0.0 and dy == 0.0:
+		dx = 1.0
+	var arrived := false
+	match kind:
+		2:
+			p.timer = F32.sub(p.timer, dt)
+			arrived = not (p.timer > 0.0)
+		4:
+			if not missing_instructions.has("projectile kind 4"):
+				missing_instructions["projectile kind 4"] = true
+				push_warning("projectile kind 4 (burner) not ported")
+			arrived = true
+		5:
+			arrived = dist <= maxf(10.0, F32.mul(step, 1.2000000476837158))
+		_:
+			arrived = step >= dist
+	if not arrived:
+		p.pos = Vector2(F32.mla(p.pos.x, step, dx), F32.mla(p.pos.y, step, dy))
+		p.rot = F32.get_angle(dx, dy)
+		return
+	if float(p.splash) > 0.0:
+		damage_splash(p.profile, p.at, float(p.splash), float(p.damage), int(p.mask), int(p.falloff))
+	elif not tgt.is_empty():
+		hit_target(get_creep(int(p.profile.attacker)), tgt, float(p.damage), p.profile.def)
+	if float(pd.shake) > 0.0 and camera_shake < float(pd.shake):
+		camera_shake = float(pd.shake)
+	p.zombie = true
+	if String(pd.hit_effect) != "":
+		create_effect(String(pd.hit_effect), p.at, rng.next_fp_scale(6.2831854820251465), 1, 0, -1.0, float(pd.effect_scale))
 
 
 ## Simulator::CallForBackup: the creep's kind within its BackupRadius that are not busy with something they
@@ -749,7 +944,8 @@ func snapshot(frame: int) -> Dictionary:
 	for r in resources:
 		res.append([r.id, r.pos.x, r.pos.y])
 	return {"frame": frame, "t": snappedf(frame / 60.0, 0.0001), "creeps": cs, "draws": rng.draws, "rng": [rng.z, rng.w],
-		"other": {"0x64": [[hive.id, hive.pos.x, hive.pos.y]] if hive.alive else [], "0x70": res},
+		"other": {"0x64": [[hive.id, hive.pos.x, hive.pos.y]] if hive.alive else [], "0x70": res,
+			"0x94": new_projectiles.map(func(p): return [p.id, p.pos.x, p.pos.y])},
 		"res": food, "score": score, "tut": tutorial.step}
 
 

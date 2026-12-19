@@ -31,7 +31,7 @@ def diff_row(a, b, tol, fields):
             if bad: out.append(f"creep {i} ({ca[i][1]}) {f}: oracle {u} port {v}")
     for key in sorted(set(a.get("other", {})) | set(b.get("other", {}))):
         oa, ob = a.get("other", {}).get(key), b.get("other", {}).get(key)
-        if ob is None: continue                                    # the port may not record every list yet
+        if oa is None or ob is None: continue                      # the port may not record every list yet (nor old recordings)
         if [o[0] for o in oa] != [o[0] for o in ob]: out.append(f"other {key}: ids oracle {[o[0] for o in oa]} port {[o[0] for o in ob]}")
         else:
             for x, y in zip(oa, ob):
