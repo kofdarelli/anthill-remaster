@@ -134,7 +134,9 @@ func update(dt: float) -> void:
 	# made in the update that recording row 384 follows, still stands on its spawn point there, and already
 	# pushes creep 9 in that same update).
 	for c in sim.creeps:
-		if c.fresh:
+		# UpdateCreeps skips the dead (+0xc cleared by AddToZombieList): one killed earlier in this pass does nothing
+		# more (oracle level 17: foodbug 24 killed by termite_guard 12 at frame 3147)
+		if c.fresh or not c.get("alive", true):
 			continue
 		_timers(c, dt)
 		_run(c, dt)
@@ -1144,7 +1146,10 @@ func _find_creep_pushing_creep(me: Dictionary) -> Vector2:
 	var pmass := 0.0
 	for o in sim.creeps:
 		# not by an ant in a group, nor between two creeps both out on a trail (+0x90)
-		if o == me or o.in_group or (o.on_path and me.on_path) or o.get("zombie", false):
+		# CellSystem::GetCellObjects(circle, 0x15): ants, bugs and termites only (not air, not bunkers); living
+		if o == me or o.in_group or (o.on_path and me.on_path) or o.get("zombie", false) or not o.get("alive", true):
+			continue
+		if (int(o.cd.group) & 0x15) == 0:
 			continue
 		var ox: float = o.pos.x
 		var oy: float = o.pos.y

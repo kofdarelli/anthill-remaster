@@ -39,6 +39,9 @@ var floaters: Array = []
 ## projectile pass, so they first move in the next update.
 var projectiles: Array = []
 var new_projectiles: Array = []
+## Set once this update's resource pass is over: a body made after it (by a projectile) has already been drawn
+## once when the next update's pass looks at it.
+var resources_done := false
 var trails: Array = []
 var creep_sim: CreepSim
 ## Machine instructions reached that are not ported yet (warned once each).
@@ -125,6 +128,7 @@ static func load_text(lang: String) -> Dictionary:
 
 
 func update() -> void:
+	resources_done = false
 	var dt := 0.0 if update_count < HOLD_UPDATES else DT
 	# The lost screen: from the second update after the hive's destruction the game passes dt = 0, the
 	# same hold as at the start (oracle: every creep, timer and the randomizer stand still from row 4539).
@@ -162,6 +166,7 @@ func update() -> void:
 	creep_sim.update(dt)
 	trail_sim.update(dt)
 	_update_resources(dt)
+	resources_done = true
 	_update_effects(dt)
 	for p in projectiles:
 		_update_projectile(p, dt)
@@ -329,7 +334,10 @@ func create_resource(type: String, pos: Vector2, rot: float, rname: String) -> D
 		"radius": GameData.num(rd, "BaseRadius", 0.0), "type": 2, "cat": cat, "hp": hp, "maxhp": hp,
 		"attached": 0, "alive": true}
 	if game.bodies.has(type):
-		r.body_age = 0  # dt > 0 updates lived; the parts come on the body's "updates"-th
+		# dt > 0 updates lived; the parts come on the body's "updates"-th (the Visualizer plays the body's sprite
+		# after the simulator's update, also in the update the body was made in: one made after the resource pass,
+		# by a projectile, has one more behind it at the next pass; oracle level 14, termite 25's body 34)
+		r.body_age = 1 if resources_done and current_dt > 0.0 else 0
 	resources.append(r)
 	update_cell(r)
 	return r
