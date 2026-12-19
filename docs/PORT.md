@@ -1016,10 +1016,76 @@ victory, ambience1, the music and its stops); `level11` (no input, to 4700): att
 loss, music; `boot` (Play, map 0, level 0 to frame 650): StopMusic 262, menu music and ambience 316, three
 menu_select. Every one: `SOUND MATCH`.
 
+## Every level without input, and the bot (2026-12-20)
+
+`tools/sweep.sh 240 [levels]` replays each level for 240 s with no player input (6 at a time, under the check lock) and
+diffs it with the oracle's recording (`build/oracle/<level>.jsonl`, 0.1 s rows); logs `build/logs/sweep_<level>.txt`.
+Levels 28 and 29 do not exist. What the sweep needed, each found at a level's first differing row and checked by tracing
+it (`tools/oracle/trace_events.py`, `ANTHILL_TRACE`, `tools/compare_events.py`):
+
+- **The behaviour machines as the original runs them** (`BehaviorMachine`): pending inputs, the transitions in boost's
+  hash order, sub-machines that keep their state, at most 9 instructions per update.
+- **UpdateCreeps skips dead creeps.** A creep whose +0x0c (alive) is cleared (`AddToZombieList`) does not run its AI
+  for the rest of the update (level 17: a dead food bug kept drawing 24 random numbers at frame 3147).
+- **GetCreep / GetCreepEx.** `GetCreep` finds living creeps of the creep list only; `GetCreepEx` also those made in this
+  update. `FindPreferredTargetCreep` (cell objects in a circle of max(80, R), sorted by `SortCreeps` when there is a
+  preferred list) skips a bunker whose occupant still exists (`GetCreepEx`) and clears a dead occupant.
+- **Projectiles** (`Simulator::CreateProjectile`, `UpdateProjectile`; table `data/projectile_defs.json` exported by
+  `tools/oracle/export_projectile_defs.py`). A projectile is an entity (it takes an id). New ones wait in +0x94 and join
+  the +0x88 list after the projectile pass, which runs after the effects. Kinds: 0 mortar (straight; the arc is drawing
+  only), 1 homing, 2 timed (death explosions: 0.07 s), 3 bomb, 5 anti-air (every 0.2 s `Next(0, 6)`; below 100 it flies
+  straight, else turns by at most dt x 2.5, a sixth of it at random). On arrival: `DamageSplash` when the splash radius
+  is > 0, else `HitTarget`; camera shake (`SetShake` keeps the larger); the definition's cue; the hit effect at a random
+  angle. Kind 4 (burner) is not ported.
+- **DamageSplash**: cell objects in the circle, by the damage mask, the attacker skipped; e = distance - 0.2 x radius
+  (>= 0), share = 1 - e / R; falloff 0 = full damage, 1 = damage x share.
+- **HitTarget** on creeps: evasion draw; TakesNoDamage; attack type against defence type (0.5 for the same of 1/2/3);
+  `wasAttacked` always; the attacker becomes the target's attacker (and calls for backup) when it is attackable and
+  neither IgnoreAttackers nor NoAggro is set; SlowEffect lowers the speed factor, not below SlowResistance.
+- **KillTarget**: DeathExplosion (a timed projectile), DeathExplosionShake, DeathResource, death and remains effects.
+- **AttackTarget**: `CanAttackObject` (alive, group against the target mask, range, IndirectionalAttack or the angle
+  segment PI / AttackAngleSegments); busy while either cooldown runs or the ammo is out; Ammo and ReloadTime; ranged
+  attacks make a projectile with AttackDamage, DamageSplashRadius and DamageGroup.
+- **Attack** with bunkers: a creep claims an empty bunker (+0x120 / +0x124) and, when it reaches it, becomes the
+  bunker's type there (the termite hive guards); a ranged creep (def +0x0d) holds its place in range.
+- **Shield bug**: `AttackedSwitchToCreep` (becomes its shielded type for StateBeat 3 s, keeping its health),
+  `ShieldAttack` (splash around itself, falloff 0), `ShieldDone` (back after SwitchToCreepCoolDown).
+- **Every child of `<Waves>` is a wave**: level 20 has a `<<Wave Time=40>` element (a typo in the original data); the
+  original reads it as a wave, so the port does too (232 queue entries equal).
+- **Push**: the pushers come from `CellSystem::GetCellObjects(circle, 0x15)`, so only ants, bugs and termites that are
+  alive push; air creeps and bunkers never do (level 23).
+- **Bodies dropped after the resource pass** (by a projectile's kill) have already been counted once in that update's
+  drawing order (level 14).
+
+Result (2026-12-20, `build/logs/sweep_all_2.txt`): levels 1-16, 18-27 and 30-36 MATCH for 240 s (level 11's recording
+is 180 s). Level 17: the first difference over the 0.001 tolerance is firebeetle 147's x at frame 8316 (oracle 988.364,
+port 988.3629); the machine events and random draws are equal (traced 8290-8320), and exact float32 comparison of every
+creep (`trace_creep.py` state, a per-frame oracle dump) shows single-bit differences already before frame 8150
+(firebeetles 31 and 146 standing in a crowd that pushes each other, and a rotation of creep 240 at 8185): a rounding
+step somewhere in movement or push, not found yet. Level 99 differs from frame 0: Infinity mode's waves are not ported.
+
+Raw definition bytes: `tools/oracle/export_creep_defs.py` now also writes each CreepDefinition's first 0x110 bytes
+(`raw`) into `data/creep_defs.json`; `CreepSim.def_u8 / def_i32 / def_f32` read the fields the port has no XML name for.
+
+### The bot (`game/tests/bot.gd`, `tools/bot_all.sh`)
+
+It plays a level through the simulator's commands (the layer the oracle's commands are fed through): worker trails to
+the two closest food sources, one soldier and one spitter trail to the enemy closest to the hive (laid again when that
+enemy dies or moves away), ants bought whenever the food allows, and the tutorial answered (Next, the ant a step waits to
+see bought, the player signals a step waits for). It stops when the level is won or lost, or after 30 game minutes
+(level 99: 10). `tools/bot_all.sh` runs every level and prints one line each with the errors and warnings Godot printed.
+The bot is a check that every level runs to an end without script errors, not a good player: most later levels are
+lost. Not compared with the oracle (the oracle has no bot).
+
 ## Not ported yet
 
 Obstacle pushes in ActiveTrailInput (level 0's only polygon is the world rim; a warning is printed if reached),
 the upgrades menu's two native message boxes; the spitter and its projectiles; the remaining bug machines; the
 bomber's and spitter's upgrades and the soldier's grenades in play (their definitions are already rewritten);
-healing resources, milk larvae, DisbandGroup; the credits screen; the projectiles' impact cues (`mortar_impact`,
-`spitter_impact`: UpdateProjectile; the projectiles are not drawn yet).
+healing resources, milk larvae, DisbandGroup; the credits screen; the projectiles are not drawn yet. Machines and
+instructions not ported (the port prints "instruction ... not ported" once and the creep stands): the bomber bug
+(FlyWobblyDirector, FlyLeft, FlyRight, FlyTarget, FlyAttack), the terror bug's Suicide, the AA bug's FaceTarget and
+AttackSimultaneous, the ant bomber run (`Simulator::TryOrderAirstrike`, BombRun: FlyBomb, FlyHome,
+UpdateBomberMovement, AttackTargetBomb; levels 1 and 31 wait for it in their tutorials), the burner projectile (kind 4),
+Infinity mode's wave generation (`SpawnSystem::GenerateWave`, `SelectRandomWave`, `CalculateWavePoints`, the boss
+waves: level 99 differs from frame 0, its queue starts empty where the original's has 11 entries).
