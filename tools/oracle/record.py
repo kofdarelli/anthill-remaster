@@ -10,7 +10,8 @@ Boots the original (boot.Game), waits for the menus, picks the level the way the
 Field offsets were read from the constructors (Entity::Entity, GameObject::GameObject, Creep::Creep):
   Entity +0x0C alive flag, +0x10 id, +0x14/+0x18 position, +0x1C rotation; GameObject +0x44 radius,
   +0x48 max hp, +0x4C hp (Simulator::HitTarget lowers +0x4C; the hive warning shows +0x4C / +0x48); Creep +0x138 CreepDefinition*. Simulator: +0x4C vector<Creep*>, and four
-  more entity vectors at +0x58, +0x64, +0x70, +0x7C (resources, hives, ... named as they are identified).
+  more entity vectors at +0x58, +0x64, +0x70, +0x7C (resources, hives, ... named as they are identified), and the
+  projectiles at +0x94 (Simulator::CreateProjectile pushes onto param_1[0x25]).
 Two runs give the same file (checked by --twice): the oracle is deterministic.
 """
 import hashlib, json, struct, sys, time
@@ -53,7 +54,7 @@ def snapshot(E, S):
         creeps.append([E.r32(c + 0x10), def_name(E, E.r32(c + 0x138)), round(f32(E, c + 0x14), 3), round(f32(E, c + 0x18), 3),
                        round(f32(E, c + 0x1C), 4), round(f32(E, c + 0x48), 3), round(f32(E, c + 0x4C), 3), round(f32(E, c + 0x44), 3)])
     other = {}
-    for off in (0x58, 0x64, 0x70, 0x7C):
+    for off in (0x58, 0x64, 0x70, 0x7C, 0x94):                     # 0x94: projectiles (Simulator::CreateProjectile)
         other[f"{off:#x}"] = [[E.r32(o + 0x10), round(f32(E, o + 0x14), 3), round(f32(E, o + 0x18), 3)] for o in vec(E, S + off)
                               if E.uc.mem_read(o + 0xC, 1)[0]]
     return creeps, other

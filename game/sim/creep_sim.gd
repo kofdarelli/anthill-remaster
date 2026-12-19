@@ -60,8 +60,10 @@ func on_creep_created(c: Dictionary) -> void:
 		"cd": sim.game.creep_defs.get(c.type, {"owner": 0, "group": 0, "target_mask": 0, "preferred": [], "search_radius": 0.0}),
 	})
 	match c.machine:
-		"HiveHunter", "Termite":
+		"HiveHunter", "Termite", "SpitterBug":
 			c.state = "FindClosestHive"
+		"DoNothing":
+			c.state = "Idle"  # the bunker under a bunker creep (oracle level 5: CreepSimulator::Idle every update)
 		"ResourceHunter":
 			c.state = "FindClosestResource"
 		"Worker", "Soldier", "Spitter", "WorkerGroup":
@@ -157,10 +159,12 @@ func _input_inner(c: Dictionary, ev: String) -> void:
 				"turnLeft": c.state = "RandomTurnLeft"
 				"turnRight": c.state = "RandomTurnRight"
 				"movebeat": c.state = "RandomDirector"
-		"HiveHunter", "Termite":
+		"HiveHunter", "Termite", "SpitterBug":
+			# SpitterBug: the same as Termite so far (oracle level 5, spitterbug_bunker 6: FindClosestHive -foundHive->
+			# MoveWobbly; heartbeat -> FindPreferredEnemy -notFoundEnemy-> back to MoveTarget).
 			# Termite (oracle trace of creep 730, rows 7560-7600): the HiveHunter machine plus, on every
 			# heartbeat, FindPreferredEnemy; notFoundEnemy goes back to the state it left.
-			if c.machine == "Termite":
+			if c.machine == "Termite" or c.machine == "SpitterBug":
 				var outer: bool = s == "FindPreferredEnemy" or (s == "Attack" and c.get("outer_attack", false))
 				if outer and ev == "movebeat":
 					# the hive-hunting sub-machine keeps its state and still takes its own inputs (oracle row

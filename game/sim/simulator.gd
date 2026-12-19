@@ -294,7 +294,14 @@ func _update_spawn_system(dt: float) -> void:
 			var rot := float(rng.next_int(0, 6))
 			create_resource(e.type, Vector2(e.x, e.y), rot, e.name)
 		else:
-			create_creep(e.type, Vector2(e.x, e.y), e.name)
+			var c := create_creep(e.type, Vector2(e.x, e.y), e.name)
+			# a bunker creep (CreepDefinition+0x8 = 3) gets a "bunker" (DoNothing) made under it, linked both ways:
+			# creep +0x124 = the bunker's id, bunker +0x120 = the creep's id (UpdateSpawnSystem 0x392068, evidence C;
+			# oracle level 5: spitterbug_bunker 6 and bunker 7 at the same point)
+			if int(c.cd.owner) == 3:
+				var b := create_creep("bunker", Vector2(e.x, e.y), "")
+				c.bunker = b.id
+				b.bunker_of = c.id
 		SpawnSystem.heap_pop(spawns.due)
 
 
