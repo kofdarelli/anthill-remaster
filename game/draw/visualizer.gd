@@ -46,6 +46,8 @@ var _simple_text := ""  # ToolbarSimpleBanner's text (the countdown)
 var _world: GameWorld = null
 var _ui: GameMenu = null  # Toolbar (ui)
 var _banner: GameMenu = null  # ToolbarBanner (ui_banner)
+var _larvae: Array = []  # Toolbar+0xd8: an "icon_foodlarva" sprite per milk larva brought home
+var _generator_ticks := 0
 var _simple: GameMenu = null  # ToolbarSimpleBanner (ui_banner2)
 var _simple_hold := 0.0  # ToolbarSimpleBanner+0x7c
 var _time_left := 0  # Toolbar+0xf0: the last whole second SetTimeLeft showed
@@ -847,6 +849,7 @@ func _toolbar(sim: Simulator, view2: Array, hidden := false) -> void:
 			elif not show:
 				n.set_visible_tree(false)
 	_ui.update(_ui_dt)
+	_update_larvae(sim)
 	# Toolbar::Update counts the flash down by the frame's time; Toolbar::ShowHiveWarning (0x381bf4, from
 	# Simulator::HitTarget on the hive, damage share d) sets it to 0.7 min(10 max(d, 0.025), 1) when that is more.
 	# The frame of the hit draws it whole (oracle, level 11 with no input: 0.175 at 2453, 0.175 - 1/60 at 2454)
@@ -906,8 +909,47 @@ func _toolbar(sim: Simulator, view2: Array, hidden := false) -> void:
 	_ui_label("label_resources", small, _text.get("game_ui_resources", "Food:"), 3, view2)
 	_ui_label("label_wave", bold, "%d/%d" % [mini(sim.spawns.wave_index + 1, n_waves), n_waves], 7, view2)
 	_ui_label("label_wave_text", small, _text.get("game_ui_wave", "wave"), 3, view2)
+	_draw_larvae(view2)
 	if pc_toolbar_extra.is_valid():
 		pc_toolbar_extra.call(self, sim, hidden)
+
+
+## The milk larvae brought home: Simulator::Update hands the Player's count (+0x1c) to
+## Toolbar::SetResourceGeneratorCount (0x387df0), which adds an "icon_foodlarva" sprite (Sprite::Initialize: not
+## playing) per new one; each whole second Toolbar::ResourceGeneratorTick (0x381da0) plays every icon once more
+## (+0xe6 cleared, a finished one back to frame 0, playing, once). Toolbar::UpdateFoodLarvae (0x381e6c, from
+## Toolbar::Update) puts icon i at (box right - i x step, box top) of the item label_foodlarva (+0xbc), step 20 or
+## the box's width / count when they would not fit, and runs its clock.
+func _update_larvae(sim: Simulator) -> void:
+	while _larvae.size() < sim.food_generators:
+		_larvae.append(SpriteClock.make(ingame, "icon_foodlarva"))
+	if sim.generator_ticks != _generator_ticks:
+		_generator_ticks = sim.generator_ticks
+		for k in _larvae:
+			k.once = false
+			k.restart_if_done()
+			k.playing = true
+			k.once = true
+	for k in _larvae:
+		k.update(_ui_dt)
+
+
+## Toolbar::Draw (0x384f04), after the menu and ToolbarTop: the icons in one QuadBatch (identity view).
+func _draw_larvae(view2: Array) -> void:
+	if _larvae.is_empty():
+		return
+	var box := _ui.item_box("label_foodlarva")
+	var n := _larvae.size()
+	var step := 20.0
+	if box.size.x < F32.mul(float(n), 20.0):
+		step = F32.div(box.size.x, float(n))
+	var x0 := F32.add(box.size.x, box.position.x)
+	var q := []
+	for i in n:
+		var p := Vector2(F32.add(x0, F32.mul(float(i), -step)), box.position.y)
+		SpriteDraw.flatten_clock(ingame, _larvae[i], Transform2D(0.0, Vector2.ONE, 0.0, p), Color.WHITE, q)
+	_begin(IDENTITY, "Toolbar::Draw (larvae)")
+	_quads(q, view2)
 
 
 ## Toolbar::Draw's end (0x384f04): while the flash is on (t = Toolbar+0x100 > 0), a red frame around the screen
