@@ -1,6 +1,6 @@
 """Whole-level oracle: run one level of the original game in the emulated CPU and record it.
 
-  .venv/Scripts/python.exe -B tools/oracle/record.py level11 [seconds=120] [--every 6]
+  .venv/Scripts/python.exe -B tools/oracle/record.py level11 [seconds=120] [--every 6] [--out NAME]
 
 Boots the original (boot.Game), waits for the menus, picks the level the way the campaign map does
 (Menus::StartGame), then steps imf::System::Update at a fixed 1/60 s with no player input. Every
@@ -81,15 +81,17 @@ def run(level, seconds, every):
 def main():
     level = sys.argv[1]; seconds = float(sys.argv[2]) if len(sys.argv) > 2 and not sys.argv[2].startswith("--") else 120
     every = int(sys.argv[sys.argv.index("--every") + 1]) if "--every" in sys.argv else 6
+    # --out NAME: write build/oracle/NAME.jsonl / NAME.json instead of the level's own files (never overwrite those)
+    name = sys.argv[sys.argv.index("--out") + 1] if "--out" in sys.argv else level
     OUT.mkdir(parents=True, exist_ok=True)
     rows, info = run(level, seconds, every)
     text = "".join(json.dumps(r, separators=(",", ":")) + "\n" for r in rows)
-    (OUT / f"{level}.jsonl").write_text(text, encoding="utf-8")
+    (OUT / f"{name}.jsonl").write_text(text, encoding="utf-8")
     info["sha256"] = hashlib.sha256(text.encode()).hexdigest()
     if "--twice" in sys.argv:
         rows2, _ = run(level, seconds, every)
         info["second_run_identical"] = rows2 == rows
-    (OUT / f"{level}.json").write_text(json.dumps(info, indent=1) + "\n", encoding="utf-8")
+    (OUT / f"{name}.json").write_text(json.dumps(info, indent=1) + "\n", encoding="utf-8")
     names = {}
     for r in rows:
         for c in r["creeps"]: names.setdefault(c[1], set()).add(c[0])

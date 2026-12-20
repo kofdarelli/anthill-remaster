@@ -1144,14 +1144,56 @@ lost. Not compared with the oracle (the oracle has no bot).
   bomber, the port's lives. Both are tutorial/camera ports, not the airstrike. The tutorial-flag list also differs
   from frame 0 (`DisableUnitType` shown as a flag in the port's pre_welcome), hence `--no-tut`.
 
+### The bomber bug (2026-12-20: `CreepSim._fly_*`, `_attack_target_bomb`)
+
+Machine `BomberBug` (FindClosestHive, then the sub-machine FlyWobbly; every heartbeat FlyAttack, "attackDone" back
+into FlyWobbly, whose state is kept). Read from the disassembly (evidence C):
+
+- **FlyWobblyDirector** (0x3d816c): movebeat NextFp(0.3, 0.5), then Next(0, 5): 0 "flyLeft", 1 "flyRight", else
+  "flyTarget". No MoveInsideWorld / MoveAwayFromObstacle check first (WobblyDirector has both).
+- **FlyLeft / FlyRight** (0x3e0cdc / 0x3e0cb4): the creep's turning speed +0xac changes by dt x MoveRotationSpeed
+  (def+0x80), then **UpdateFlyingMovement** (0x3e0bc4): +0x20 (the radius) is set to 15 every time; MoveInsideWorld
+  first; else +0xac *= clamp(1 - dt x 0.4, 0, 1), angle = rot + (+0xac) x dt, UpdatePositionAndRotation towards the
+  point 1000 ahead at that angle, step MoveSpeed x dt. Flyers never check obstacles.
+- **FlyTarget** (0x3e0d04): FlyLeft when SmallestAngleDelta(rot, angle to the target) < 0, else FlyRight; without a
+  target "targetLost" (no state takes it in this machine: it stays pending) and UpdateFlyingMovement.
+- **FlyAttack** (0x3d8df8): Simulator::AttackTargetBomb at the point 60 ahead (FromAngle(rot) x 60), then "attackDone"
+  (returns 1: the director runs again in the same update).
+- **Simulator::AttackTargetBomb** (0x38d4b8): with a full magazine (Ammo <= +0x74) it drops only when a living,
+  attackable object of its AttackTargetGroup (def+0x20) is in the circle of DamageSplashRadius around the point; it
+  drops when +0x68 and +0x70 are both out and +0x74 > 0: +0x74 - 1, +0x6c = 0, +0x68 = AttackDelayTime, once empty
+  the magazine refills with +0x70 = ReloadTime. The projectile (def+0xf4) starts at the bug's position and angle,
+  aimed at the point, target 0, AttackDamage, DamageSplashRadius, linear falloff on DamageGroup. A started magazine
+  keeps dropping on whatever is under it (faithful: the check is only made with a full one). The drop cue (def+0xec)
+  is sound only and not played by the simulation.
+
+Checks: without input no bomber bug ever appears (the tutorials hold FreezeSpawnSystem until Next is pressed; the
+oracle's 240 s recordings of levels 7, 12, 18, 21, 26 have none), so the 240 s sweep cannot see them. Recordings
+with input: `tools/oracle/play.py <level> --script next_only --out <level>.bomber_next` (only the tutorial's Next
+button; `play.py --script/--out` and `record.py --out` write under another name, never over a level's own files),
+replayed in the port with `game/tests/replay_play.gd -- <level> <frames> touches <level>.bomber_next`.
+
+Without defence the hive falls before the bomber waves (levels 7, 21, 26 with `next_only` or a simple `defend`
+script). `tools/oracle/scripts/immortal_hive.py` (Next only, the hive's +0x4C put back to +0x48 after every frame;
+the port's `replay_play.gd` does the same with `ANTHILL_IMMORTAL_HIVE=1`) keeps the waves coming. Recordings
+`build/oracle/level21.bomber_immortal.play.jsonl` and `level26.bomber_immortal.play.jsonl` (200 s each), compared by
+creep (id, type, position, hp, radius; port row f = oracle frame f + 1):
+
+- **level 21**: identical from frame 0 to 8706. Bomber 40 appears at frame 5742 and flies the same path, over the
+  hive (2 px from its centre at frame 8064), for 50 s. The first difference (frame 8712) is a terror bug: it goes
+  in the original (Suicide, not ported) and stays in the port; the bomber still matches there and differs from 8748.
+- **level 26**: bombers 200 and 203 (from frame 4110) match until 5088, where a termite_spitter (163, far from them)
+  starts walking one frame early in the port: not a bomber difference, not looked into.
+- The radius stays the definition's BaseRadius (18): UpdateFlyingMovement's 15 goes into +0x20, which is not the
+  radius (+0x44).
+
 ## Not ported yet
 
 Obstacle pushes in ActiveTrailInput (level 0's only polygon is the world rim; a warning is printed if reached),
 the upgrades menu's two native message boxes; the spitter and its projectiles; the remaining bug machines; the
 bomber's Burn upgrade (burner bombs), the spitter's upgrades and the soldier's grenades in play (their definitions are already rewritten);
 healing resources, milk larvae, DisbandGroup; the credits screen; the projectiles are not drawn yet. Machines and
-instructions not ported (the port prints "instruction ... not ported" once and the creep stands): the bomber bug
-(FlyWobblyDirector, FlyLeft, FlyRight, FlyTarget, FlyAttack).
+instructions not ported: none known (the port prints "instruction ... not ported" once and the creep stands if one is reached).
 (Infinity mode's waves are ported, see "Infinity mode" below.)
 
 ## Infinity mode (level 99, 2026-12-20)

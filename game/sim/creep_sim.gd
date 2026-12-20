@@ -29,6 +29,7 @@ func on_creep_created(c: Dictionary) -> void:
 		"cool68": 0.0, "cool70": 0.0, "cool6c": 0.0,  # +0x6c: warm-up so far
 		"warmup": GameData.num(d, "AttackWarmupTime", 0.0),  # def+0x9c
 		"inside": false,  # +0xa4 has entered the playable area
+		"angvel": 0.0,  # +0xac turning speed of a flyer (FlyLeft / FlyRight / UpdateFlyingMovement)
 		"speedmul": 1.0,  # +0x130
 		"move_speed": GameData.num(d, "MoveSpeed", 0.0),  # def+0x7c
 		"turn_speed": GameData.num(d, "MoveRotationSpeed", 0.4),  # def+0x80 (TurnLeft/TurnRight; 0.4 when not given, read in the oracle)
@@ -298,6 +299,11 @@ func _run(c: Dictionary, dt: float) -> void:
 			"AttackSimultaneous": r = _attack_simultaneous(c, dt)
 			"FlyBomb": r = _fly_bomb(c, dt)
 			"FlyHome": r = _fly_home(c, dt)
+			"FlyWobblyDirector": r = _fly_wobbly_director(c)
+			"FlyLeft": r = _fly_turn(c, dt, -1.0)
+			"FlyRight": r = _fly_turn(c, dt, 1.0)
+			"FlyTarget": r = _fly_target(c, dt)
+			"FlyAttack": r = _fly_attack(c, dt)
 			_:
 				if not sim.missing_instructions.has(s):
 					sim.missing_instructions[s] = true
@@ -656,6 +662,95 @@ func _wobbly_director(c: Dictionary, dt: float) -> int:
 		1: _input(c, "turnRight")
 		_: _input(c, "moveTarget")
 	return 1
+
+
+## CreepSimulator::FlyWobblyDirector (0x3d816c, evidence C): movebeat NextFp(0.3, 0.5), then Next(0, 5): 0 "flyLeft",
+## 1 "flyRight", else "flyTarget". Unlike WobblyDirector it does not check the world's edge or obstacles first.
+func _fly_wobbly_director(c: Dictionary) -> int:
+	c.movebeat = sim.rng.next_fp_range(0.30000001192092896, 0.5)
+	match sim.rng.next_int(0, 5):
+		0: _input(c, "flyLeft")
+		1: _input(c, "flyRight")
+		_: _input(c, "flyTarget")
+	return 1
+
+
+## CreepSimulator::FlyLeft / FlyRight (0x3e0cdc / 0x3e0cb4, evidence C): the turning speed (+0xac) changes by
+## dt x MoveRotationSpeed (def+0x80), then UpdateFlyingMovement.
+func _fly_turn(c: Dictionary, dt: float, sign: float) -> int:
+	var d := F32.mul(dt, c.turn_speed)
+	c.angvel = F32.add(c.angvel, d) if sign > 0.0 else F32.sub(c.angvel, d)
+	_update_flying_movement(c, dt)
+	return 0
+
+
+## CreepSimulator::UpdateFlyingMovement (0x3e0bc4, evidence C): +0x20 (the radius) becomes 15; back into the world
+## first (MoveInsideWorld); else the turning speed is damped by clamp(1 - dt x 0.4, 0, 1), the angle is rot + turning
+## speed x dt, and it flies at MoveSpeed towards a point 1000 ahead at that angle (UpdatePositionAndRotation).
+func _update_flying_movement(c: Dictionary, dt: float) -> void:
+	c.f20 = 15.0  # Creep +0x20 (not the radius, +0x44: the oracle keeps 18); not read anywhere ported yet
+	if _move_inside_world(c, dt) != 0:
+		return
+	var speed := _move_speed(c)
+	var k := F32.sub(1.0, F32.mul(dt, 0.4000000059604645))
+	if k < 0.0:
+		k = 0.0
+	if k > 1.0:
+		k = 1.0
+	c.angvel = F32.mul(k, c.angvel)
+	var a := F32.mla(c.rot, c.angvel, dt)
+	var tx := F32.mla(c.pos.x, F32.cosf(a), 1000.0)
+	var ty := F32.mla(c.pos.y, F32.sinf(a), 1000.0)
+	_update_position_and_rotation(c, dt, tx, ty, F32.mul(speed, dt), 0.0)
+
+
+## CreepSimulator::FlyTarget (0x3e0d04, evidence C): turn the way the target lies (SmallestAngleDelta(rot, its angle)
+## < 0: FlyLeft, else FlyRight); without a target "targetLost" and straight on.
+func _fly_target(c: Dictionary, dt: float) -> int:
+	var t := _entity(c.target)
+	if t.is_empty():
+		_input(c, "targetLost")
+		_update_flying_movement(c, dt)
+		return 0
+	var v := _safe_normalized(F32.sub(t.pos.x, c.pos.x), F32.sub(t.pos.y, c.pos.y))
+	if v.x == 0.0 and v.y == 0.0:
+		v = Vector2(1.0, 0.0)
+	var delta := F32.smallest_angle_delta(c.rot, F32.get_angle(v.x, v.y))
+	return _fly_turn(c, dt, -1.0 if delta < 0.0 else 1.0)
+
+
+## CreepSimulator::FlyAttack (0x3d8df8, evidence C): Simulator::AttackTargetBomb at the point 60 ahead, then
+## "attackDone".
+func _fly_attack(c: Dictionary, dt: float) -> int:
+	var at := Vector2(F32.mla(c.pos.x, F32.cosf(c.rot), 60.0), F32.mla(c.pos.y, F32.sinf(c.rot), 60.0))
+	_attack_target_bomb(c, at)
+	_input(c, "attackDone")
+	return 1
+
+
+## Simulator::AttackTargetBomb (0x38d4b8, evidence C): with a full magazine (Ammo <= +0x74) it only drops when something
+## alive and attackable (its AttackTargetGroup) is in the circle of DamageSplashRadius around the point. It drops when
+## neither cooldown runs and it has ammunition: +0x74 - 1, +0x6c = 0, +0x68 AttackDelayTime, the reload (+0x70
+## ReloadTime, the magazine refilled) once empty; the Projectile (def+0xf4) from its position at its angle to the point,
+## AttackDamage, DamageSplashRadius, linear falloff on DamageGroup. (The drop cue, def+0xec, is sound only.)
+func _attack_target_bomb(c: Dictionary, at: Vector2) -> void:
+	if c.ammo_max <= c.ammo:
+		var any := false
+		for o in sim.cell_objects(at, c.splash, int(c.cd.target_mask)):
+			if o.get("alive", true) and (not o.has("cd") or (int(o.cd.group) & int(c.cd.target_mask)) != 0):
+				any = true
+		if not any:
+			return
+	if c.cool68 <= 0.0 and c.cool70 <= 0.0 and c.ammo > 0:
+		c.ammo -= 1
+		c.cool6c = 0.0
+		c.cool68 = c.attack_delay
+		if c.ammo < 1:
+			c.ammo = c.ammo_max
+			c.cool70 = c.reload
+		sim.create_projectile(c.projectile, {"def": c.def, "attacker": c.id, "target": 0, "aim": at},
+			{"damage": c.attack_damage, "splash": c.splash, "falloff": 1, "mask": c.damage_mask, "floater": false},
+			c.pos, c.rot)
 
 
 ## CreepSimulator::RandomTerritoryDirector (0x3d1a5c, evidence C; oracle level 9): pick a point in the territory (up to 20
