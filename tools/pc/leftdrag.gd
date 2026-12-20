@@ -4,7 +4,8 @@ extends SceneTree
 ## are in the way, as for a player). In a level a press on the hill's white handle (or within a comfortable reach of
 ## it) and a drag draws a trail; a left drag never moves the view. Needs a window (not --headless).
 ##   ANTHILL_HD=1 ANTHILL_WIDE=1 godot --audio-driver Dummy [--screen 1] --path game -s ../tools/pc/leftdrag.gd -- boot MODE LEVEL W H
-## MODE: windowed (W x H) or full (the screen's size, as the Borderless mode of the options). Prints one line per case
+## MODE: windowed (W x H), full (the screen's size, as the Borderless mode of the options) or exclusive (Exclusive
+## fullscreen, the options' Fullscreen). Prints one line per case
 ## and "leftdrag: N failed"; exit code 1 when one failed.
 
 var main: Node
@@ -86,7 +87,9 @@ func _initialize() -> void:
 
 func _run(mode: String, level: String) -> void:
 	for i in 30:
-		if mode == "full":
+		if mode == "exclusive":
+			root.mode = Window.MODE_EXCLUSIVE_FULLSCREEN
+		elif mode == "full":
 			root.mode = Window.MODE_FULLSCREEN
 		else:
 			root.mode = Window.MODE_WINDOWED
