@@ -32,7 +32,8 @@ def rows(p):
 
 
 o = rows(ROOT / f"build/oracle/{level}.replay{'_in' if check_cam else ''}.jsonl")
-p = rows(ROOT / f"build/port/{level}.play.jsonl")
+import os
+p = rows(ROOT / os.environ.get("ANTHILL_PORT_DIR", "build/port") / f"{level}.play.jsonl")
 
 
 def f32(x):

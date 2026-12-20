@@ -1079,15 +1079,40 @@ see bought, the player signals a step waits for). It stops when the level is won
 The bot is a check that every level runs to an end without script errors, not a good player: most later levels are
 lost. Not compared with the oracle (the oracle has no bot).
 
+### The ant bomber's airstrike (2026-12-20: `Simulator.try_order_airstrike`, `CreepSim._fly_bomb` / `_fly_home` / `_update_bomber_movement`)
+
+- **Ordering** (`Simulator::Input`, `TryOrderAirstrike` 0x391cac): a tap that no interface and no trail drawing took
+  orders an airstrike at the tap's world point 10 higher, and the input counts as taken (the camera does not pan). It
+  fires only when a bomber is home (Player+0x3c["bomber"] < Player+0x20["bomber"]): the tutorial gets `sent_bomber`, a
+  bomber is made at the hive (its waypoint +0x188/+0x18c the target), facing the target when it is closer than 100,
+  else a random way (`NextFp(0, 2 pi)`, after the sprite-variant draw of CreateCreep), and a looping `bombcursor`
+  effect (draw group 2, an entity: it takes an id) marks the target until the bombs fall.
+- **BombRun**: FlyBomb --doneBombing--> FlyHome. FlyBomb drops one bomb (three with Carpet, `bomber_upgrade1`) 50
+  ahead of itself once within 50 + 25 x (bombs still to come after this one) of the target: the last is `bomber_bomb`
+  (AttackDamage, DamageSplashRadius), the earlier ones `bomber_bomb_small` (x 0.65 and x 0.8), falloff 1, the
+  DamageGroup mask. After the last bomb (or on reaching the target first) it sets statebeat 0.5 s and a waypoint 500
+  ahead, removes the cursor and sends doneBombing. FlyHome keeps that waypoint until the statebeat runs out, then
+  flies to its home (the hive) and is returned to the pool there (ReturnAnt).
+- **UpdateBomberMovement** (0x3df8e8): speed +0xa8 rises 40/s while bombing and falls 40/s otherwise, kept between
+  MoveSpeed and 1.25 x MoveSpeed; +0x20 (0 at first; 1..13, falls only within 150 of the waypoint) is kept but only
+  read by the drawing. Within 16 of the waypoint it reports arrival. Turning: within 100, at most (1 - 0.009 x
+  distance) per update, dt x 20 x the angle off; further, a turn rate +0xac that gathers dt x 20 x the angle off and
+  keeps (1 - 3 dt) of itself, rot + rate x dt. It then steps along that angle (UpdatePositionAndRotation towards a
+  point 1000 ahead, no stop distance).
+- `Simulator::AttackTargetBomb` belongs to the bomber *bug* (`FlyAttack`), not to the ant bomber: not ported here.
+- The bot (`game/tests/bot.gd`) now orders airstrikes (`TryOrderAirstrike` command): at the creep a step waits to see
+  dead (`ladybug_dead` in levels 1 and 31), and at the enemy closest to the hive whenever a bomber is home.
+- Oracle script: `tools/oracle/scripts/level1.py` (buys the bomber, taps to send it, taps the ladybug, then sends
+  bombers at the closest enemy); recording `build/oracle/level1.play.jsonl`.
+
 ## Not ported yet
 
 Obstacle pushes in ActiveTrailInput (level 0's only polygon is the world rim; a warning is printed if reached),
 the upgrades menu's two native message boxes; the spitter and its projectiles; the remaining bug machines; the
-bomber's and spitter's upgrades and the soldier's grenades in play (their definitions are already rewritten);
+bomber's Burn upgrade (burner bombs), the spitter's upgrades and the soldier's grenades in play (their definitions are already rewritten);
 healing resources, milk larvae, DisbandGroup; the credits screen; the projectiles are not drawn yet. Machines and
 instructions not ported (the port prints "instruction ... not ported" once and the creep stands): the bomber bug
 (FlyWobblyDirector, FlyLeft, FlyRight, FlyTarget, FlyAttack), the terror bug's Suicide, the AA bug's FaceTarget and
-AttackSimultaneous, the ant bomber run (`Simulator::TryOrderAirstrike`, BombRun: FlyBomb, FlyHome,
-UpdateBomberMovement, AttackTargetBomb; levels 1 and 31 wait for it in their tutorials), the burner projectile (kind 4),
+AttackSimultaneous, the burner projectile (kind 4),
 Infinity mode's wave generation (`SpawnSystem::GenerateWave`, `SelectRandomWave`, `CalculateWavePoints`, the boss
 waves: level 99 differs from frame 0, its queue starts empty where the original's has 11 entries).

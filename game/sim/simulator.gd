@@ -883,7 +883,39 @@ func input(gi: Dictionary) -> bool:
 	for itf in interfaces.duplicate():
 		if _interface_input(itf, cgi):
 			return true
-	return trail_sim.input(cgi)  # then TryOrderAirstrike on a tap (no airstrikes in level 0)
+	if trail_sim.input(cgi):
+		return true
+	if not cgi.tap:
+		return false
+	# a tap nothing else took orders an airstrike 10 above it (and the input counts as taken either way)
+	try_order_airstrike(Vector2(cgi.tap_pos.x, F32.sub(cgi.tap_pos.y, 10.0)))
+	return true
+
+
+## Simulator::TryOrderAirstrike(target) (0x391cac, evidence C): when a bomber the player owns is not out
+## (Player+0x3c["bomber"] < Player+0x20["bomber"]): "sent_bomber" to the tutorial, a bomber made at the hive with
+## the target as its waypoint (+0x188 / +0x18c), facing the target when it is closer than 100, else a random way
+## (NextFp(0, 2 pi)); a looping "bombcursor" effect at the target (draw group 2), its id in the bomber's +0x84.
+func try_order_airstrike(target: Vector2) -> void:
+	if hive.is_empty() or not hive.get("alive", true):
+		return
+	if not (out.get("bomber", 0) < owned.get("bomber", 0)):
+		return
+	signal_tutorial("sent_bomber")
+	var c := create_creep("bomber", hive.pos, "")
+	c.has_wp = true
+	c.wp = target
+	var vx := F32.sub(target.x, c.pos.x)
+	var vy := F32.sub(target.y, c.pos.y)
+	var a: float
+	if F32.sqrt32(F32.mla(F32.mul(vx, vx), vy, vy)) < 100.0:
+		a = F32.get_angle(vx, vy)
+	else:
+		a = rng.next_fp_range(0.0, 6.2831854820251465)
+	c.heading = a
+	c.rot = a
+	var e := create_effect("bombcursor", target, 0.0, 2, 1, -1.0)
+	c.cursor = e.id
 
 
 ## Simulator::CreateTrailMenu(pos): the TrailMenu interface and its four buttons (five entities). A button of a
@@ -981,6 +1013,8 @@ func command(c: Array) -> void:
 			trail_sim.construct_trail(String(c[1]), int(c[2]), pts)
 		"TryBuyAnt":
 			try_buy_ant(String(c[1]))
+		"TryOrderAirstrike":
+			try_order_airstrike(Vector2(F32.r(c[1]), F32.r(c[2])))
 		"CancelBuildTrail":
 			trail_sim.cancel_build_trail(-1.0 if c.size() < 2 or c[1] == null else float(c[1]))
 		"CancelCreepTrail":

@@ -6,7 +6,9 @@
 ##     when that enemy has moved away from the trail's end or died;
 ##   - ants bought whenever the food allows: workers first (up to 4 per worker trail), then soldiers and spitters in turn;
 ##   - the tutorial: "next" when its button is up and the step waits for it, an ant of the kind a step waits to see
-##     bought (worker_bought ...), and after a second in a step the player signals it waits for (scrolled, zoomed, the trail menu's, yes/no, sent_bomber: the bomber run is not ported).
+##     bought (worker_bought ...), and after a second in a step the player signals it waits for (scrolled, zoomed, the trail menu's, yes/no);
+##   - airstrikes: whenever a bomber is home, one is ordered at the creep a step waits to see dead (<name>_dead), else
+##     at the enemy closest to the hive (TryOrderAirstrike); a step waiting for sent_bomber gets one at that enemy.
 ## It plays until the level is won or lost, or the time limit (default 30 game minutes; level99, Infinity, 10 minutes).
 ##
 ##   Godot --headless --audio-driver Dummy --path game -s res://tests/bot.gd -- level5 [max_seconds]
@@ -18,7 +20,7 @@ extends SceneTree
 const MAX_WORKER_TRAILS := 2
 const STEP := 32.0  # spacing of the drawn trail's points (the recordings' trails: about 32)
 const PLAYER_SIGNALS := ["scrolled", "zoomed", "trail_menu_shown", "trail_menu_done", "trail_selected",
-	"trail_deselected", "trail_cancelled", "yes", "sent_bomber"]
+	"trail_deselected", "trail_cancelled", "yes"]
 
 var sim: Simulator
 var trails := {}  # trail id -> {"kind", "end": Vector2, "target": entity id}
@@ -26,6 +28,7 @@ var bought := {}
 var built := 0
 var step_seen := ""
 var step_frames := 0
+var airstrikes := 0
 
 
 func _init() -> void:
@@ -60,8 +63,8 @@ func _init() -> void:
 		if sim.hive_destroyed_update >= 0:
 			result = "lost"
 			break
-	print("BOT %s: %s after %.1f s, score %d, food %d, ants bought %s, trails built %d, creeps made up to id %d, wave %d, tutorial step '%s', missing %s" % [
-		level_name, result, i / 60.0, sim.score, sim.food, bought, built, sim.next_id, sim.spawns.wave_index, sim.tutorial.step if sim.tutorial.running else "", sim.missing_instructions.keys()])
+	print("BOT %s: %s after %.1f s, score %d, food %d, ants bought %s, trails built %d, airstrikes %d, creeps made up to id %d, wave %d, tutorial step '%s', missing %s" % [
+		level_name, result, i / 60.0, sim.score, sim.food, bought, built, airstrikes, sim.next_id, sim.spawns.wave_index, sim.tutorial.step if sim.tutorial.running else "", sim.missing_instructions.keys()])
 	quit(0)
 
 
@@ -79,6 +82,8 @@ func _tutorial() -> void:
 			sim.command(["next"])
 		elif w[0] in PLAYER_SIGNALS and step_frames == 60:
 			sim.command(["input", w[0]])
+		elif (w[0] == "sent_bomber" or String(w[0]).ends_with("_dead")) and step_frames % 30 == 0:
+			_airstrike(String(w[0]).trim_suffix("_dead") if String(w[0]).ends_with("_dead") else "")
 		elif String(w[0]).ends_with("_bought") and step_frames % 30 == 0:
 			var kind := String(w[0]).trim_suffix("_bought")  # the step waits for the player to buy this kind
 			if sim.game.creeps.has(kind) and sim.unit_enabled(kind):
@@ -136,6 +141,8 @@ func _play() -> void:
 		if trails.values().any(func(t): return t.kind == kind):
 			continue
 		_lay(kind, enemy.pos, enemy.id)
+	if not enemy.is_empty():
+		_airstrike("")
 	# buy ants
 	var want_workers := 4 * worker_trails.size()
 	var order: Array = []
@@ -149,6 +156,33 @@ func _play() -> void:
 		sim.command(["TryBuyAnt", kind])
 		if sim.food < before:
 			bought[kind] = int(bought.get(kind, 0)) + 1
+
+
+## TryOrderAirstrike at the living creep named `name`, else at the enemy closest to the hive (when a bomber is home).
+func _airstrike(name: String) -> void:
+	if sim.hive.is_empty() or int(sim.out.get("bomber", 0)) >= int(sim.owned.get("bomber", 0)):
+		return
+	var hp: Vector2 = sim.hive.pos
+	var target := {}
+	var best := INF
+	for c in sim.creeps:
+		if not c.get("alive", true) or c.get("zombie", false) or int(c.cd.owner) == 1 or int(c.cd.group) == 0x80:
+			continue
+		if name != "":
+			if String(c.get("name", "")) == name:
+				target = c
+				break
+			continue
+		if int(c.cd.group) & (4 | 16) == 0:
+			continue
+		var d: float = hp.distance_to(c.pos)
+		if d < best:
+			best = d
+			target = c
+	if target.is_empty():
+		return
+	sim.command(["TryOrderAirstrike", target.pos.x, target.pos.y])
+	airstrikes += 1
 
 
 ## A trail of points STEP apart from the hive's edge to `to`.
