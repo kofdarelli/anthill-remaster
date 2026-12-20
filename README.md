@@ -1,8 +1,7 @@
 <div align="center">
 
-<!-- Banner (made with an image generator, transparent PNG): uncomment when docs/media/banner.png exists
-<img src="docs/media/banner.png" alt="Anthill Remaster" width="720">
--->
+<img src="docs/media/banner.png" alt="Anthill Remaster" width="900">
+
 <img src="docs/media/hero_battle_wide.jpg" alt="Anthill Remaster: a wave of beetles attacks the hill, in HD and widescreen" width="880">
 
 # Anthill Remaster
