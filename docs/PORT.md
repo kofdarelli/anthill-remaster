@@ -1108,6 +1108,20 @@ with input: `tools/oracle/play.py <level> --script next_only --out <level>.bombe
 button; `play.py --script/--out` and `record.py --out` write under another name, never over a level's own files),
 replayed in the port with `game/tests/replay_play.gd -- <level> <frames> touches <level>.bomber_next`.
 
+Without defence the hive falls before the bomber waves (levels 7, 21, 26 with `next_only` or a simple `defend`
+script). `tools/oracle/scripts/immortal_hive.py` (Next only, the hive's +0x4C put back to +0x48 after every frame;
+the port's `replay_play.gd` does the same with `ANTHILL_IMMORTAL_HIVE=1`) keeps the waves coming. Recordings
+`build/oracle/level21.bomber_immortal.play.jsonl` and `level26.bomber_immortal.play.jsonl` (200 s each), compared by
+creep (id, type, position, hp, radius; port row f = oracle frame f + 1):
+
+- **level 21**: identical from frame 0 to 8706. Bomber 40 appears at frame 5742 and flies the same path, over the
+  hive (2 px from its centre at frame 8064), for 50 s. The first difference (frame 8712) is a terror bug: it goes
+  in the original (Suicide, not ported) and stays in the port; the bomber still matches there and differs from 8748.
+- **level 26**: bombers 200 and 203 (from frame 4110) match until 5088, where a termite_spitter (163, far from them)
+  starts walking one frame early in the port: not a bomber difference, not looked into.
+- The radius stays the definition's BaseRadius (18): UpdateFlyingMovement's 15 goes into +0x20, which is not the
+  radius (+0x44).
+
 ## Not ported yet
 
 Obstacle pushes in ActiveTrailInput (level 0's only polygon is the world rim; a warning is printed if reached),

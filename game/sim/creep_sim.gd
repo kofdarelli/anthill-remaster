@@ -680,7 +680,7 @@ func _fly_turn(c: Dictionary, dt: float, sign: float) -> int:
 ## first (MoveInsideWorld); else the turning speed is damped by clamp(1 - dt x 0.4, 0, 1), the angle is rot + turning
 ## speed x dt, and it flies at MoveSpeed towards a point 1000 ahead at that angle (UpdatePositionAndRotation).
 func _update_flying_movement(c: Dictionary, dt: float) -> void:
-	c.radius = 15.0
+	c.f20 = 15.0  # Creep +0x20 (not the radius, +0x44: the oracle keeps 18); not read anywhere ported yet
 	if _move_inside_world(c, dt) != 0:
 		return
 	var speed := _move_speed(c)
