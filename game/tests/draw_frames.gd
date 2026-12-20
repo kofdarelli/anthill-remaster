@@ -26,17 +26,25 @@ func _init() -> void:
 	if not FileAccess.file_exists(touch_file):
 		touch_file = root.path_join("build/oracle/%s.taps.jsonl" % level_name)
 	var touches: Dictionary = ReplayPlay.read_touches(touch_file) if FileAccess.file_exists(touch_file) else {}
-	var real_level := level_name.get_slice("_", 0)
-	var run := LevelRun.make(real_level)
+	# a recording made with play.py --out (level1.burn): that recording's touches, the level its name starts with;
+	# ANTHILL_UPGRADES=a,b the upgrades its profile owned, ANTHILL_IMMORTAL_HIVE=1 the hive kept alive after every
+	# update (tools/oracle/draw_frames.py --play REC --script NAME --heal)
+	var real_level := level_name.get_slice("_", 0).get_slice(".", 0)
+	var upgrades: Array = Array(OS.get_environment("ANTHILL_UPGRADES").split(",", false))
+	var run := LevelRun.make(real_level, true, {}, upgrades)
+	if OS.get_environment("ANTHILL_IMMORTAL_HIVE") == "1":
+		run.after_update = func() -> void:
+			if not run.sim.hive.is_empty():
+				run.sim.hive.hp = run.sim.hive.maxhp
 	var sim := run.sim
 	var level := run.level
 	var world := run.world
 	var vis := run.vis
-	var out_dir := root.path_join("build/port/draws")
+	var out_dir := root.path_join(_port_dir()).path_join("draws")
 	DirAccess.make_dir_recursive_absolute(out_dir)
 	# the creeps' animation labels, as tools/oracle/sprite_probe.py logs the original's (label changes per creep)
-	DirAccess.make_dir_recursive_absolute(root.path_join("build/port/sprites"))
-	var anim := FileAccess.open(root.path_join("build/port/sprites/%s.anim.jsonl" % level_name), FileAccess.WRITE)
+	DirAccess.make_dir_recursive_absolute(root.path_join(_port_dir()).path_join("sprites"))
+	var anim := FileAccess.open(root.path_join(_port_dir()).path_join("sprites/%s.anim.jsonl" % level_name), FileAccess.WRITE)
 	var last_label := {}
 	# the level's end (the won screen's Continue faded out): the System switches to the menus (main.gd _to_map),
 	# which go on with the level's shared randomizer; from the next frame the menus are drawn (GameFlow)
@@ -73,12 +81,19 @@ func _init() -> void:
 			var cam: GameCamera = world.camera
 			d.camera = cam.snapshot()
 			d.effects = sim.effects.map(func(e): return [e.id, e.name, e.pos.x, e.pos.y, e.group])
+			d.projectiles = (sim.projectiles + sim.new_projectiles).map(func(p): return [p.id, p.pd.sprite, p.pos.x, p.pos.y, p.rot, int(p.pd.kind)])
 			var f := FileAccess.open(out_dir.path_join("%s_%d.json" % [level_name, i]), FileAccess.WRITE)
 			f.store_string(JSON.stringify(d))
 			f.close()
 			print("frame %d: %d ops" % [i, d.ops.size()])
 	anim.close()
 	quit(0)
+
+
+## The port's output folder, relative to the project root: ANTHILL_PORT_DIR (parallel checks in worktrees), else
+## build/port.
+static func _port_dir() -> String:
+	return OS.get_environment("ANTHILL_PORT_DIR") if OS.has_environment("ANTHILL_PORT_DIR") else "build/port"
 
 
 ## The boot's loading menu as the oracle run made it (its first LoadingMenu "rand" row in <level>_log.jsonl): the
@@ -112,7 +127,7 @@ func _boot(want: Dictionary, last: int, name := "boot") -> void:
 			touches[int(r[1]) + 2] = [["Ended", p]]
 		elif r[0] == "rand":
 			flow.rand_feed[int(r[1])] = [r[3], r[4]]
-	var out_dir := root.path_join("build/port/draws")
+	var out_dir := root.path_join(_port_dir()).path_join("draws")
 	DirAccess.make_dir_recursive_absolute(out_dir)
 	for i in range(1, last + 1):
 		for t in touches.get(i, []):

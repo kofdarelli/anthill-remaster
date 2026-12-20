@@ -38,6 +38,14 @@ build/oracle/NAME.taps.jsonl in the recordings' touch format so the port replays
 build/oracle/<level>.play.jsonl the level runs with no other input.
 
     .venv/Scripts/python.exe -B tools/oracle/draw_frames.py level11 300,320,400 --name level11_pause --taps 300:button_pause
+
+--play REC replays the touches of build/oracle/REC.play.jsonl (a recording made with play.py --out REC) and names the
+dumps REC_<frame>.json; --script NAME runs tools/oracle/scripts/NAME.py's before(bot) ahead of the level (as play.py
+does: e.g. level1_burn's upgrade); --heal keeps the hive alive after every update, before the drawing, as
+scripts/immortal_hive.py does (+0x4C put back to +0x48). The port replays the same with draw_frames.gd and
+ANTHILL_UPGRADES / ANTHILL_IMMORTAL_HIVE=1.
+
+    .venv/Scripts/python.exe -B tools/oracle/draw_frames.py level1 300,600 --play level1.burn --script level1_burn --heal
 """
 import json, struct, sys, time
 from pathlib import Path
@@ -50,7 +58,10 @@ want = sorted(int(x) for x in sys.argv[2].split(","))
 every = "--every" in sys.argv
 def opt(k, d=None):
     return sys.argv[sys.argv.index(k) + 1] if k in sys.argv else d
-NAME = opt("--name", level)
+PLAY = opt("--play", None)
+NAME = opt("--name", PLAY or level)
+HEAL = "--heal" in sys.argv
+SCRIPT = opt("--script", None)
 LEVEL_TAPS = {int(a): b for a, b in (x.split(":") for x in opt("--taps", "").split(",") if x)}
 BOOT = level == "boot"
 # boot frame -> menu item to tap (Play on the main menu, territory 0 on the campaign map, level 0 on its map)
@@ -67,8 +78,8 @@ if BOOT:
     body = struct.pack("<II", 0x14, 1) + setting("RatingCounter", -1.0)
     (godot.USER / ".anthill.settings").write_bytes(struct.pack("<I", len(body)) + body)
 else:
-    pf = emu.ROOT / f"build/oracle/{level}.play.jsonl"
-    rec = [json.loads(l) for l in open(pf)] if pf.exists() and NAME == level else []
+    pf = emu.ROOT / f"build/oracle/{PLAY or level}.play.jsonl"
+    rec = [json.loads(l) for l in open(pf)] if pf.exists() and NAME == (PLAY or level) else []
     for r in rec:
         if "touch" in r: touches.setdefault(r["frame"], []).append((r["touch"], [tuple(p) for p in r["points"]]))
 
@@ -203,6 +214,15 @@ def floaters():
         out.append([f, E.rf(f + 0x14), E.rf(f + 0x18), E.rf(f + 0x2c), E.rf(f + 0x30), E.rf(f + 0x34), record.std_str(E, f + 0x4c)])
     if out: log.append(["floaters", g.frame, out])
 
+if SCRIPT:     # the script's hooks that must be in place when the level is made (play.py's before(bot))
+    import importlib.util, types
+    _spec = importlib.util.spec_from_file_location("script_" + SCRIPT, Path(__file__).parent / "scripts" / f"{SCRIPT}.py")
+    _mod = importlib.util.module_from_spec(_spec); _spec.loader.exec_module(_mod)
+    if hasattr(_mod, "before"): _mod.before(types.SimpleNamespace(E=E, g=g))
+def heal():
+    if HEAL and g.sim:
+        for p in range(E.r32(g.sim + 0x64), E.r32(g.sim + 0x68), 4):
+            h = E.r32(p); E.uc.mem_write(h + 0x4C, bytes(E.uc.mem_read(h + 0x48, 4)))
 if not BOOT:
     while not g.menus or g.frame < 300: g.step()
     g.start_level(level); g.sim = None
@@ -223,6 +243,7 @@ while f <= last:
         log.append(["tap", f, name, x, y])
     for kind, pts in touches.get(f, []): g.touch(kind, *pts)
     g.step()
+    heal()
     floaters()
     while g.G.alerts:          # native alerts (godot.py: noted, then the game goes on as after their OK)
         log.append(["alert", g.frame] + g.G.alerts.pop(0))

@@ -8,6 +8,7 @@
 Run with plain `python` (Pillow is in the user site, which -I hides).
 """
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -17,6 +18,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import render_draws  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
+# the port's outputs: ANTHILL_PORT_DIR (relative to the project root; parallel checks in worktrees), else build/port
+PORT_DIR = os.environ.get("ANTHILL_PORT_DIR", "build/port")
 
 
 def main():
@@ -27,7 +30,7 @@ def main():
         pics = []
         win = ROOT / f"build/shots/{level}_{f}_window.png"
         for who in ("oracle", "port"):
-            p = ROOT / f"build/{who}/draws/{level}_{f}.json"
+            p = ROOT / (f"{PORT_DIR}/draws/{level}_{f}.json" if who == "port" else f"build/oracle/draws/{level}_{f}.json")
             if who == "port" and win.is_file():
                 pics.append(Image.open(win).convert("RGB")); continue
             pics.append(render_draws.render(json.loads(p.read_text())) if p.is_file() else Image.new("RGB", (960, 640)))

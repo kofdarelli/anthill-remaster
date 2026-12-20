@@ -16,6 +16,9 @@ var vis: Visualizer
 var menus: LevelMenus = null
 var frame := 0
 var sounds: LevelSounds
+## Called after each update of the simulation, before the drawing (tests: draw_frames.gd keeps the hive alive there,
+## as the oracle's scripts/immortal_hive.py does after every update).
+var after_update: Callable
 
 
 ## The level from its start (its loading overlay, then the game); with_menus: the pause and game over menus;
@@ -59,6 +62,8 @@ func step(touches: Array = []) -> Dictionary:
 	var updated := menus == null or not menus.is_pause()
 	if updated:
 		sim.update()
+		if after_update.is_valid():
+			after_update.call()
 	sounds.after_update(updated)
 	world.input_handler.post_update(Simulator.DT)
 	var d := vis.build(world, level, frame)

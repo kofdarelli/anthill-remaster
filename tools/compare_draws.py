@@ -16,10 +16,13 @@ EQUAL when every op lines up and no number differs by more than 0.01.
 """
 import difflib
 import json
+import os
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+# the port's outputs: ANTHILL_PORT_DIR (relative to the project root; parallel checks in worktrees), else build/port
+PORT_DIR = os.environ.get("ANTHILL_PORT_DIR", "build/port")
 SECTIONS = [("DrawCreepTrails", "creep trails"), ("DrawBuildTrails", "build trails"), ("DrawInterfaces", "interfaces"),
             ("DrawFloaters", "floaters"), ("LabelMenuItem", "labels"), ("UserInterface", "toolbar"),
             ("AbstractMenu", "menus"), ("World", "world")]
@@ -89,7 +92,7 @@ def ndiff(na, nb):
 
 def compare_full(level, f, verbose):
     a = full_ops(json.loads((ROOT / f"build/oracle/draws/{level}_{f}.json").read_text()))
-    b = full_ops(json.loads((ROOT / f"build/port/draws/{level}_{f}.json").read_text()))
+    b = full_ops(json.loads((ROOT / f"{PORT_DIR}/draws/{level}_{f}.json").read_text()))
     sm = difflib.SequenceMatcher(a=[x[0] for x in a], b=[x[0] for x in b], autojunk=False)
     pairs = [(i + k, j + k) for i, j, n in sm.get_matching_blocks() for k in range(n)]
     worst = (0.0, None)
@@ -124,7 +127,7 @@ def main():
     verbose = "-v" in sys.argv
     for f in frames:
         a = json.loads((ROOT / f"build/oracle/draws/{level}_{f}.json").read_text())
-        b = json.loads((ROOT / f"build/port/draws/{level}_{f}.json").read_text())
+        b = json.loads((ROOT / f"{PORT_DIR}/draws/{level}_{f}.json").read_text())
         qa, qb = quads(a), quads(b)
         print(f"== {level} frame {f}: oracle {len(qa)} quads, port {len(qb)}; static entries oracle "
               f"{sorted(statics(a).values())}, port {sorted(statics(b).values())}")

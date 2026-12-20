@@ -39,6 +39,7 @@ var _dt := 0.0  # the frame time of the last update
 var _fx_order := HashOrder.new()  # the effect map's walk order (Visualizer::Draw)
 var _obj_order := HashOrder.new()  # the game object map's walk order (Visualizer+0x28: DrawBars)
 var _fl_order := HashOrder.new()  # the floater map's walk order (Visualizer+0xd0: DrawFloaters)
+var _pj_order := HashOrder.new()  # the projectile map's walk order (Visualizer+0x54: Draw, DrawShadows)
 var _floaters := {}  # floater id -> {layout entries, bounds}
 var _banner_text := ""  # ToolbarBanner's text (Toolbar::Show*Banner)
 var _simple_text := ""  # ToolbarSimpleBanner's text (the countdown)
@@ -279,24 +280,38 @@ func _update_objects(world: GameWorld) -> void:
 				_fx_order.insert(int(e.id))
 				o.clock.play_all()
 				o.clock.once = int(e.behavior) == 0
+	# Visualizer::EntityAdded case 2: a projectile whose definition names a sprite (ProjectileDefinition+8; death
+	# explosions and burners have none and are not drawn) gets a VisualProjectile in the projectile map: its sprite's
+	# root plays (looping; restarted if done), in the definition's draw group (+0x0c, copied to Projectile+0x24)
+	for p in sim.projectiles + sim.new_projectiles:
+		if p.zombie:
+			continue
+		var o := _obj(p, String(p.pd.sprite), "proj", int(p.pd.i0c), 0.0, seen)
+		if not o.is_empty() and o.fresh:
+			_pj_order.insert(int(p.id))
+			o.clock.playing = true
+			o.clock.once = false
+			o.clock.restart_if_done()
+			_mortar_height_start(o, p)
 	for id in _objs.keys():
 		if not seen.has(id):
 			if _objs[id].kind == "fx":
 				_fx_order.erase(id)
+			elif _objs[id].kind == "proj":
+				_pj_order.erase(id)
 			else:
 				_obj_order.erase(id)
 			_objs.erase(id)
 	# Visualizer::EntityAdded for the game objects (hive, resources, creeps) in the order they were made
 	var fresh := []
 	for id in _objs:
-		if _objs[id].fresh and _objs[id].kind != "fx":
+		if _objs[id].fresh and _objs[id].kind != "fx" and _objs[id].kind != "proj":
 			fresh.append(id)
 	fresh.sort()
 	for id in fresh:
 		_obj_order.insert(id)
 	for id in _objs:
 		var o: Dictionary = _objs[id]
-		o.fresh = false
 		var ent: Dictionary = o.entity
 		var root: SpriteClock = o.clock
 		match o.kind:
@@ -306,9 +321,28 @@ func _update_objects(world: GameWorld) -> void:
 				root.done = false  # (a body hands its parts back: the simulation side makes them)
 			"fx":
 				pass
+			"proj":
+				_mortar_height(o, ent)
+				if o.fresh:
+					_projectile_animation(root)  # EntityAdded's own UpdateProjectiles, with a zero time
+					root.update(0.0)
+				_projectile_animation(root)
+		o.fresh = false
 		root.update(dt)
 		if o.kind == "fx" and root.done:
 			ent.finished = true
+		# Visualizer::UpdateGameObjects / UpdateProjectiles: an entity above the ground (Entity+0x20 != 0: the ant
+		# bomber's and the bomber bug's flight height, a mortar shell's arc) gets a "blobshadow" sprite at its
+		# position (drawn by DrawShadows); it goes when the height is back to 0
+		if o.kind == "creep" or o.kind == "proj":
+			var h := _height(o)
+			if h != 0.0:
+				if o.get("shadow") == null:
+					o.shadow = SpriteClock.make(ingame, "blobshadow")
+			else:
+				o.shadow = null
+			if o.get("shadow") != null:
+				(o.shadow as SpriteClock).update(dt)
 	# the build trail's end marker
 	var ts: TrailSim = sim.trail_sim
 	if ts.build_trail == 0:
@@ -337,6 +371,63 @@ func _obj(ent: Dictionary, spr: String, kind: String, group: int, prio: float, s
 			"entity": ent, "fresh": true, "fixed": false}
 	_objs[id].entity = ent
 	return _objs[id]
+
+
+## Entity+0x20, the height Sprite::SetDepth gives every node of the entity's sprite (its quads' model z; the air
+## groups' perspective lifts them towards the camera) and that makes a shadow: a creep's (the ant bomber's 1..13, the
+## bomber bug's 15, 0 for walkers) or a mortar shell's arc (_mortar_height).
+func _height(o: Dictionary) -> float:
+	if o.kind == "creep":
+		return float(o.entity.get("f20", 0.0))
+	if o.kind == "proj":
+		return float(o.get("height", 0.0))
+	return 0.0
+
+
+## Projectile+0x48 (Projectile::Projectile 0x3c5670, kind 0 only reads it): the distance from where it starts to its
+## aim point, float32 as the constructor takes it.
+func _mortar_height_start(o: Dictionary, p: Dictionary) -> void:
+	o.height = 0.0
+	o.last_pos = p.pos
+	if int(p.pd.kind) != 0:
+		return
+	var vx := F32.sub(p.aim.x, p.pos.x)
+	var vy := F32.sub(p.aim.y, p.pos.y)
+	o.total = F32.sqrt32(F32.mla(F32.mul(vx, vx), vy, vy))
+
+
+## Projectile+0x20 for a mortar shell (kind 0), set by Simulator::UpdateProjectile (0x394568) before it moves, from
+## its distance d to the aim point then: t = total - d (how far it has come), h = 0.5 x (t x total - t^2) x 0.001
+## (t x total in float32, the rest in double, rounded to float32 before the halving): a parabola 0 at both ends,
+## total^2 / 8000 at the top. The drawing reads the shell's position before each update (the simulation keeps no copy
+## of it), so the height follows each update that moved the shell.
+func _mortar_height(o: Dictionary, p: Dictionary) -> void:
+	if int(p.pd.kind) != 0:
+		return
+	if p.pos == o.last_pos:
+		return
+	var vx := F32.sub(p.aim.x, o.last_pos.x)
+	var vy := F32.sub(p.aim.y, o.last_pos.y)
+	var d := F32.sqrt32(F32.mla(F32.mul(vx, vx), vy, vy))
+	var t := F32.sub(float(o.total), d)
+	var prod := F32.mul(t, float(o.total))
+	o.height = F32.mul(F32.r((prod - t * t) * 0.001), 0.5)
+	o.last_pos = p.pos
+
+
+## Visualizer::UpdateProjectiles (0x2ce9a8): the sprite stays on the projectile's animation label (Projectile+0x90:
+## "idle", set by its constructor; nothing triggers another) and that frame's first visible child plays, looping.
+func _projectile_animation(root: SpriteClock) -> void:
+	var f := ingame.label_frame(root.def_name, "idle")
+	if f < 0:
+		return
+	root.hold(f)
+	var ch := root.first_child_at_frame(ingame)
+	if ch == null:
+		return
+	ch.playing = true
+	ch.once = false
+	ch.restart_if_done()
 
 
 ## Visualizer::UpdateGameObjects for a creep: a clip that played once and ended triggers "done"; the sprite stays
@@ -377,7 +468,11 @@ func _draw_group(group: int, out: Array) -> void:
 	for id in _fx_order.keys():
 		if _objs.has(id) and _objs[id].group == group:
 			fx.append(_objs[id])
-	list = list.filter(func(o): return o.kind != "fx")
+	# then the projectiles (Visualizer+0x54), in that map's walk order
+	for id in _pj_order.keys():
+		if _objs.has(id) and _objs[id].group == group:
+			fx.append(_objs[id])
+	list = list.filter(func(o): return o.kind != "fx" and o.kind != "proj")
 	list.sort_custom(func(a, b):
 		if absf(a.prio - b.prio) >= 9.999999747378752e-06:
 			return a.prio < b.prio
@@ -397,8 +492,23 @@ func _draw_group(group: int, out: Array) -> void:
 				col = Color(a, a, a, a)
 		elif o.kind == "creep":
 			sc = GameData.num(e.def, "SpriteScale", 1.0)
-		# an effect's quads stand at its bitmap's depth (oracle: the splat marks' z = 1); the game objects' at 0
+		# an effect's quads stand at its bitmap's depth (oracle: the splat marks' z = 1); a game object's and a
+		# projectile's at its height (Sprite::SetDepth(Entity+0x20) sets every node's depth: 0 on the ground)
+		var n0 := out.size()
 		SpriteDraw.flatten_clock(ingame, o.clock, Transform2D(rot, Vector2(sc, sc), 0.0, e.pos), col, out, _DEPTH if o.kind == "fx" else {})
+		if o.kind != "fx":
+			var h := _height(o)
+			for i in range(n0, out.size()):
+				out[i].append(h)
+
+
+## Visualizer::DrawShadows (0x2c76e8): the game objects' shadows in the game object map's walk order, then the
+## projectiles' in theirs; each "blobshadow" at its entity's position, unturned, at its bitmap's depth.
+func _draw_shadows(out: Array) -> void:
+	for order in [_obj_order, _pj_order]:
+		for id in order.keys():
+			if _objs.has(id) and _objs[id].get("shadow") != null:
+				SpriteDraw.flatten_clock(ingame, _objs[id].shadow, Transform2D(0.0, _objs[id].entity.pos), Color.WHITE, out, _DEPTH)
 
 
 func _age(id: int) -> int:
@@ -476,20 +586,22 @@ func build(world: GameWorld, level: LevelData, at_frame: int) -> Dictionary:
 	var depth := FOCAL / z
 	ops.append(["static", "parallax", 1, [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -centre.x, -centre.y, -depth, 1.0]])
 	_begin(view, "World::Draw (DrawShadows)")
-	# the air group: QuadBatch::Begin(identity view, the parallax effect): its sprites stand 1 unit above the ground
-	# (model z = 1) and AddEntry's matrix is System::UpdateProjection's perspective x the parallax view
-	_begin(IDENTITY, "World::Draw")
 	q = []
-	_draw_group(2, q)
+	_draw_shadows(q)
+	_quads(q, view2)
+	# the air groups: QuadBatch::Begin(identity view, the parallax effect): AddEntry's matrix is
+	# System::UpdateProjection's perspective x the parallax view, so a quad's model z (an effect's bitmap depth 1, a
+	# flyer's or a mortar shell's height) lifts it towards the camera; group 2 (air), then group 3 (the mortar shells)
 	var persp := [320.0, 0.0, 0.0, 0.0, 0.0, 320.0, 0.0, 0.0, -480.0, -320.0, -1.0, -1.0,
 		-320.0 * centre.x + 480.0 * depth, -320.0 * centre.y + 320.0 * depth, depth, depth]
-	for e in q:
-		if e.size() > 5:
-			e[5] = 1.0
-		else:
-			e.append(1.0)
-	_quads(q, persp)
-	_begin(IDENTITY, "World::Draw")
+	for g in [2, 3]:
+		_begin(IDENTITY, "World::Draw")
+		q = []
+		_draw_group(g, q)
+		for e in q:
+			if e.size() <= 5:
+				e.append(1.0)
+		_quads(q, persp)
 	_begin(view, "Visualizer::DrawCreepTrailsInternal")
 	# build trail
 	_begin(view, "Visualizer::DrawBuildTrails")
