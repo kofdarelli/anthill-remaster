@@ -1555,7 +1555,7 @@ of the new list with its partner in the previous one when the list is pushed:
 the page now has eight rows and scrolls (wheel, Page Up / Down, keyboard) as the Keys page does. With VSync on and no cap
 `Engine.max_fps` is `max(240, 1.25 x the monitor's rate)` (`Pc.fps_limit`, as 9 Heroes does), never below the monitor.
 
-**The update's cost** (`tools/perf_split.gd`: headless, PC layer on). `Visualizer.build` was 12-14 ms of the 13-14 ms of an
+**The update's cost** (`tools/pc/perf_split.gd`: headless, PC layer on). `Visualizer.build` was 12-14 ms of the 13-14 ms of an
 update on level 33 (the simulation takes 0.2-0.5 ms): nearly all GDScript walking the toolbar. Cached now, with the same
 arithmetic in the same order so the lists are identical: `GameMenu.item_state` walks the path to the clock made once (it
 searched the whole sprite tree per call), `items()` and the polygon points of shapes, the instance state of a sprite at
