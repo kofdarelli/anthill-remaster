@@ -20,7 +20,8 @@ func _init() -> void:
 	var level_name: String = args[0] if args.size() > 0 else "level0"
 	var root := ProjectSettings.globalize_path("res://").path_join("..").simplify_path()
 	var oracle := _read_oracle(root.path_join("build/oracle/sounds/%s.jsonl" % level_name))
-	var frames: int = int(args[1]) if args.size() > 1 else int(oracle.last) + 1
+	# boot: up to the level's start (650); the oracle's boot log goes on to the level's World (StopMusic at 658)
+	var frames: int = int(args[1]) if args.size() > 1 else (651 if level_name == "boot" else int(oracle.last) + 1)
 	var tf := root.path_join("build/oracle/%s.play.jsonl" % level_name)
 	var touches: Dictionary = ReplayPlay.read_touches(tf) if FileAccess.file_exists(tf) else {}  # level 11: no input
 	Sound.record = true
@@ -29,8 +30,25 @@ func _init() -> void:
 		_boot(root, frames)
 	else:
 		var run := LevelRun.make(level_name)
+		# after the won screen's Continue has faded out, the System switches to the menus (main.gd _to_map, as
+		# tests/draw_frames.gd runs it): the loading menu over the menu world, then the upgrades or campaign menu
+		var flow: GameFlow = null
+		var ended := [false]
+		run.vis.on_fade_done = func() -> void: ended[0] = true
 		for i in frames:
+			Sound.frame = i
+			if flow != null:
+				flow.step()
+				continue
 			run.step(touches.get(i, []))
+			if ended[0]:
+				flow = GameFlow.new()
+				flow.save.persist = false
+				flow.frame = i
+				Sound.frame = i
+				flow.save.level_won(level_name, run.sim.score)
+				flow.return_to_map(level_name, [run.sim.rng.z, run.sim.rng.w], run.sim.won)
+				flow.step()
 	var port := {}
 	DirAccess.make_dir_recursive_absolute(root.path_join("build/port/sounds"))
 	var f := FileAccess.open(root.path_join("build/port/sounds/%s.jsonl" % level_name), FileAccess.WRITE)

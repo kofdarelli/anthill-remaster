@@ -1012,7 +1012,11 @@ stream let go, then the program waits until the playbacks are freed (250 ms to 2
 **Checked** (`game/tests/sounds.gd`: the port's calls from the same touches, per cue: counts and frames within 2):
 `level0` to frame 10600: all 16 kinds equal (attack 694, text_blip_worker 446, text_blip_soldier 254,
 collect_resource 60, hive_warning 49, bug_death 35, menu_select 25, counter 11, ant_death 2, menu_error, new_wave,
-victory, ambience1, the music and its stops); `level11` (no input, to 4700): attack 889, hive_warning 18, new_wave,
+victory, ambience1, the music and its stops). After the win the check goes on into the menus as the window does
+(`main.gd` `_to_map` -> `GameFlow.return_to_map`, as `tests/draw_frames.gd` runs it): StopMusic when the menu world
+is made (10682), the menu music and `ambience1` when its loading menu's outro ends (port 10737, original 10736; the
+earlier "SOUND DIFFERS: ambience1, music Music/menu.mp3, stop_music" was the check stopping at the level, not the
+game); `level11` (no input, to 4700): attack 889, hive_warning 18, new_wave,
 loss, music; `boot` (Play, map 0, level 0 to frame 650): StopMusic 262, menu music and ambience 316, three
 menu_select. Every one: `SOUND MATCH`.
 
