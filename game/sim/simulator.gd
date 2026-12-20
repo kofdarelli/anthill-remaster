@@ -823,10 +823,24 @@ func _update_projectile(p: Dictionary, dt: float) -> void:
 			p.timer = F32.sub(p.timer, dt)
 			arrived = not (p.timer > 0.0)
 		4:
-			if not missing_instructions.has("projectile kind 4"):
-				missing_instructions["projectile kind 4"] = true
-				push_warning("projectile kind 4 (burner) not ported")
-			arrived = true
+			# the burner (0x3844a0 kind 4): it burns where it lies for its time (+0x4c, set by its maker); every
+			# 0.4 s (+0x50, first in its first update) a splash on its circle, and the hit effect each time. No
+			# hit, no shake and no cue (PlayCue is only on the arrival path; the burners' cue is empty anyway).
+			# When its time is out it goes, without a last splash. Otherwise it "moves" its step (speed 0).
+			p.timer = F32.sub(p.timer, dt)
+			p.t50 = F32.sub(p.t50, dt)
+			var fired: bool = p.t50 <= 0.0
+			if fired:
+				p.t50 = 0.4000000059604645
+				damage_splash(p.profile, p.at, float(p.splash), float(p.damage), int(p.mask), int(p.falloff))
+			if p.timer <= 0.0:
+				p.zombie = true
+			else:
+				p.pos = Vector2(F32.mla(p.pos.x, step, dx), F32.mla(p.pos.y, step, dy))
+				p.rot = F32.get_angle(dx, dy)
+			if fired and String(pd.hit_effect) != "":
+				create_effect(String(pd.hit_effect), p.at, rng.next_fp_scale(6.2831854820251465), 1, 0, -1.0, float(pd.effect_scale))
+			return
 		5:
 			arrived = dist <= maxf(10.0, F32.mul(step, 1.2000000476837158))
 		_:
