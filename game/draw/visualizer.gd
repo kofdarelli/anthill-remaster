@@ -1018,6 +1018,12 @@ func _banners(sim: Simulator, view2: Array) -> void:
 		_simple.on_update = _simple_update
 	_banner_update(_ui_dt)
 	_simple_update(_ui_dt)
+	for e in sim.events:
+		if e[0] == "MaxCount":
+			# Simulator::TryBuyAnt at the level's limit: Toolbar::ShowCustomSimpleBanner("game_ui_maxcount")
+			_simple_text = _text.get("game_ui_maxcount", "")
+			_simple_hold = 0.0
+			_simple.start_animation(GameMenu.INTRO)
 	var waves: Array = sim.spawns.waves
 	if waves.size() > 0:
 		if sim.spawns.wave_index == waves.size() - 1 and _last_wave != sim.spawns.wave_index:
