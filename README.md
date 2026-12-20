@@ -11,16 +11,16 @@
 [![Windows](https://img.shields.io/badge/Windows-x64-0078D6?logo=windows&logoColor=white)](https://github.com/kofdarelli/anthill-remaster/releases/latest)
 [![Android](https://img.shields.io/badge/Android-arm64-3DDC84?logo=android&logoColor=white)](https://github.com/kofdarelli/anthill-remaster/releases/latest)
 [![Godot](https://img.shields.io/badge/Godot-4.7.2-478CBF?logo=godotengine&logoColor=white)](https://godotengine.org)
-[![Levels](https://img.shields.io/badge/levels-35%20checked-brightgreen)](#-how-it-was-checked)
+[![Levels](https://img.shields.io/badge/levels-35%20checked-brightgreen)](#how-it-was-checked)
 [![Release](https://img.shields.io/badge/release-v1.0-orange)](https://github.com/kofdarelli/anthill-remaster/releases/tag/v1.0)
 
-[**Download**](#-download) &nbsp;·&nbsp; [**Before / after**](#-original--remaster) &nbsp;·&nbsp; [**Controls**](#-pc-controls) &nbsp;·&nbsp; [**How it was checked**](#-how-it-was-checked)
+[**Download**](#download) &nbsp;·&nbsp; [**Before / after**](#original--remaster) &nbsp;·&nbsp; [**Controls**](#pc-controls) &nbsp;·&nbsp; [**How it was checked**](#how-it-was-checked)
 
 </div>
 
 ---
 
-## 🐜 Original | Remaster
+## Original | Remaster
 
 The same scene, the same frame: on the left the original's own picture (drawn by the 2011 game's own code, enlarged),
 on the right this remaster in HD. Nothing is retouched; the remaster re-draws every frame from the game's rules.
@@ -58,23 +58,23 @@ on the right this remaster in HD. Nothing is retouched; the remaster re-draws ev
 
 ---
 
-## ✨ Features
+## Features
 
 <table>
   <tr>
-    <td width="33%" valign="top"><h4>🖼️ HD art</h4>Every picture re-made at higher resolution, same layout and same draw order as the original. F2 switches it on and off.</td>
-    <td width="33%" valign="top"><h4>🖥️ Widescreen</h4>16:9, 16:10 and 21:9 windows show more of the field instead of black bars; the HUD sticks to the edges. F3 switches it.</td>
-    <td width="33%" valign="top"><h4>⚙️ Desktop settings</h4>Windowed, borderless or exclusive fullscreen, resolution, VSync, frame-rate cap, monitor. All inside the game's own Options menu.</td>
+    <td width="33%" valign="top"><h4>HD art</h4>Every picture re-made at higher resolution, same layout and same draw order as the original. F2 switches it on and off.</td>
+    <td width="33%" valign="top"><h4>Widescreen</h4>16:9, 16:10 and 21:9 windows show more of the field instead of black bars; the HUD sticks to the edges. F3 switches it.</td>
+    <td width="33%" valign="top"><h4>Desktop settings</h4>Windowed, borderless or exclusive fullscreen, resolution, VSync, frame-rate cap, monitor. All inside the game's own Options menu.</td>
   </tr>
   <tr>
-    <td valign="top"><h4>⌨️ Rebindable keys and mouse</h4>Two keys per action, plus any mouse button or wheel direction. Taking a key from another action swaps them.</td>
-    <td valign="top"><h4>🔲 Borderless, native resolution</h4>Borderless fills the monitor at its own resolution; no scaled-up picture.</td>
-    <td valign="top"><h4>♾️ Infinity mode</h4>Endless waves with miniboss and boss events, with local best scores.</td>
+    <td valign="top"><h4>Rebindable keys and mouse</h4>Two keys per action, plus any mouse button or wheel direction. Taking a key from another action swaps them.</td>
+    <td valign="top"><h4>Borderless, native resolution</h4>Borderless fills the monitor at its own resolution; no scaled-up picture.</td>
+    <td valign="top"><h4>Infinity mode</h4>Endless waves with miniboss and boss events, with local best scores.</td>
   </tr>
   <tr>
-    <td valign="top"><h4>📱 Phone mode</h4>Android build with real two-finger pinch zoom and pan, drawn to fill folded and open foldable screens.</td>
-    <td valign="top"><h4>🎯 Faithful rules</h4>The simulation is a port of the original's code, compared to it frame by frame.</td>
-    <td valign="top"><h4>🔊 Original sound</h4>The original's 25 cues and music, played the way the original plays them.</td>
+    <td valign="top"><h4>Phone mode</h4>Android build with real two-finger pinch zoom and pan, drawn to fill folded and open foldable screens.</td>
+    <td valign="top"><h4>Faithful rules</h4>The simulation is a port of the original's code, compared to it frame by frame.</td>
+    <td valign="top"><h4>Original sound</h4>The original's 25 cues and music, played the way the original plays them.</td>
   </tr>
 </table>
 
@@ -86,7 +86,7 @@ on the right this remaster in HD. Nothing is retouched; the remaster re-draws ev
 
 ---
 
-## 🎮 PC controls
+## PC controls
 
 Left click is the finger of the original: draw trails, press buttons. Everything below can be changed in
 **Options > Keys**.
@@ -118,7 +118,7 @@ Left click is the finger of the original: draw trails, press buttons. Everything
 
 ---
 
-## 📱 On a phone
+## On a phone
 
 <p align="center">
   <img src="docs/media/phone_battle.jpg" width="88%" alt="Phone mode on a foldable's folded screen">
@@ -127,15 +127,15 @@ Left click is the finger of the original: draw trails, press buttons. Everything
 
 ---
 
-## 📦 Download
+## Download
 
 Get the latest build from the **[Releases page](https://github.com/kofdarelli/anthill-remaster/releases/latest)**
 ([v1.0](https://github.com/kofdarelli/anthill-remaster/releases/tag/v1.0)).
 
 | Platform | File | Size |
 |---|---|---|
-| 🤖 Android (arm64) | [`Anthill.apk`](https://github.com/kofdarelli/anthill-remaster/releases/latest) | about 118 MB |
-| 🪟 Windows (x64) | [`Anthill-Windows.zip`](https://github.com/kofdarelli/anthill-remaster/releases/latest) | about 129 MB |
+| Android (arm64) | [`Anthill.apk`](https://github.com/kofdarelli/anthill-remaster/releases/latest) | about 118 MB |
+| Windows (x64) | [`Anthill-Windows.zip`](https://github.com/kofdarelli/anthill-remaster/releases/latest) | about 129 MB |
 
 <details>
 <summary><b>Install on Android</b></summary>
@@ -157,7 +157,7 @@ The app is signed with a debug key, so Play Protect may warn; it is not from the
 
 ---
 
-## ✅ How it was checked
+## How it was checked
 
 The remaster is not a look-alike; its rules are compared with the original's own code, run on a PC, frame by frame.
 
@@ -183,11 +183,11 @@ sounds and data are not stored here (see `.gitignore`).
 
 ---
 
-## 🧰 Built with the remaster framework
+## Built with the remaster framework
 
 The tools and playbooks used for this port were extracted into an engine-agnostic framework:
 **[kofdarelli/remaster-framework](https://github.com/kofdarelli/remaster-framework)**.
 
-## 🙏 Credits
+## Credits
 
 Original game: **Anthill** by **Image & Form** (2011). Remaster by [kofdarelli](https://github.com/kofdarelli).
