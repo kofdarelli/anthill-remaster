@@ -1135,14 +1135,8 @@ lost. Not compared with the oracle (the oracle has no bot).
   2400 touches --no-tut`.
 - **Result**: the first airstrike (ordered at frame 216) is equal to the oracle frame by frame: the random facing, the
   flight, the bomb, the turn away, the flight home and the return to the hive (x, y, rotation to the recording's
-  decimals, food equal); the ladybug's moves are equal to frame 2400. **Left, outside the bomber:** (1) from frame 213
-  the port is one entity id short: when the tutorial step changes there (NewState) the oracle's StartTrail makes an
-  EffectObject and a Trail entity and cancels the build trail (`DisplaySelectedTrailInterface` events), the port makes
-  one id; every later id is one lower (bomber 10 is 9). (2) Between frames 233 and 300 the port's camera zooms from 0.5
-  to 0.75 and moves (a tutorial camera action of `they_live` / `they_die` / `spawn_bug`, not checked), so the later
-  taps land on other world points and the later bombers fly elsewhere; the oracle's ladybug dies at 1803 to the 11th
-  bomber, the port's lives. Both are tutorial/camera ports, not the airstrike. The tutorial-flag list also differs
-  from frame 0 (`DisableUnitType` shown as a flag in the port's pre_welcome), hence `--no-tut`.
+  decimals, food equal). The two differences left outside the bomber (an entity id short from frame 213, the camera
+  from 233) were the level 1 tutorial, fixed since: see "Level 1 tutorial" below. Now the whole recording matches.
 
 ### The bomber bug (2026-12-20: `CreepSim._fly_*`, `_attack_target_bomb`)
 
@@ -1164,8 +1158,9 @@ into FlyWobbly, whose state is kept). Read from the disassembly (evidence C):
   drops when +0x68 and +0x70 are both out and +0x74 > 0: +0x74 - 1, +0x6c = 0, +0x68 = AttackDelayTime, once empty
   the magazine refills with +0x70 = ReloadTime. The projectile (def+0xf4) starts at the bug's position and angle,
   aimed at the point, target 0, AttackDamage, DamageSplashRadius, linear falloff on DamageGroup. A started magazine
-  keeps dropping on whatever is under it (faithful: the check is only made with a full one). The drop cue (def+0xec)
-  is sound only and not played by the simulation.
+  keeps dropping on whatever is under it (faithful: the check is only made with a full one). The drop cue is def+0xec,
+  the AttackCue (Simulator::AttackTarget plays the same field); the bomber bug has none, so a drop plays nothing (the
+  bomb's arrival plays `bomb`, as every projectile's cue).
 
 Checks: without input no bomber bug ever appears (the tutorials hold FreezeSpawnSystem until Next is pressed; the
 oracle's 240 s recordings of levels 7, 12, 18, 21, 26 have none), so the 240 s sweep cannot see them. Recordings
@@ -1187,11 +1182,77 @@ creep (id, type, position, hp, radius; port row f = oracle frame f + 1):
 - The radius stays the definition's BaseRadius (18): UpdateFlyingMovement's 15 goes into +0x20, which is not the
   radius (+0x44).
 
+### Level 1 tutorial (2026-12-20: `Simulator.update`, `_update_tutorial_effects`, `damage_splash`)
+
+- **Trigger flags are taken in loops** (`Simulator::Update` 0x394a60; World::Update for CenterCamera): every
+  `SetHiveHealth` (the living hive's health = Value), every `EnableUnitType` and every `DisableUnitType`
+  (`Toolbar::SetButtonEnabled(Type, 1 / 0)`). The port took one EnableUnitType per update and never DisableUnitType,
+  so level 1's pre_welcome kept DisableUnitType as a flag (the flag list differed from frame 0) and exit1's two
+  EnableUnitType came one update apart.
+- **ShowEffect** (Simulator::Update after the projectile pass, PeekFlag): while the flag is on and none is up, a
+  looping effect (CreateLoopingEffectObject: angle 0, draw group 2, an entity) of its Effect at its Position, kept by
+  name; when the flag goes, the effects go. Level 1's do_bombing shows `tutorial_tap` at 800;680: the entity the port
+  was missing at frame 213 (every later id was one lower).
+- **Flag positions** are a marker or "x;y" (Variant::AsFpVector2): spawn_bug's `CenterCamera Position=1012;484` sent
+  the port's camera to (0, 0).
+- **Direct hits** (`DamageSplash` 0x394058..0x394110): the profile's bool, set by FlyBomb on the last bomb: a creep
+  within 6.5 of the centre that never had one (Creep+0xb0) takes 3 x the damage and gets the `game_bullseye` floater
+  ("Bullseye!", an entity) first. Without it the ladybug lived at frame 1803.
+- Checks: `ANTHILL_PORT_DIR=build/port_finish tools/play_compare.sh level1 2400 touches`: MATCH (tutorial included,
+  no `--no-tut`); `... level1 600 touches --cam`: MATCH (camera and trail calls); the whole recording
+  (`replay_play.gd` with `ANTHILL_PAST_REPLAY=1`, which plays the touches past the oracle replay log's 2400 frames,
+  compared with `build/oracle/level1.play.jsonl`'s 0.1 s rows): 1277 of 1277 rows equal to the loss at 7662.
+
+### The Burn upgrade (2026-12-20: `Upgrades.apply_projectiles`, `_update_projectile`)
+
+`ProjectileDefinitionTable::UpdateOverrides` (0x378ef0) rebuilds the table when a level is made; with
+`bomber_upgrade2` the follow-up (+0x28) of `bomber_bomb` is `bomber_burner` and of `bomber_bomb_small`
+`bomber_burner_small`. `UpdateProjectile` on arrival (0x394954), after the splash, shake and cue: a projectile of the
+follow-up at the arrival point, angle 0, the same profile, damage 4, the bomb's splash radius and mask, no falloff,
+no direct hits, its time (+0x4c) 2.5 s. The burner then burns as described under "Projectiles" (a splash every 0.4 s).
+Check: oracle recording with the upgrade, `tools/oracle/scripts/level1_burn.py` (SessionSystem::HasUpgrade answers
+yes for bomber_upgrade2 only, the hive kept alive; `play.py` now runs a script's `before(bot)` before the level is
+made), `build/oracle/level1.burn.play.jsonl` (120 s, 10 airstrikes); port `ANTHILL_UPGRADES=bomber_upgrade2
+ANTHILL_IMMORTAL_HIVE=1 ANTHILL_PAST_REPLAY=1 replay_play.gd -- level1 7300 touches level1.burn`: 1200 of 1200 rows
+equal. Without the upgrade the same replay differs from frame 444, so the burners are what is being compared.
+
+### Sound of today's events (2026-12-20)
+
+Recorded: `tools/audio/oracle_sounds.py level1 --frames 7700` -> `build/oracle/sounds/level1.jsonl` (the airstrike
+level). `tests/sounds.gd level1` first gave `bomber_loop` 11 / 0: the bomber of an airstrike is made in World::Input
+(TryOrderAirstrike), and LevelSounds only started loops for creeps made in World::Update. Now a creep that appears
+during the input starts its LoopCue too. Result: all 12 kinds equal (attack 638, text_blip_bomber 132, hive_warning
+19, menu_select 12, bomber_loop 11, bomb 11, new_wave 3, ...), `SOUND MATCH`; level0 and level11 still `SOUND MATCH`.
+The other new events need no code: the bomber bug's drop has no cue (above), burners have none, the bombs' and
+death explosions' `bomb` goes through `projectile_cues`, Suicide's kill plays the KilledCue on removal, the AA bug's
+shots its AttackCue through the cool-down rule (AttackDelayTime 0.6). Not recorded in the oracle: the terror and AA
+bugs' sounds.
+
+### Terror bug, AA bug: oracle recordings with input (2026-12-20)
+
+`tools/oracle/scripts/immortal_strike.py` (immortal hive, Next, a bomber bought whenever there is food, airstrikes at
+the AA bug, the camera dragged to it, else at the enemy closest to the hive): the AA bug only shoots at flyers.
+Compared by row (creeps' id, type, position, hp; score) and by counts (each type made and gone over the run):
+
+- `level21.bomber_immortal` (existing, 200 s, immortal_hive): now **1 terror bug, its Suicide included: 2000 of
+  2000 rows equal** (it was the first difference at 8712 before Suicide was ported).
+- `level8.strike` (300 s, 482 touches, 2 AA bugs from 9738, 2 terror bugs from 12138): rows equal to frame 5220;
+  at 5226 a ladybug starts turning in the port 3 frames before a bomb hits it (hp 276.651 vs 276.682), before any AA
+  or terror bug exists; then the taps land elsewhere. Counts over the run: AA bug made 2, killed 1 in both; terror
+  bugs 2 / 2 gone in both; bombers 52 vs 51; score 105 vs 145. Not found within the time cap (needs a per-frame
+  oracle replay of a recording with the immortal hive, which `replay_play.py` does not do yet).
+- `level25.immortal` (300 s, immortal_hive): rows equal to frame 2790; a furbug far from the hive turns differently
+  from 2792 (no input then but Next). Counts: terror bugs made 4, gone 4 in both; bomber bugs 3 / 2 in both; the
+  rest within one (furbug 5 vs 6 gone, termite 15 vs 16, termite_strong 8 vs 9, foodbug 4 vs 3).
+
+Regression checks after these changes: `tools/check_all.sh` MATCH x3; `tools/sweep.sh 240`: all 35 levels MATCH
+(1-27, 30-36, 99; `build/logs/sweep_finish.txt`).
+
 ## Not ported yet
 
 Obstacle pushes in ActiveTrailInput (level 0's only polygon is the world rim; a warning is printed if reached),
 the upgrades menu's two native message boxes; the spitter and its projectiles; the remaining bug machines; the
-bomber's Burn upgrade (burner bombs), the spitter's upgrades and the soldier's grenades in play (their definitions are already rewritten);
+the spitter's upgrades and the soldier's grenades in play (their definitions are already rewritten);
 healing resources, milk larvae, DisbandGroup; the credits screen; the projectiles are not drawn yet. Machines and
 instructions not ported: none known (the port prints "instruction ... not ported" once and the creep stands if one is reached).
 (Infinity mode's waves are ported, see "Infinity mode" below.)
@@ -1212,7 +1273,8 @@ wave when the current one has ended (`end < time`, strict), before moving due en
 - **Wave record**: start = the last wave's end (10.0 for the first), end = start + WaveTime.
 - **Units**: the group's items with a creep definition, cost = CreepDefinition+0x54 (int) <= points, n within the
   item's StartWave/EndWave, MaxPlayerUpgradeLevel < 0 or >= the used stars (SpawnSystem+4 =
-  `SessionSystem::GetUsedStarsCount`; the port's `used_stars`, 0 as in the oracle). Total = the sum of the weights.
+  `SessionSystem::GetUsedStarsCount`, the stars spent on upgrades: `LevelRun.make(..., used_stars)`, from
+  `SaveData.used_stars()` in real play; 0 in the oracle checks, whose profile has none). Total = the sum of the weights.
 - **Default deployment**: `Next(count)` among the first DeploymentGroup's deployments, drawn even with no units.
 - **Up to 1000 picks**: r = NextFp(total); subtract weights from the first until <= 0 (the last one if never).
   Too expensive, or MaxPerWave (>= 1) reached: the unit is removed (its weight leaves the total). Else points -= cost;
