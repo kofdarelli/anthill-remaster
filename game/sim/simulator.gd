@@ -54,6 +54,7 @@ var trail_sim: TrailSim
 var tutorial := Tutorial.new()
 ## imf::Player: food (+0x00) and score.
 var food: int = 0
+var max_owned := {}  # Level+0xc0: kind -> the most the player may own, -1 = any
 ## The milk larvae brought home: Player+0x18 (food per second, a float) and +0x1c (how many: the toolbar's larva
 ## icons); Simulator+0xfc gathers the frame time, and every whole second adds int(food per second + 0.5) to the food.
 var food_per_second := 0.0
@@ -125,6 +126,10 @@ func load_level() -> void:
 		# (Toolbar::SetButtonEnabled(kind, false)) until the tutorial's EnableUnitType names it
 		if n < 0:
 			disabled_types[k[0]] = true
+	# LevelDefinition::Load: Level+0xc0, the most of each kind the player may own (Level.MaxWorkers / MaxSoldiers /
+	# MaxSpitters / MaxBombers, -1 = no limit; only levels 26 and 99 set them)
+	for k in [["worker", "MaxWorkers"], ["soldier", "MaxSoldiers"], ["spitter", "MaxSpitters"], ["bomber", "MaxBombers"]]:
+		max_owned[k[0]] = int(level.xml.value(k[1], "-1"))
 	tutorial.load(level.xml.child("Tutorial"), Simulator.load_text("en"))
 	tutorial.start()
 
@@ -586,8 +591,18 @@ func destroy_zombies() -> void:
 	projectiles = projectiles.filter(func(p): return not p.zombie)
 
 
+## TryBuyAnt's first test: the level's limit for the kind (>= 0) reached by the Player's count of it (+0x20).
+func at_max(kind: String) -> bool:
+	var m := int(max_owned.get(kind, -1))
+	return m >= 0 and int(owned.get(kind, 0)) >= m
+
+
 ## Simulator::TryBuyAnt(kind)
 func try_buy_ant(kind: String) -> bool:
+	if at_max(kind):
+		# the "game_ui_maxcount" simple banner and "menu_error" (drawing and sound side); no food taken
+		events.append(["MaxCount", kind])
+		return false
 	var d: Dictionary = game.creeps[kind]
 	var cost := int(GameData.num(d, "Cost", 0.0))
 	if food < cost:

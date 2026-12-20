@@ -50,7 +50,9 @@ func before_update() -> void:
 		match String(e[0]):
 			"TryBuyAnt":
 				var cost := int(GameData.num(sim.game.creeps[e[1]], "Cost", 0.0))
-				if f >= cost:
+				if sim.at_max(String(e[1])):
+					Sound.cue("menu_error")  # the level's limit for the kind (TryBuyAnt's banner branch)
+				elif f >= cost:
 					f -= cost
 					Sound.cue("menu_select")
 				else:

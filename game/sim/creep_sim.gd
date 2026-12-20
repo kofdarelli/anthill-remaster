@@ -189,6 +189,13 @@ func _timers(c: Dictionary, dt: float) -> void:
 		c.cool68 = maxf(F32.sub(c.cool68, dt), 0.0)
 	if c.cool70 > 0.0:
 		c.cool70 = maxf(F32.sub(c.cool70, dt), 0.0)
+	# a slowed creep (+0x130 < 1, Goo) recovers by (0.15 / speed + 0.25) x dt each frame (1 x dt at 0 or below);
+	# nothing caps it at 1, so the last step may pass it (UpdateCreeps 0x3ddab0)
+	if c.speedmul < 1.0:
+		var inc := 1.0
+		if 0.0 < c.speedmul:
+			inc = F32.add(F32.div(0.15000000596046448, c.speedmul), 0.25)
+		c.speedmul = F32.add(c.speedmul, F32.mul(inc, dt))
 	# a gatherer (def+8 = 1) re-arms its statebeat at 0.25 s whenever it has run out
 	if int(c.cd.owner) == 1 and c.statebeat == 0.0:
 		c.statebeat = 0.25

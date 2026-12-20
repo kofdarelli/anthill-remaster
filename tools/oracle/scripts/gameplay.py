@@ -145,6 +145,7 @@ def heal_and_stats(bot):
 
 def play(bot):
     heal_and_stats(bot)
+    bot.wait(2)   # the original takes no touch while the level's start holds the game (the port's replay does: PORT.md)
     while bot.ended is None and bot.frame < SECONDS * 60:
         if visible(bot, "button_close"):
             bot.item("button_close"); bot.step(30); continue
@@ -172,7 +173,7 @@ def play(bot):
             for kind in FIGHTERS:
                 if visible(bot, "button_" + kind) and not any(t["kind"] == kind for t in S["trails"].values()):
                     lay(bot, kind, (e[2], e[3]), e[0])
-        want = max(4 * len(wt), 8 if "milk_larva" in WORKER_TO else 0)
+        want = max(4 * len(wt), 12 if "milk_larva" in WORKER_TO else 0)
         if visible(bot, "button_worker") and S.get("workers", 0) < want and bot.resources() >= 5:
             S["workers"] = S.get("workers", 0) + 1; bot.item("button_worker"); bot.step(5)
         for kind in FIGHTERS:
