@@ -4,6 +4,9 @@ after the frame, every random draw with the function that made it, and simulator
 built, ants bought, creeps made and killed, score, tutorial steps and signals).
 
     .venv/Scripts/python.exe -B tools/oracle/replay_play.py level0 [frames] [--out build/oracle/level0.replay.jsonl]
+        [--rec NAME]   (a recording made with play.py --out NAME: build/oracle/NAME.play.jsonl, written to
+                        build/oracle/NAME.replay[_in].jsonl; no hooks of its script are replayed, so only a part
+                        before an immortal hive or an owned upgrade makes a difference is faithful)
 
 Each snapshot row of the recording is compared with the oracle's own snapshot on the same frame (the
 oracle is deterministic, so they must be identical; a difference means the replay is not faithful).
@@ -12,7 +15,7 @@ Output: one line per frame {"f": frame, "rng": [z, w], "draws": [caller, ...], "
 Frame f is the frame number of play.py (0 = first in-game frame); the line describes the update that took
 the game from f to f + 1, i.e. the state recorded in snapshot row f + 1.
 """
-import bisect, json, struct, sys
+import bisect, json, os, struct, sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 import boot, emu, record
@@ -21,8 +24,9 @@ from unicorn.arm_const import UC_ARM_REG_LR, UC_ARM_REG_SP
 
 level = sys.argv[1]
 frames = int(sys.argv[2]) if len(sys.argv) > 2 and not sys.argv[2].startswith("--") else 10 ** 9
-out = Path(sys.argv[sys.argv.index("--out") + 1]) if "--out" in sys.argv else emu.ROOT / f"build/oracle/{level}.replay.jsonl"
-rec = [json.loads(l) for l in open(emu.ROOT / f"build/oracle/{level}.play.jsonl")]
+recname = sys.argv[sys.argv.index("--rec") + 1] if "--rec" in sys.argv else level
+out = Path(sys.argv[sys.argv.index("--out") + 1]) if "--out" in sys.argv else emu.ROOT / f"build/oracle/{recname}.replay.jsonl"
+rec = [json.loads(l) for l in open(emu.ROOT / f"build/oracle/{recname}.play.jsonl")]
 touches, snaps = {}, {}
 for r in rec:
     if "touch" in r: touches.setdefault(r["frame"], []).append((r["touch"], [tuple(p) for p in r["points"]]))
@@ -190,6 +194,11 @@ def ehook(fn):
 for n, fn in EVENTS.items():
     E.uc.hook_add(UC_HOOK_CODE, ehook(fn), begin=E.sym[n], end=E.sym[n])
 E.uc.ctl_flush_tb()
+
+# ANTHILL_OWNED (as scripts/gameplay.py): the upgrades the profile owns, SessionSystem::HasUpgrade yes for these only
+if os.environ.get("ANTHILL_OWNED"):
+    _owned = set(os.environ["ANTHILL_OWNED"].split(","))
+    E.replace("_ZNK3imf13SessionSystem10HasUpgradeERKSs", lambda e: 1 if record.std_str(e, e.arg(1)) in _owned else 0)
 
 # start the level exactly as play.py's Bot.start does
 while not g.menus or g.frame < 300: g.step()

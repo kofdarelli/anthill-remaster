@@ -67,6 +67,8 @@ def diff_row(a, b):
         c = a["cam"]  # Camera floats +0x00..+0x7c; mode (+0x44) is an int
         ca = [f32(c[i]) for i in (8, 9, 10, 11, 12, 13)] + [struct.unpack("<i", struct.pack("<f", c[17]))[0]] + [f32(c[21]), f32(c[22])]
         cb = [f32(x) for x in b["cam"][:6]] + [int(b["cam"][6])] + [f32(x) for x in b["cam"][7:9]]
+        if "--no-origin" in sys.argv:  # the camera's +0x28/+0x2c (origin) left out
+            ca[2:4] = cb[2:4] = [0, 0]
         if ca != cb:
             why.append(f"camera (trans, origin, zoom, base, mode, vel): oracle {ca}")
             why.append(f"                                               port   {cb}")

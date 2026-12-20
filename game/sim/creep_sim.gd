@@ -158,7 +158,9 @@ func update(dt: float) -> void:
 	# start (oracle row 7378, worker 714 and group 713).
 	if true:
 		for c in sim.creeps:
-			if c.carrying != 0 and c.def.has("IsGroup"):
+			# (Simulator::UpdateResource finds the group by GetEntity, which skips a dead one: a disbanded group's
+			# piece stays)
+			if c.carrying != 0 and c.def.has("IsGroup") and c.get("alive", true):
 				var r := _entity(c.carrying)
 				if not r.is_empty():
 					r.pos = c.pos
@@ -187,6 +189,13 @@ func _timers(c: Dictionary, dt: float) -> void:
 		c.cool68 = maxf(F32.sub(c.cool68, dt), 0.0)
 	if c.cool70 > 0.0:
 		c.cool70 = maxf(F32.sub(c.cool70, dt), 0.0)
+	# a slowed creep (+0x130 < 1, Goo) recovers by (0.15 / speed + 0.25) x dt each frame (1 x dt at 0 or below);
+	# nothing caps it at 1, so the last step may pass it (UpdateCreeps 0x3ddab0)
+	if c.speedmul < 1.0:
+		var inc := 1.0
+		if 0.0 < c.speedmul:
+			inc = F32.add(F32.div(0.15000000596046448, c.speedmul), 0.25)
+		c.speedmul = F32.add(c.speedmul, F32.mul(inc, dt))
 	# a gatherer (def+8 = 1) re-arms its statebeat at 0.25 s whenever it has run out
 	if int(c.cd.owner) == 1 and c.statebeat == 0.0:
 		c.statebeat = 0.25
@@ -379,7 +388,21 @@ func _find_resource(c: Dictionary, ant := false) -> int:
 		c.seeking = false
 		_input(c, "notFoundResource")
 	else:
-		# (healing resources, ResourceDefinition+0x34, are only taken while the hive is hurt: not ported)
+		# healing food (ResourceDefinition+0x34, GivesHealth: earth) is never taken by bugs, and by an ant only while
+		# its home is hurt (|hp - max| >= 0.001); an ant without a home does nothing (CreepSimulator::FindResource
+		# 0x3d8a40). Neither answer clears +0x7c (only the not-found one below does).
+		var heals := String(sim.game.resources[found.kind].get("GivesHealth", "false")) == "true"
+		if not ant:
+			if heals:
+				_input(c, "notFoundResource")
+				return 1
+		else:
+			var home := _entity(c.get("home", 0))
+			if home.is_empty():
+				return 1
+			if heals and absf(F32.sub(home.hp, home.maxhp)) < 0.0010000000474974513:
+				_input(c, "notFoundResource")
+				return 1
 		c.target = found.id
 		c.cool6c = 0.0  # SetAttackTarget
 		c.has_wp = false

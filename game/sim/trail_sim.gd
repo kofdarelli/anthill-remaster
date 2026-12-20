@@ -488,9 +488,32 @@ func active_trail_input(p: Vector2) -> void:
 	sim.events.append(["ActiveTrailInput", [p.x, p.y]])
 	var last: Vector2 = bt_points[bt_points.size() - 1]
 	var pp := p
-	# (a) a finger across an obstacle's edge is pushed back out (level 0's only polygon is the world's rim)
-	if _segment_hits_obstacle(last, pp):
-		push_warning("ActiveTrailInput: obstacle push not ported (%s -> %s)" % [last, pp])
+	# (a) a finger across an obstacle's edge is pushed back (0x3a01cc..0x3a0320): the first polygon (level+0xc, the
+	# path finder's) with an edge crossed by last -> p (Polygon::GetIntersectingEdge: the crossing nearest the last
+	# point) gives q, p projected onto that edge's line. When the last point lies inside the polygon
+	# (Polygon::Intersects) the finger stays at the last point; else it goes to where last -> q first crosses an edge
+	# (GetEdgeIntersectionPoint), or to q when it crosses none. Then the clamp below works with that point.
+	for poly in sim.level.geo.pf_init.get("polygons", []):
+		var edge = _intersecting_edge(poly, last, pp)
+		if edge == null:
+			continue
+		var a: Vector2 = edge[0]
+		var b: Vector2 = edge[1]
+		var vx := F32.sub(pp.x, a.x)
+		var vy := F32.sub(pp.y, a.y)
+		var ex := F32.sub(b.x, a.x)
+		var ey := F32.sub(b.y, a.y)
+		var el := F32.sqrt32(F32.mla(F32.mul(ex, ex), ey, ey))  # fpLineSegment2::GetDir
+		var ux := F32.div(ex, el) if el > 0.0 else 0.0
+		var uy := F32.div(ey, el) if el > 0.0 else 0.0
+		var proj := F32.mla(F32.mul(vx, ux), vy, uy)
+		var q := Vector2(F32.add(F32.mul(proj, ux), a.x), F32.add(F32.mul(proj, uy), a.y))
+		if _point_in_polygon(poly, last):
+			pp = last
+		else:
+			var hit = _first_edge_crossing(poly, last, q)
+			pp = hit if hit != null else q
+		break
 	# (b) ActiveTrailClampPoint
 	var out := pp
 	var clamped := false
@@ -620,6 +643,77 @@ static func _seg_collides(a: Vector2, b: Vector2, c: Vector2, d: Vector2) -> boo
 	var g7 := F32.sub(b.y, a.y)
 	var v := F32.div(F32.mla(F32.mul(f3, f1), g7, f2), den)
 	return 0.0 <= v and v <= 1.0
+
+
+## fpLineSegment2::Collides(other, out) (0x3a4100) with the crossing point: a + u (b - a), u along this segment
+## (a-b); null when they do not cross.
+static func _seg_cross_point(a: Vector2, b: Vector2, c: Vector2, d: Vector2):
+	var f3 := F32.sub(b.x, a.x)
+	var f2 := F32.sub(c.x, a.x)
+	var f4 := F32.sub(d.x, c.x)
+	var f1 := F32.sub(a.y, c.y)
+	var f7 := F32.sub(d.y, c.y)
+	var den := F32.mla(F32.mul(f3, f7), F32.sub(a.y, b.y), f4)
+	var u := F32.div(F32.mla(F32.mul(f1, f4), f2, f7), den)
+	if not (0.0 <= u and u <= 1.0):
+		return null
+	var g7 := F32.sub(b.y, a.y)
+	var v := F32.div(F32.mla(F32.mul(f3, f1), g7, f2), den)
+	if not (0.0 <= v and v <= 1.0):
+		return null
+	return Vector2(F32.mla(a.x, u, f3), F32.mla(a.y, u, g7))
+
+
+## The polygon's edges (k - 1, k) for k = 1 .. n - 1 (the exported polygons repeat their first point last) crossed
+## by c -> d, with the crossing nearest c (strictly nearer wins: the first of equals): [edge a, edge b, point] or
+## null. Polygon::GetIntersectingEdge (0x2f7b6c) returns the edge, GetEdgeIntersectionPoint (0x2f8df4) the point.
+## (The polygons' placement is the identity: position 0, scale 1, no rotation.)
+static func _nearest_edge_crossing(poly: Array, c: Vector2, d: Vector2):
+	var best := 3.4028234663852886e38
+	var found = null
+	for k in range(1, poly.size()):
+		var a := Vector2(poly[k - 1][0], poly[k - 1][1])
+		var b := Vector2(poly[k][0], poly[k][1])
+		var x = _seg_cross_point(a, b, c, d)
+		if x == null:
+			continue
+		var dx := F32.sub(x.x, c.x)
+		var dy := F32.sub(x.y, c.y)
+		var dist := F32.sqrt32(F32.mla(F32.mul(dx, dx), dy, dy))
+		if dist < best:
+			best = dist
+			found = [a, b, x]
+	return found
+
+
+static func _intersecting_edge(poly: Array, c: Vector2, d: Vector2):
+	var e = _nearest_edge_crossing(poly, c, d)
+	return null if e == null else [e[0], e[1]]
+
+
+static func _first_edge_crossing(poly: Array, c: Vector2, d: Vector2):
+	var e = _nearest_edge_crossing(poly, c, d)
+	return null if e == null else e[2]
+
+
+## Polygon::Intersects(point) (0x2f78c8): the crossing-number test, edges from point i to the one before it
+## (the last for i = 0); an edge counts when the point's y is in (min, max] of its ends and its x is left of the
+## point.
+static func _point_in_polygon(poly: Array, p: Vector2) -> bool:
+	var n := poly.size()
+	var inside := false
+	var j := n - 1
+	for i in n:
+		var xi: float = poly[i][0]
+		var yi: float = poly[i][1]
+		var xj: float = poly[j][0]
+		var yj: float = poly[j][1]
+		if (yi < p.y and p.y <= yj) or (yj < p.y and p.y <= yi):
+			var t := F32.div(F32.sub(p.y, yi), F32.sub(yj, yi))
+			if F32.mla(xi, F32.sub(xj, xi), t) < p.x:
+				inside = not inside
+		j = i
+	return inside
 
 
 ## LineCollidesWithObstacles: the segment crosses an edge of one of the path finder's polygons.
