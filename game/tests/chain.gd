@@ -39,8 +39,13 @@ func _initialize() -> void:
 	if main.save == null:
 		main._ready()  # a script's tree readies its nodes on the first frame, after _initialize
 	main.save.persist = false
+	# a fresh player's progress, whatever the user folder holds (an owned upgrade or a seen help box changes the
+	# upgrades menu after the win: no star to spend, no first-visit box)
 	main.save.unlocked = {"level0": true}
 	main.save.best = {}
+	main.save.upgrades = []
+	main.save.seen = {}
+	main.save.cheats = {"stars_tier1": false, "stars_tier2": false}
 	var taps := {}
 	for line in FileAccess.get_file_as_string(root.path_join("build/oracle/draws/boot_log.jsonl")).split("\n"):
 		if line.begins_with("[\"tap\""):
@@ -651,8 +656,13 @@ func _pc_game() -> void:
 	if main.save == null:
 		main._ready()
 	main.save.persist = false
+	# a fresh player's progress, whatever the user folder holds (an owned upgrade or a seen help box changes the
+	# upgrades menu after the win: no star to spend, no first-visit box)
 	main.save.unlocked = {"level0": true}
 	main.save.best = {}
+	main.save.upgrades = []
+	main.save.seen = {}
+	main.save.cheats = {"stars_tier1": false, "stars_tier2": false}
 	for i in 400:
 		run(1)
 		if main.flow.state == 0 and main.flow.frame > 30:
