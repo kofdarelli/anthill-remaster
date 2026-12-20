@@ -290,6 +290,9 @@ func _run(c: Dictionary, dt: float) -> void:
 			"AttackedSwitchToCreep": r = _attacked_switch_to_creep(c)
 			"ShieldAttack": r = _shield_attack(c)
 			"ShieldDone": r = _shield_done(c)
+			"Suicide": r = _suicide(c)
+			"FaceTarget": r = _face_target(c, dt)
+			"AttackSimultaneous": r = _attack_simultaneous(c, dt)
 			_:
 				if not sim.missing_instructions.has(s):
 					sim.missing_instructions[s] = true
@@ -755,6 +758,38 @@ func _shield_done(c: Dictionary) -> int:
 
 ## CreepSimulator::StraightenDirector (0x3d0864, evidence C): once inside the world, movebeat NextFp(0.7, 1.2) and a
 ## waypoint 100 ahead along the path finder's way to goal 0 (PathFinder::GetDirection), then "moveForwardTarget".
+## CreepSimulator::Suicide (0x3c3360): Simulator::KillTarget on itself, the attack profile its own (definition, id,
+## position): its DeathExplosion goes off where it stands (the terror bug).
+func _suicide(c: Dictionary) -> int:
+	sim.kill_target(c, c)
+	return 0
+
+
+## CreepSimulator::FaceTarget (0x3c4bb8): no target -> "targetLost"; else heads (+0x30) at it and turns
+## (UpdateTargetRotation); once facing it, "facingTarget". 1 when an event was sent, 0 while turning.
+func _face_target(c: Dictionary, dt: float) -> int:
+	var t := _entity(c.target)
+	if t.is_empty():
+		_input(c, "targetLost")
+		return 1
+	c.heading = F32.get_angle(F32.sub(t.pos.x, c.pos.x), F32.sub(t.pos.y, c.pos.y))
+	if _update_target_rotation(c, dt) == 0:
+		_input(c, "facingTarget")
+		return 1
+	return 0
+
+
+## CreepSimulator::AttackSimultaneous (0x3d2078): Simulator::AttackTarget on every living creep (GameObject+0x40 == 0)
+## in the cell objects of the circle (its position, SearchRadius def+0x60) on its AttackTargetGroup (def+0x20), in the
+## cell system's order; then "attackDone" (the AA bug).
+func _attack_simultaneous(c: Dictionary, dt: float) -> int:
+	for o in sim.cell_objects(c.pos, float(c.cd.search_radius), int(c.cd.target_mask)):
+		if o.has("cd") and o.get("alive", true):
+			_attack_target(c, o, dt)
+	_input(c, "attackDone")
+	return 1
+
+
 func _straighten_director(c: Dictionary, dt: float) -> int:
 	if _move_inside_world(c, dt) != 0:
 		return 0

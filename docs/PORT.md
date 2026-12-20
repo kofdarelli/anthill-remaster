@@ -1036,7 +1036,10 @@ it (`tools/oracle/trace_events.py`, `ANTHILL_TRACE`, `tools/compare_events.py`):
   only), 1 homing, 2 timed (death explosions: 0.07 s), 3 bomb, 5 anti-air (every 0.2 s `Next(0, 6)`; below 100 it flies
   straight, else turns by at most dt x 2.5, a sixth of it at random). On arrival: `DamageSplash` when the splash radius
   is > 0, else `HitTarget`; camera shake (`SetShake` keeps the larger); the definition's cue; the hit effect at a random
-  angle. Kind 4 (burner) is not ported.
+  angle. Kind 4 (burner, `bomber_burner`, `bomber_burner_small`): it lies where it is made for its time (+0x4c, set by
+  its maker); every 0.4 s (+0x50, the first in its first update) a `DamageSplash` on its circle and its hit effect;
+  no hit, shake or cue (PlayCue is only on the arrival path; both burners' cue is empty, so `projectile_cues` gets
+  nothing from them); when its time is out it goes with no last splash.
 - **DamageSplash**: cell objects in the circle, by the damage mask, the attacker skipped; e = distance - 0.2 x radius
   (>= 0), share = 1 - e / R; falloff 0 = full damage, 1 = damage x share.
 - **HitTarget** on creeps: evasion draw; TakesNoDamage; attack type against defence type (0.5 for the same of 1/2/3);
@@ -1069,6 +1072,19 @@ recording is 180 s). Level 99 differs from frame 0: Infinity mode's waves are no
 Raw definition bytes: `tools/oracle/export_creep_defs.py` now also writes each CreepDefinition's first 0x110 bytes
 (`raw`) into `data/creep_defs.json`; `CreepSim.def_u8 / def_i32 / def_f32` read the fields the port has no XML name for.
 
+### Terror bug and AA bug (2026-12-20)
+
+- **Suicide** (`CreepSimulator::Suicide` 0x3c3360): `Simulator::KillTarget` on itself with its own attack profile
+  (definition, id, position, no target): its DeathExplosion goes off where it stands. Returns 0. Terror bugs reach it
+  from MoveTarget (a preferred enemy: spitter bunker, spitter) or from TerrorHiveHunter's MoveWobbly at the hive.
+- **FaceTarget** (0x3c4bb8): no target: `targetLost`, 1; else heading (+0x30) at the target and
+  `UpdateTargetRotation`; once facing it `facingTarget`, 1; while turning 0.
+- **AttackSimultaneous** (0x3d2078): `CellSystem::GetCellObjects(circle at its position, def+0x60 SearchRadius,
+  def+0x20 AttackTargetGroup)`; `Simulator::AttackTarget` on each living creep among them (GameObject+0x40 == 0),
+  in cell order; then `attackDone`, 1. AttackTarget keeps its own cooldown, so after the first shot the others in
+  the same update only find it busy (as in the original).
+- None of the 240 s recordings (levels 8, 11, 21, 25) has a terror or AA bug yet; they come in later waves.
+
 ### The bot (`game/tests/bot.gd`, `tools/bot_all.sh`)
 
 It plays a level through the simulator's commands (the layer the oracle's commands are fed through): worker trails to
@@ -1086,8 +1102,7 @@ the upgrades menu's two native message boxes; the spitter and its projectiles; t
 bomber's and spitter's upgrades and the soldier's grenades in play (their definitions are already rewritten);
 healing resources, milk larvae, DisbandGroup; the credits screen; the projectiles are not drawn yet. Machines and
 instructions not ported (the port prints "instruction ... not ported" once and the creep stands): the bomber bug
-(FlyWobblyDirector, FlyLeft, FlyRight, FlyTarget, FlyAttack), the terror bug's Suicide, the AA bug's FaceTarget and
-AttackSimultaneous, the ant bomber run (`Simulator::TryOrderAirstrike`, BombRun: FlyBomb, FlyHome,
-UpdateBomberMovement, AttackTargetBomb; levels 1 and 31 wait for it in their tutorials), the burner projectile (kind 4),
+(FlyWobblyDirector, FlyLeft, FlyRight, FlyTarget, FlyAttack), the ant bomber run (`Simulator::TryOrderAirstrike`, BombRun: FlyBomb, FlyHome,
+UpdateBomberMovement, AttackTargetBomb; levels 1 and 31 wait for it in their tutorials; it makes the burners),
 Infinity mode's wave generation (`SpawnSystem::GenerateWave`, `SelectRandomWave`, `CalculateWavePoints`, the boss
 waves: level 99 differs from frame 0, its queue starts empty where the original's has 11 entries).
