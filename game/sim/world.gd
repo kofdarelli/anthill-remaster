@@ -49,6 +49,12 @@ var menu_input: Callable
 
 
 func input() -> void:
+	# Ingame::Input (0x2ae784): while Ingame+0x50 holds the level's LoadingMenu (fading out; the same overlay that
+	# gives the first Simulator updates dt 0) the input goes to that menu and World::Input is not called: no pinch,
+	# pan, toolbar or trail on level frames 0-53 (oracle level21: World::Input first reached on frame 54, the
+	# first frame whose input follows Simulator.HOLD_UPDATES updates)
+	if sim.update_count < Simulator.HOLD_UPDATES:
+		return
 	var gi: Dictionary = input_handler.gi
 	if menu_input.is_valid():
 		menu_input.call(gi)
