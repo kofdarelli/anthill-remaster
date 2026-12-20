@@ -21,6 +21,25 @@ const FOCAL := 160.0
 const CENTRE := Vector2(240.0, 160.0)
 
 var list: Dictionary = {}
+## Smooth motion (Smoother): on, the window paints a blend of the last two lists on every frame instead of the last one
+## on each update. push() gives the lists; off, push() is `list = l` and a redraw, as before.
+var smooth := false:
+	set(v):
+		if v == smooth:
+			return
+		smooth = v
+		set_process(v)
+		_sm.reset()
+		queue_redraw()
+var frac := 0.0  # how far the next update is, when the last frame was painted
+## What the last paint drew (tools: tests/smooth_bench.gd): the camera, how many paints there were
+var painted_cam := Vector2.ZERO
+var painted_zoom := 1.0
+var paints := 0
+var draw_us := 0  # what the last paint took (tools/pc/perf_probe.gd)
+var probe_key := -1  # a quad's key (Visualizer keys_on): where its model stood in the last paint is probe_pos
+var probe_pos := Vector2.ZERO
+var _sm := Smoother.new()
 var _label_batch := false  # widescreen: the op belongs to a LabelMenuItem's batch (a HUD menu's text)
 var _tutorial_mask := false  # widescreen: the PrimitiveBatch begun now is the tutorial panel's
 
@@ -28,6 +47,7 @@ var _tutorial_mask := false  # widescreen: the PrimitiveBatch begun now is the t
 ## HD art (Atlas.hd) is drawn with mipmaps, smooth when the window is smaller than its pixels; the originals as
 ## before. F2 switches between the two while playing.
 func _ready() -> void:
+	set_process(smooth)
 	_filter()
 	if Wide.on:
 		Wide.apply(get_window())
@@ -39,6 +59,19 @@ func _filter() -> void:
 
 ## F2 / F3 here unless the game's PC keys have them (main.gd sets false: they are bindings there).
 var keys := true
+
+
+## A new draw list (one per update). snap: it does not continue the one before (a new level, another menu).
+func push(l: Dictionary, snap := false) -> void:
+	list = l
+	if smooth:
+		_sm.push(l, snap)
+	queue_redraw()
+
+
+func _process(_dt: float) -> void:
+	frac = Engine.get_physics_interpolation_fraction()
+	queue_redraw()
 
 
 ## The textures' filter again (HD switched).
@@ -94,6 +127,12 @@ func _quad(t: Transform2D, tex: String, rect: Array, origin: Array, col: int) ->
 func _draw() -> void:
 	if list.is_empty():
 		return
+	var t0 := Time.get_ticks_usec()
+	_paint()
+	draw_us = Time.get_ticks_usec() - t0
+
+
+func _paint() -> void:
 	var px: float = float(list.get("pixels", [960, 640])[0]) / float(list.get("screen", [480, 320])[0])
 	var to_px := Transform2D(Vector2(px, 0), Vector2(0, px), Vector2.ZERO)
 	var pview := Transform2D.IDENTITY
@@ -102,7 +141,29 @@ func _draw() -> void:
 	var base := Transform2D(Vector2(px, 0), Vector2(0, px), Wide.offset(vp))
 	var area := Wide.screen_area(vp)
 	var hud := ""  # the HUD menu the current batch draws (its labels' batches go with it)
-	for o in list.ops:
+	# smooth motion: the camera of this frame, and per op what blends it (Smoother)
+	var sm: Smoother = _sm if smooth and is_same(_sm.cur, list) else null
+	var f := frac
+	var camv := {}
+	if sm != null:
+		camv = sm.camera_at(f)
+		painted_cam = camv.t if not camv.is_empty() else Vector2.ZERO
+		painted_zoom = camv.z if not camv.is_empty() else 1.0
+		if camv.is_empty() and list.has("cam"):
+			painted_zoom = list.cam[0]
+			painted_cam = list.cam[1]
+	elif list.has("cam"):
+		painted_zoom = list.cam[0]
+		painted_cam = list.cam[1]
+	paints += 1
+	var ops: Array = list.ops
+	for oi in ops.size():
+		var o: Array = ops[oi]
+		var bi: Variant = null
+		var kind := 0
+		if sm != null:
+			bi = sm.bl[oi]
+			kind = sm.ck[oi]
 		if wide:
 			if o[0] == "begin":
 				var who := String(o[4]) if o.size() > 4 else ""
@@ -118,25 +179,33 @@ func _draw() -> void:
 		match o[0]:
 			"quad":
 				var v: Array = o[8]
+				var model: Transform2D = xf(o[7]) if bi == null else Smoother.blend_xf(bi, f)
+				if probe_key >= 0 and int(list.get("keys", {}).get(oi, -2)) == probe_key:
+					probe_pos = model.origin
+				if kind != 0 and not camv.is_empty():
+					v = camv[kind]
 				if absf(float(v[11]) + 1.0) < 1e-6:
 					# the air group: AddEntry's matrix is the parallax perspective P; a quad at model z lands at
 					# pixel (P (x, y, z, 1)).xy / (D - z) of the 960 x 640 screen, D = P[15]
-					var zm: float = o[7][14]
+					var zm: float = o[7][14] if bi == null else lerpf(bi[2], bi[3], f)
 					var w: float = float(v[15]) - zm
 					var k := 320.0 / w
 					var pix := Transform2D(Vector2(k, 0), Vector2(0, k), Vector2((float(v[12]) - 480.0 * zm) / w, (float(v[13]) - 320.0 * zm) / w))
-					_quad(to_px * Transform2D(Vector2(0.5, 0), Vector2(0, 0.5), Vector2.ZERO) * pix * xf(o[7]), o[2], o[4], o[5], int(o[3]))
+					_quad(to_px * Transform2D(Vector2(0.5, 0), Vector2(0, 0.5), Vector2.ZERO) * pix * model, o[2], o[4], o[5], int(o[3]))
 				else:
-					_quad(to_px * Transform2D(Vector2(0.5, 0), Vector2(0, 0.5), Vector2.ZERO) * xf(v) * xf(o[7]),
+					_quad(to_px * Transform2D(Vector2(0.5, 0), Vector2(0, 0.5), Vector2.ZERO) * xf(v) * model,
 						o[2], o[4], o[5], int(o[3]))
 			"pbegin":
-				pview = xf(o[2])
+				pview = xf(camv[kind] if kind != 0 and not camv.is_empty() else o[2])
 			"prect":
 				# PrimitiveBatch::DrawRect through the batch's view, a premultiplied colour
 				var m := modulate(int(o[2]))
 				if m.a > 0.0:
 					var r: Array = o[1]
 					var rect := Rect2(r[0], r[1], r[2], r[3])
+					if bi != null:
+						var a: Array = bi
+						rect = Rect2(lerpf(a[0], r[0], f), lerpf(a[1], r[1], f), lerpf(a[2], r[2], f), r[3])
 					if wide:
 						rect = _widen(rect, pview, area)
 					draw_set_transform_matrix(to_px * pview)
@@ -155,13 +224,14 @@ func _draw() -> void:
 				draw_polygon(PackedVector2Array([v[0], v[2], v[1]]), PackedColorArray([c[0], c[2], c[1]]))
 				draw_polygon(PackedVector2Array([v[1], v[2], v[3]]), PackedColorArray([c[1], c[2], c[3]]))
 			"static":
+				var sv: Array = camv[kind] if kind != 0 and not camv.is_empty() else o[3]
 				for e in list.statics.get(str(o[1]), []):
-					_quad(to_px * layer_view(o[3], float(e[7])) * xf(e[2]), e[1], e[3], e[5], int(e[4]))
+					_quad(to_px * layer_view(sv, float(e[7])) * xf(e[2]), e[1], e[3], e[5], int(e[4]))
 			"fill":
 				var texture := Atlas.texture(o[1])
 				if texture == null:
 					continue
-				var v := xf(o[7])
+				var v := xf(camv[kind] if kind != 0 and not camv.is_empty() else o[7])
 				var r: Array = o[4]
 				var sr := Rect2(r[0], r[1], r[2], r[3])
 				if wide:

@@ -39,6 +39,8 @@ var outro_done := false  # AbstractMenu+0x68
 var origin := Vector2(240.0, 160.0)  # the root's position: ScreenSize / 2
 ## The subclass's Update (ToolbarBanner, ToolbarSimpleBanner): StartAnimation's zero-time update calls it.
 var on_update: Callable
+var _items_cache := {}  # item name -> the nodes named so (items)
+var _chains_cache := {}  # item name -> the paths from the switch to the nodes named so (item_state)
 
 
 static func make(s: SceneFile, def: String, format := "iphone") -> GameMenu:
@@ -101,7 +103,13 @@ func update(dt: float) -> void:
 
 ## The nodes of the menu named `item` (every copy: an item is found by instance name under the switch sprite).
 func items(item: String) -> Array:
-	return switch.find_all(item)
+	# the sprite tree is made once and never changes its shape: the nodes named `item` are looked for once
+	# (callers go through the array, never change it)
+	var c: Variant = _items_cache.get(item)
+	if c == null:
+		c = switch.find_all(item)
+		_items_cache[item] = c
+	return c
 
 
 ## AbstractMenuItem::SpriteSetVisible: every node named `item` and its subtree.
@@ -142,7 +150,54 @@ func goto_and_stop(item: String, label: String) -> void:
 ## vis: hidden nodes (Sprite+0x5c) end the search (GetSpriteColor); without it only the frame ranges count (the
 ## item's polygon, which keeps its place while the item is hidden).
 func item_state(item: String, vis := true) -> Variant:
-	return _find_state(switch, _base(), Color.WHITE, item, vis)
+	# The first node named `item` in the preorder walk of the drawn part of the tree. The walk is the same as
+	# _find_state's, but along the paths to the nodes of that name (made once: the tree's shape never changes), so a
+	# lookup costs the depth of the tree and not its size. Same arithmetic, in the same order.
+	var chains: Array = _chains_cache.get(item, [])
+	if not _chains_cache.has(item):
+		chains = []
+		_collect_chains(switch, [], item, chains)
+		_chains_cache[item] = chains
+	if chains.is_empty():
+		return null
+	var base := _base()
+	for chain in chains:
+		var xf := base
+		var col := Color.WHITE
+		var ok := true
+		var last: SpriteClock = null
+		for link in chain:
+			var node: SpriteClock = link[0]
+			var k: SpriteClock = link[1]
+			if (vis and not k.visible) or node.frame < k.start or node.frame > k.end:
+				ok = false
+				break
+			var st: Array = scene.inst_state(node.def_name, node.frame, link[3])
+			if vis and not st[0]:
+				ok = false
+				break
+			if k.pos == null:
+				xf = xf * (st[1] as Transform2D)
+			else:
+				xf = xf * _local(link[2], SceneFile.key_at(link[2].keys, node.frame), k.pos)
+			col = col * (st[2] as Color)
+			last = k
+		if ok:
+			return {"xf": xf, "color": col, "node": last}
+	return null
+
+
+## Every path (a list of [parent clock, child clock, the child's instance]) from `node` down to a clock named `item`,
+## in the preorder walk's order; a path ends at its first named clock.
+func _collect_chains(node: SpriteClock, path: Array, item: String, out: Array) -> void:
+	var insts: Array = scene.defs.get(node.def_name, {}).get("instances", [])
+	for i in node.kids.size():
+		var k: SpriteClock = node.kids[i]
+		var p := path + [[node, k, insts[i], i]]
+		if k.name == item:
+			out.append(p)
+		else:
+			_collect_chains(k, p, item, out)
 
 
 func _base() -> Transform2D:

@@ -32,6 +32,13 @@ var statics := {}  # "ground" / "parallax" -> [entries in the oracle's StaticBat
 var ops: Array = []
 var frame := 0
 var _batch := 0
+## Smooth motion (Painter / Smoother): with keys_on the list carries two extra fields, "keys" (op index -> a stable
+## identity of what the op draws: the entity id and the quad's place in its sprite) and "cam" (the camera's zoom and
+## translation), so the painter can blend two ticks' lists. Off everywhere the lists are compared or recorded, so
+## those lists are exactly the original's.
+var keys_on := false
+var _okeys := {}
+var _ks: Array = []  # the keys of the quads being collected (parallel to the list _quads gets next)
 var _born := {}  # entity id -> frame first drawn (interfaces and menus: their clocks are not ported yet)
 ## The Visualizer's game and effect objects: entity id -> {clock (SpriteClock), group, prio, id, entity, kind}
 var _objs := {}
@@ -116,6 +123,21 @@ static func m16(t: Transform2D, z := 0.0) -> Array:
 	return [t.x.x, t.x.y, 0.0, 0.0, t.y.x, t.y.y, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, t.origin.x, t.origin.y, z, 1.0]
 
 
+## The matrices a camera of zoom z and translation t gives the world's ops: the world view, the same with the content
+## scale 2 (view2), the parallax layers' view (par) and the air groups' perspective (persp). build() takes them from here
+## and the smooth-motion painter makes the blended camera's from the same code.
+static func camera_views(z: float, t: Vector2) -> Dictionary:
+	var centre := (CENTRE - t) / z
+	var depth := FOCAL / z
+	return {
+		"view": m16(Transform2D(Vector2(z, 0), Vector2(0, z), t)),
+		"view2": m16(Transform2D(Vector2(2 * z, 0), Vector2(0, 2 * z), 2 * t)),
+		"par": [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -centre.x, -centre.y, -depth, 1.0],
+		"persp": [320.0, 0.0, 0.0, 0.0, 0.0, 320.0, 0.0, 0.0, -480.0, -320.0, -1.0, -1.0,
+			-320.0 * centre.x + 480.0 * depth, -320.0 * centre.y + 320.0 * depth, depth, depth],
+	}
+
+
 ## A premultiplied Color4B as the original makes it from float colours: each channel x 255 truncated (oracle: the
 ## fading splat mark's 0xf4ebebeb, the wave bar's 0.63 -> 0xa0, a 0.7 menu tint -> 0xb2).
 static func c32(c: Color) -> int:
@@ -143,13 +165,45 @@ func build_statics(level_sprite: String) -> void:
 
 func _begin(view: Array, who: String) -> void:
 	_batch += 1
+	_ks = []
 	ops.append(["begin", _batch, 1, view, who])
 
 
 func _quads(quads: Array, view2: Array, flags := 0) -> void:
+	var ks: Array = _ks
+	_ks = []
+	if ks.size() > quads.size():
+		ks = []
+	while not ks.is_empty() and ks.size() < quads.size():
+		ks.append(-1)
+	var i := 0
 	for q in quads:
+		if not ks.is_empty():
+			_okeys[ops.size()] = ks[i]
+		i += 1
 		ops.append(["quad", _batch, q[0], c32(q[4]), [q[1].position.x, q[1].position.y, q[1].size.x, q[1].size.y],
 			[q[2].x, q[2].y], q[6] if q.size() > 6 else flags, m16(q[3], q[5] if q.size() > 5 else 0.0), view2])
+
+
+## What a quad's key is built from: the owner (an entity id, a floater, a trail) and the quad's place in its sprite.
+## Kinds keep the owners' numbers apart.
+const KEY_OBJECT := 0
+const KEY_SHADOW := 1 << 40
+const KEY_BAR := 2 << 40
+const KEY_DOT := 3 << 40
+const KEY_ITF := 4 << 40
+const KEY_FLOATER := 5 << 40
+const KEY_BUILD_DOT := 6 << 40
+
+
+## Keys for the quads `out` got from index n0 on: owner * 512 + the quad's place (kept below 512).
+func _tag(out: Array, n0: int, owner: int) -> void:
+	if not keys_on:
+		return
+	while _ks.size() < n0:
+		_ks.append(-1)
+	for i in range(n0, out.size()):
+		_ks.append(owner * 512 + mini(i - n0, 511))
 
 
 ## Visualizer::DrawBars (0x2c6d34): for each game object (the map's walk order) whose entity has a bar kind
@@ -174,6 +228,9 @@ func _bars() -> void:
 		var w := F32.mul(float(e.radius), 1.5)
 		var x := F32.add(float(e.pos.x), F32.mul(w, -0.5))
 		var y := F32.add(float(e.pos.y), F32.mul(w, 0.5))
+		if keys_on:
+			_okeys[ops.size()] = KEY_BAR + int(id) * 2
+			_okeys[ops.size() + 1] = KEY_BAR + int(id) * 2 + 1
 		ops.append(["prect", [x, y, w, 2.0], 0xff000000])
 		ops.append(["prect", [x, y, F32.mul(f, w), 2.0], 0xff0000ff if kind == 1 else 0xff00ff00])
 
@@ -225,7 +282,9 @@ func _draw_floaters(view: Array, view2: Array) -> void:
 		var ty := F32.add(F32.sub(float(f.pos.y), b.position.y), F32.mul(F32.mul(b.size.y, -0.5), s))
 		ops.append(["font", "Visualizer::DrawFloaters"])
 		var c := Color(a, a, a, a) if a > 0.0 else Color(0, 0, 0, 0)
+		var n0 := glyphs.size()
 		glyphs.append_array(v.font.draw(v.ents, Transform2D(Vector2(s, 0), Vector2(0, s), Vector2(tx, ty)), _premul(c)))
+		_tag(glyphs, n0, KEY_FLOATER + int(id))
 	_quads(glyphs, view2)
 
 
@@ -678,6 +737,7 @@ func _draw_group(group: int, out: Array) -> void:
 			var h := _height(o)
 			for i in range(n0, out.size()):
 				out[i].append(h)
+		_tag(out, n0, KEY_OBJECT + int(o.id))
 
 
 ## Visualizer::DrawShadows (0x2c76e8): the game objects' shadows in the game object map's walk order, then the
@@ -686,7 +746,9 @@ func _draw_shadows(out: Array) -> void:
 	for order in [_obj_order, _pj_order]:
 		for id in order.keys():
 			if _objs.has(id) and _objs[id].get("shadow") != null:
+				var n0 := out.size()
 				SpriteDraw.flatten_clock(ingame, _objs[id].shadow, Transform2D(0.0, _objs[id].entity.pos), Color.WHITE, out, _DEPTH)
+				_tag(out, n0, KEY_SHADOW + int(id))
 
 
 func _age(id: int) -> int:
@@ -695,19 +757,23 @@ func _age(id: int) -> int:
 	return frame - int(_born[id])
 
 
-func _dots(sp: Spline2D, upto: float, tex: String, color: Color, out: Array) -> void:
+func _dots(sp: Spline2D, upto: float, tex: String, color: Color, out: Array, owner := 0) -> void:
+	var n0 := out.size()
 	var l := 0.0
 	var fr := Rect2(0, 0, 4, 4)
 	while l + DOT_STEP < upto:  # oracle: 14 dots on a 141.6 long trail, 13 on a 13x long one
 		var p := sp.get_point(l)
 		out.append([tex, fr, Vector2.ZERO, Transform2D(0.0, p - Vector2(2, 2)), color])
 		l += DOT_STEP
+	_tag(out, n0, owner)
 
 
 ## The draw list of one frame of `world` (GameWorld) with its Simulator, camera and tutorial.
 func build(world: GameWorld, level: LevelData, at_frame: int) -> Dictionary:
 	frame = at_frame
 	ops = []
+	_okeys = {}
+	_ks = []
 	_batch = 0
 	var sim: Simulator = world.sim
 	# System::Update: the transition first; while it fades out the game is not updated (oracle frame 10670: the
@@ -729,8 +795,9 @@ func build(world: GameWorld, level: LevelData, at_frame: int) -> Dictionary:
 	var cam: GameCamera = world.camera
 	var z: float = cam.m_zoom
 	var t: Vector2 = cam.m_t
-	var view := m16(Transform2D(Vector2(z, 0), Vector2(0, z), t))
-	var view2 := m16(Transform2D(Vector2(2 * z, 0), Vector2(0, 2 * z), 2 * t))
+	var cv := camera_views(z, t)
+	var view: Array = cv.view
+	var view2: Array = cv.view2
 	var screen2 := m16(Transform2D(Vector2(2, 0), Vector2(0, 2), Vector2.ZERO))
 	var backdrop := level.xml.value("BackdropTexture", "Backdrops/dirt01.png")
 	ops.append(["fill", backdrop, 0, 0, [-1.0, -1.0, 481.0, 322.0], 0.0, 0xFFFFFFFF, view])
@@ -754,16 +821,14 @@ func build(world: GameWorld, level: LevelData, at_frame: int) -> Dictionary:
 	for tr in sim.trail_sim.creep_trails:
 		if tr.get("main") is Spline2D and not tr.get("gone", false):
 			var shown: float = tr.get("shown", tr.main.total_length()) if tr.retracting else tr.main.total_length()
-			_dots(tr.main, shown, "Textures/path_dot_%s[4444].png" % tr.kind, Color(1, 1, 1, 180.0 / 255.0), q)
+			_dots(tr.main, shown, "Textures/path_dot_%s[4444].png" % tr.kind, Color(1, 1, 1, 180.0 / 255.0), q, KEY_DOT + int(tr.id))
 	_quads(q, view2)
 	_begin(view, "World::Draw")
 	q = []
 	_draw_group(1, q)
 	_quads(q, view2)
 	# parallax layers
-	var centre := (CENTRE - t) / z
-	var depth := FOCAL / z
-	ops.append(["static", "parallax", 1, [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -centre.x, -centre.y, -depth, 1.0]])
+	ops.append(["static", "parallax", 1, cv.par])
 	_begin(view, "World::Draw (DrawShadows)")
 	q = []
 	_draw_shadows(q)
@@ -771,8 +836,7 @@ func build(world: GameWorld, level: LevelData, at_frame: int) -> Dictionary:
 	# the air groups: QuadBatch::Begin(identity view, the parallax effect): AddEntry's matrix is
 	# System::UpdateProjection's perspective x the parallax view, so a quad's model z (an effect's bitmap depth 1, a
 	# flyer's or a mortar shell's height) lifts it towards the camera; group 2 (air), then group 3 (the mortar shells)
-	var persp := [320.0, 0.0, 0.0, 0.0, 0.0, 320.0, 0.0, 0.0, -480.0, -320.0, -1.0, -1.0,
-		-320.0 * centre.x + 480.0 * depth, -320.0 * centre.y + 320.0 * depth, depth, depth]
+	var persp: Array = cv.persp
 	for g in [2, 3]:
 		_begin(IDENTITY, "World::Draw")
 		q = []
@@ -789,7 +853,7 @@ func build(world: GameWorld, level: LevelData, at_frame: int) -> Dictionary:
 	if ts.build_trail != 0:
 		var len := ts.bt_spline.total_length() if ts.bt_spline.table.size() > 0 else 0.0
 		if len > 0.0:
-			_dots(ts.bt_spline, len, "Textures/path_dot[4444].png", Color.WHITE, q)
+			_dots(ts.bt_spline, len, "Textures/path_dot[4444].png", Color.WHITE, q, KEY_BUILD_DOT)
 		# the end marker: the "handle" sprite at the end point, 1 / zoom big, on its "idle" frame while the finger
 		# draws and "active" (a pulsing clip) while it waits (Visualizer::UpdateBuildTrails)
 		if _handle != null:
@@ -839,9 +903,13 @@ func build(world: GameWorld, level: LevelData, at_frame: int) -> Dictionary:
 								arrow.frame = 0
 								arrow.time = 0.0
 			clk.update(_dt)
+			var n0 := q.size()
 			SpriteDraw.flatten_clock(ingame, clk, xf, Color.WHITE, q, ctl)
+			_tag(q, n0, KEY_ITF + int(itf.id))
 		elif itf.kind == "delete":
+			var n0 := q.size()
 			SpriteDraw.flatten(ingame, "button_delete", 0, xf, Color.WHITE, _age(itf.id), q, {"@depth": true})
+			_tag(q, n0, KEY_ITF + int(itf.id))
 	_quads(q, view2, 4)
 	if pc_interfaces_extra.is_valid():
 		pc_interfaces_extra.call(self, sim, view2, z)
@@ -912,8 +980,12 @@ func build(world: GameWorld, level: LevelData, at_frame: int) -> Dictionary:
 		if fade_state != 2:
 			fade_state = 2
 			fade_t = 0.0
-	return {"level": level.name, "frame": frame, "screen": [480, 320], "pixels": [960, 640],
+	var out := {"level": level.name, "frame": frame, "screen": [480, 320], "pixels": [960, 640],
 		"statics": statics, "ops": ops}
+	if keys_on:
+		out["keys"] = _okeys
+		out["cam"] = [z, t]
+	return out
 
 
 ## TutorialMenu (menu "menu_popup"): made with the level (its constructor plays the next button's pulse clips,
@@ -1079,8 +1151,8 @@ func _toolbar(sim: Simulator, view2: Array, hidden := false) -> void:
 		# all in float32 (sinf): level 0 frame 10600 and level 11 frames 4530, 4550 need both this and the summed time
 		var v := F32.add(0.5, F32.mul(0.5, F32.r(sin(F32.mul(10.0, _game_time(frame + boot_frames))))))
 		bar_col = Color(v + (1.0 - v) * 0.63, v * 0.25, 0.0, 1.0)
+	var fr := Atlas.frame("$sym_465[4444]")
 	for i in out.size():
-		var fr := Atlas.frame("$sym_465[4444]")
 		if out[i][1] == fr[1]:
 			out[i][1] = Rect2(fr[1].position, Vector2(fr[1].size.x * share, fr[1].size.y))
 			out[i][4] = out[i][4] * bar_col  # the item's colour times the bar's (the menu's intro fades it in)
@@ -1182,14 +1254,36 @@ func _ui_label(item: String, font: BmFont, text: String, align: int, view2: Arra
 func _label_at(box: Rect2, font: BmFont, text: String, align: int, color: Color, view2: Array, count := -1, s := 1.0) -> void:
 	if text == "":
 		return
-	var ents := font.create_multiline(text, box, align, 0)
-	font.align_entries(ents, Rect2(Vector2.ZERO, box.size), align, 0)
-	var lb := font.bounds(ents)
+	var lay := _layout(font, text, box, align)
+	var ents: Array = lay[0]
+	var lb: Rect2 = lay[1]
 	var tx := F32.add(F32.add(F32.sub(F32.mul(lb.size.x, 0.5), lb.position.x), box.position.x), F32.mul(F32.mul(lb.size.x, -0.5), s))
 	var ty := F32.add(F32.add(F32.sub(F32.mul(lb.size.y, 0.5), lb.position.y), box.position.y), F32.mul(F32.mul(lb.size.y, -0.5), s))
 	_begin(IDENTITY, "LabelMenuItem::Draw")
 	ops.append(["font", "LabelMenuItem::Draw"])
 	_quads(font.draw(ents, Transform2D(Vector2(s, 0), Vector2(0, s), Vector2(tx, ty)), color, count), view2)
+
+
+## A text laid out in its box (create_multiline, then aligned in (0, 0, box size)) and the layout's bounds, as
+## [entries, bounds]. The same text in the same box with the same font and alignment always gives the same layout, and
+## the toolbar's and menus' texts rarely change, so it is made once (the layouts are only read).
+static var _layouts := {}
+
+
+static func _layout(font: BmFont, text: String, box: Rect2, align: int) -> Array:
+	var hits: Array = _layouts.get(text, [])
+	for h in hits:
+		if h[0] == font and h[1] == box and h[2] == align:
+			return h[3]
+	var ents := font.create_multiline(text, box, align, 0)
+	font.align_entries(ents, Rect2(Vector2.ZERO, box.size), align, 0)
+	var lay := [ents, font.bounds(ents)]
+	if _layouts.size() > 1024:
+		_layouts.clear()
+		hits = []
+	hits.append([font, box, align, lay])
+	_layouts[text] = hits
+	return lay
 
 
 ## Toolbar's banners, driven as Simulator::Update drives them: ToolbarBanner (ui_banner) shows "Final Wave" when the

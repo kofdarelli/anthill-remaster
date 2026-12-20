@@ -15,6 +15,14 @@ class_name SpriteDraw
 extends RefCounted
 
 
+## An instance's path from the flattened sprite: only `ctl` looks at it (its keys are names or paths), so with no ctl
+## it is not made.
+static func _path(inst: Dictionary, path: String, ctl: Dictionary) -> String:
+	if ctl.is_empty():
+		return ""
+	return inst.name if path == "" else path + "/" + inst.name
+
+
 static func is_bitmap(name: String) -> bool:
 	return name.begins_with("$sym_")
 
@@ -28,27 +36,16 @@ static func flatten(s: SceneFile, def_name: String, frame: int, xf: Transform2D,
 		if not fr.is_empty():
 			out.append([fr[0], fr[1], Vector2(-d.ox / 2, -d.oy / 2), xf, color])
 		return
-	var kids: Array = d.instances.duplicate()
-	kids.sort_custom(func(a, b): return a.depth < b.depth)
-	for inst in kids:
-		if frame < inst.start or frame > inst.end or not inst.visible:
-			continue
-		var ipath: String = inst.name if path == "" else path + "/" + inst.name
-		var want: Variant = ctl.get(ipath, ctl.get(inst.name, null))
+	for e in s.active_at(def_name, frame, true):
+		var inst: Dictionary = d.instances[e[0]]
+		var ipath := _path(inst, path, ctl)
+		var want: Variant = ctl.get(ipath, ctl.get(inst.name, null)) if not ctl.is_empty() else null
 		if want is bool and not want:
 			continue
-		if want == null and String(inst.name).begins_with("label_"):
+		if want == null and e[3]:
 			continue
-		var k := SceneFile.key_at(inst.keys, frame)
-		if not k.get("visible", true):
-			continue
-		var pos := Vector2(inst.x + k.get("x", 0.0), inst.y + k.get("y", 0.0))
-		var rot: float = inst.rot + k.get("rot", 0.0)
-		var sc := Vector2(inst.sx * k.get("sx", 1.0), inst.sy * k.get("sy", 1.0))
-		var local := Transform2D(rot, sc, 0.0, pos)
-		var rgba: Array = inst.rgba
-		var kc: Array = k.get("rgba", [1.0, 1.0, 1.0, 1.0])
-		var c := color * Color(rgba[0] * kc[0], rgba[1] * kc[1], rgba[2] * kc[2], rgba[3] * kc[3])
+		var local: Transform2D = e[1]
+		var c := color * (e[2] as Color)
 		var child: Dictionary = s.defs.get(inst.def, {})
 		var cf := 0
 		if want is String:
@@ -76,29 +73,18 @@ static func flatten_clock(s: SceneFile, node: SpriteClock, xf: Transform2D, colo
 			out.append([fr[0], fr[1], Vector2(-d.ox / 2, -d.oy / 2), xf, color])
 		return
 	var frame := node.frame
-	var order := range(d.instances.size())
-	order.sort_custom(func(a, b): return d.instances[a].depth < d.instances[b].depth)
-	for idx in order:
+	for e in s.active_at(def_name, frame, true):
+		var idx: int = e[0]
 		var inst: Dictionary = d.instances[idx]
-		if frame < inst.start or frame > inst.end or not inst.visible:
-			continue
-		var ipath: String = inst.name if path == "" else path + "/" + inst.name
-		var want: Variant = ctl.get(ipath, ctl.get(inst.name, null))
+		var ipath := _path(inst, path, ctl)
+		var want: Variant = ctl.get(ipath, ctl.get(inst.name, null)) if not ctl.is_empty() else null
 		if want is bool and not want:
 			continue
-		if want == null and String(inst.name).begins_with("label_"):
+		if want == null and e[3]:
 			continue
-		var k := SceneFile.key_at(inst.keys, frame)
-		if not k.get("visible", true):
-			continue
-		var pos := Vector2(inst.x + k.get("x", 0.0), inst.y + k.get("y", 0.0))
-		var rot: float = inst.rot + k.get("rot", 0.0)
-		var sc := Vector2(inst.sx * k.get("sx", 1.0), inst.sy * k.get("sy", 1.0))
-		var rgba: Array = inst.rgba
-		var kc: Array = k.get("rgba", [1.0, 1.0, 1.0, 1.0])
-		var c := color * Color(rgba[0] * kc[0], rgba[1] * kc[1], rgba[2] * kc[2], rgba[3] * kc[3])
+		var c := color * (e[2] as Color)
 		var n0 := out.size()
-		flatten_clock(s, node.kids[idx], xf * Transform2D(rot, sc, 0.0, pos), c, out, ctl, ipath)
+		flatten_clock(s, node.kids[idx], xf * (e[1] as Transform2D), c, out, ctl, ipath)
 		if ctl.has("@depth") and is_bitmap(inst.def) and out.size() > n0:
 			_mark(out[n0], inst, ipath, ctl)
 
@@ -118,36 +104,39 @@ static func flatten_live(s: SceneFile, node: SpriteClock, xf: Transform2D, color
 			out.append([fr[0], fr[1], Vector2(-d.ox / 2, -d.oy / 2), xf, color])
 		return
 	var frame := node.frame
-	var order := range(d.instances.size())
-	order.sort_custom(func(a, b): return d.instances[a].depth < d.instances[b].depth)
-	for idx in order:
+	for e in s.active_at(def_name, frame, false):
+		var idx: int = e[0]
 		var inst: Dictionary = d.instances[idx]
 		var kid: SpriteClock = node.kids[idx]
-		if frame < inst.start or frame > inst.end:
-			continue
-		var ipath: String = inst.name if path == "" else path + "/" + inst.name
+		var ipath := _path(inst, path, ctl)
 		var want: Variant = ctl.get(ipath, ctl.get(inst.name, null))
 		if want is bool:
 			if not want:
 				continue
 		elif not kid.visible:
 			continue
-		var k := SceneFile.key_at(inst.keys, frame)
-		if not k.get("visible", true):
-			continue
-		var base: Vector2 = kid.pos if kid.pos != null else Vector2(inst.x, inst.y)
-		var pos := base + Vector2(k.get("x", 0.0), k.get("y", 0.0))
-		var rot: float = (float(kid.rot) if kid.rot != null else float(inst.rot)) + k.get("rot", 0.0)
-		var sc := Vector2(inst.sx * k.get("sx", 1.0), inst.sy * k.get("sy", 1.0))
-		if kid.scale != null:
-			sc = Vector2(kid.scale.x * k.get("sx", 1.0), kid.scale.y * k.get("sy", 1.0))
-		var rgba: Array = inst.rgba
-		if kid.tint != null:
-			rgba = [kid.tint.r, kid.tint.g, kid.tint.b, kid.tint.a]
-		var kc: Array = k.get("rgba", [1.0, 1.0, 1.0, 1.0])
-		var c := color * Color(rgba[0] * kc[0], rgba[1] * kc[1], rgba[2] * kc[2], rgba[3] * kc[3])
+		var local: Transform2D
+		var c: Color
+		if kid.pos == null and kid.rot == null and kid.scale == null and kid.tint == null:
+			var st: Array = s.inst_state(def_name, frame, idx)  # nothing moved or tinted it: its own transform and colour
+			local = st[1]
+			c = color * (st[2] as Color)
+		else:
+			var k := SceneFile.key_at(inst.keys, frame)
+			var base: Vector2 = kid.pos if kid.pos != null else Vector2(inst.x, inst.y)
+			var pos := base + Vector2(k.get("x", 0.0), k.get("y", 0.0))
+			var rot: float = (float(kid.rot) if kid.rot != null else float(inst.rot)) + k.get("rot", 0.0)
+			var sc := Vector2(inst.sx * k.get("sx", 1.0), inst.sy * k.get("sy", 1.0))
+			if kid.scale != null:
+				sc = Vector2(kid.scale.x * k.get("sx", 1.0), kid.scale.y * k.get("sy", 1.0))
+			var rgba: Array = inst.rgba
+			if kid.tint != null:
+				rgba = [kid.tint.r, kid.tint.g, kid.tint.b, kid.tint.a]
+			var kc: Array = k.get("rgba", [1.0, 1.0, 1.0, 1.0])
+			c = color * Color(rgba[0] * kc[0], rgba[1] * kc[1], rgba[2] * kc[2], rgba[3] * kc[3])
+			local = Transform2D(rot, sc, 0.0, pos)
 		var n0 := out.size()
-		flatten_live(s, kid, xf * Transform2D(rot, sc, 0.0, pos), c, out, ctl, ipath)
+		flatten_live(s, kid, xf * local, c, out, ctl, ipath)
 		if ctl.has("@depth") and is_bitmap(inst.def) and out.size() > n0:
 			_mark(out[n0], inst, ipath, ctl)
 
