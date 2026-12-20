@@ -23,6 +23,8 @@ func _init() -> void:
 	# written to build/port/NAME.play.jsonl
 	var rec_name: String = args[3] if args.size() > 3 else level_name
 	var immortal := OS.get_environment("ANTHILL_IMMORTAL_HIVE") == "1"
+	# ANTHILL_HIVE_FLOOR=N: the hive's hit points raised to N after every frame when lower (scripts/gameplay.py)
+	var floor_hp := F32.r(float(OS.get_environment("ANTHILL_HIVE_FLOOR"))) if OS.get_environment("ANTHILL_HIVE_FLOOR") != "" else 0.0
 	var game := GameData.load_all()
 	# ANTHILL_UPGRADES=a,b: the upgrades the recording's profile owned (e.g. scripts/level1_burn.py: bomber_upgrade2)
 	if OS.get_environment("ANTHILL_UPGRADES") != "":
@@ -87,6 +89,8 @@ func _init() -> void:
 		sim.update()
 		if immortal and not sim.hive.is_empty():
 			sim.hive.hp = sim.hive.maxhp  # tools/oracle/scripts/immortal_hive.py does the same after every frame
+		if floor_hp > 0.0 and not sim.hive.is_empty() and sim.hive.hp < floor_hp:
+			sim.hive.hp = floor_hp
 		world.input_handler.post_update(Simulator.DT)  # System::Update's fixed frame time
 		var row := sim.snapshot(i)
 		row.erase("frame")
@@ -95,6 +99,9 @@ func _init() -> void:
 		row.ev = sim.events.duplicate()
 		row.merge(sim.tutorial.snapshot(), true)
 		row.cam = world.camera.snapshot()
+		# the hive's hit points and the larvae's food per second (scripts/gameplay.py records the same)
+		row.hive_hp = [sim.hive.hp, sim.hive.maxhp] if not sim.hive.is_empty() else null
+		row.food_per_second = [sim.food_per_second, sim.food_generators]
 		f.store_line(JSON.stringify(row))
 	f.close()
 	if wide_vp != Vector2.ZERO:

@@ -158,7 +158,9 @@ func update(dt: float) -> void:
 	# start (oracle row 7378, worker 714 and group 713).
 	if true:
 		for c in sim.creeps:
-			if c.carrying != 0 and c.def.has("IsGroup"):
+			# (Simulator::UpdateResource finds the group by GetEntity, which skips a dead one: a disbanded group's
+			# piece stays)
+			if c.carrying != 0 and c.def.has("IsGroup") and c.get("alive", true):
 				var r := _entity(c.carrying)
 				if not r.is_empty():
 					r.pos = c.pos
@@ -379,7 +381,21 @@ func _find_resource(c: Dictionary, ant := false) -> int:
 		c.seeking = false
 		_input(c, "notFoundResource")
 	else:
-		# (healing resources, ResourceDefinition+0x34, are only taken while the hive is hurt: not ported)
+		# healing food (ResourceDefinition+0x34, GivesHealth: earth) is never taken by bugs, and by an ant only while
+		# its home is hurt (|hp - max| >= 0.001); an ant without a home does nothing (CreepSimulator::FindResource
+		# 0x3d8a40). Neither answer clears +0x7c (only the not-found one below does).
+		var heals := String(sim.game.resources[found.kind].get("GivesHealth", "false")) == "true"
+		if not ant:
+			if heals:
+				_input(c, "notFoundResource")
+				return 1
+		else:
+			var home := _entity(c.get("home", 0))
+			if home.is_empty():
+				return 1
+			if heals and absf(F32.sub(home.hp, home.maxhp)) < 0.0010000000474974513:
+				_input(c, "notFoundResource")
+				return 1
 		c.target = found.id
 		c.cool6c = 0.0  # SetAttackTarget
 		c.has_wp = false

@@ -54,6 +54,13 @@ var trail_sim: TrailSim
 var tutorial := Tutorial.new()
 ## imf::Player: food (+0x00) and score.
 var food: int = 0
+## The milk larvae brought home: Player+0x18 (food per second, a float) and +0x1c (how many: the toolbar's larva
+## icons); Simulator+0xfc gathers the frame time, and every whole second adds int(food per second + 0.5) to the food.
+var food_per_second := 0.0
+var food_generators := 0
+var food_clock := 0.0
+## Frames on which the larvae's food came (Toolbar::ResourceGeneratorTick: the icons flash), for the drawing.
+var generator_ticks := 0
 var score: int = 0
 ## Player+0x08 + type x 4: the score by AddScore type (drawing only: the won screen's parts).
 var score_parts: Array = [0, 0, 0, 0]
@@ -158,6 +165,13 @@ func update() -> void:
 			break
 		if not hive.is_empty() and hive.get("alive", true):
 			hive.hp = F32.r(float(hh.data.get("Value", "0")))
+	# Simulator+0xfc: the frame time (the GameTime's, also while the waves are done) gathered; each whole second
+	# the larvae's food (Simulator::Update 0x394a60, after SetHiveHealth)
+	food_clock = F32.add(dt, food_clock)
+	if 1.0 <= food_clock:
+		food_clock = F32.sub(food_clock, 1.0)
+		food += int(F32.add(food_per_second, 0.5))  # float32 add, truncated (vcvt.s32.f32)
+		generator_ticks += 1
 	while true:
 		var eu := tutorial.take_flag("EnableUnitType")
 		if eu.is_empty():
@@ -508,11 +522,28 @@ func return_ant(c: Dictionary) -> void:
 		var rd: Dictionary = game.resources[carried.kind]
 		var value := int(GameData.num(rd, "Value", 0.0))
 		var sc := int(GameData.num(rd, "Score", 0.0))
-		food += value
 		# the floater stands at the hive's position (ReturnAnt: AddScore(..., creep+0x13c's entity +0x14, ...); a
 		# carrying group has no home of its own in the port, the oracle's floaters stand at the hive: 578.6, 522.3)
-		var at: Vector2 = home.pos if not home.is_empty() else (hive.pos if not hive.is_empty() else c.pos)
-		add_score(1 if value > 0 else 3, sc, sc > 1, at)  # (ValuePerSecond pieces, the milk larva: not ported)
+		var h: Dictionary = home if not home.is_empty() else hive
+		var at: Vector2 = h.pos if not h.is_empty() else c.pos
+		var vps := GameData.num(rd, "ValuePerSecond", 0.0)
+		if String(rd.get("GivesHealth", "false")) == "true":
+			# healing food (earth): no food, no score; a hurt home gets Value hit points, not past its maximum
+			# (ReturnAnt 0x3d7f00: only when |hp - max| >= 0.001; below 0 would be 0)
+			if not h.is_empty() and absf(F32.sub(h.hp, h.maxhp)) >= 0.0010000000474974513:
+				var hp := F32.add(float(value), h.hp)
+				if hp < 0.0:
+					hp = 0.0
+				h.hp = hp if hp <= h.maxhp else h.maxhp
+		elif vps > 0.0:
+			# a milk larva: the Player's food per second (+0x18) grows by ValuePerSecond, its generators (+0x1c) by
+			# one (the toolbar's larva icons), and its Score is shown (AddScore type 1, always with a floater)
+			food_per_second = F32.add(food_per_second, vps)
+			food_generators += 1
+			add_score(1, sc, true, at)
+		else:
+			food += value
+			add_score(1 if value > 0 else 3, sc, sc > 1, at)
 		carried.zombie = true
 	if not home.is_empty():
 		owned[c.type] = owned.get(c.type, 0) + 1
@@ -607,6 +638,25 @@ func get_creep(id: int, ex := false) -> Dictionary:
 	return {}
 
 
+## Simulator::DisbandGroup(group) (0x38a68c): every living ant of the group (+0x104) is let go (+0xb1, +0xb2 cleared;
+## "doneSubGatherResource"; no waypoint, +0x188) and the group goes into the zombie list. Its piece stays where it is;
+## the piece's group (+0x70) is no longer found (GetCreep / GetEntity skip the dead), so the next ant starts a new one.
+func disband_group(g: Dictionary) -> void:
+	events.append(["DisbandGroup", g.id])
+	for a in g.attached_creeps:
+		var ac := get_creep(int(a))
+		if ac.is_empty():
+			continue
+		ac.in_group = false
+		creep_sim._input(ac, "doneSubGatherResource")
+		ac.has_wp = false
+	g.alive = false
+	g.zombie = true
+	var r := entity(int(g.get("carrying", 0)))
+	if not r.is_empty() and int(r.get("group", 0)) == int(g.id):
+		r.group = 0
+
+
 ## Simulator::HitTarget for hives and resources (creep targets: not ported yet). Attack and defence
 ## types are 0 for the bugs and resources ported so far and 3 for the hive, so the damage is not halved.
 func hit_target(attacker: Dictionary, t: Dictionary, damage: float, adef := {}) -> void:
@@ -614,7 +664,17 @@ func hit_target(attacker: Dictionary, t: Dictionary, damage: float, adef := {}) 
 		if t.get("alive", true):
 			_hit_creep(attacker, t, damage, attacker.def if adef.is_empty() and not attacker.is_empty() else adef)
 		return
-	if not t.get("alive", true) or damage <= 0.0:
+	if not t.get("alive", true):
+		return
+	if t.has("kind") and not attacker.is_empty() and attacker.get("alive", true) and int(attacker.cd.owner) != 1:
+		# anything but a gatherer biting a piece that a group carries breaks the group up instead (DisbandGroup,
+		# no damage); else it is marked as seeking (+0x7c) and bites (HitTarget 0x3939a0)
+		var cg := get_creep(int(t.get("group", 0)))
+		if not cg.is_empty():
+			disband_group(cg)
+			return
+		attacker.seeking = true
+	if damage <= 0.0:
 		return
 	if t.has("kind") and attacker.has("home") and t.cat != 1:
 		# an ant on a resource: a bite of a pool is a piece to carry (while the pool lasts); an artifact
@@ -735,7 +795,11 @@ func _hit_creep(attacker: Dictionary, t: Dictionary, damage: float, adef: Dictio
 			t.attacker = attacker.id
 			if GameData.num(td, "BackupRadius", 0.0) > 0.0:
 				_call_for_backup(t)
-		# (an attacker that is not a gatherer breaks up the group the creep carries in: DisbandGroup, not ported)
+		# an attacker that is not a gatherer breaks up the group the creep carries in (+0xc0: DisbandGroup)
+		if int(attacker.cd.owner) != 1:
+			var cg := get_creep(int(t.get("group", 0)))
+			if not cg.is_empty():
+				disband_group(cg)
 	if damage > 0.0:
 		if left <= 0.0:
 			kill_target(attacker, t)
