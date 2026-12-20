@@ -597,15 +597,15 @@ port's `draw_frames.gd` takes the same through `ANTHILL_UPGRADES` and `ANTHILL_I
   1500: **8 of 8 EQUAL**.
 - `level21.bomber_immortal` (`--play level21.bomber_immortal --heal`: the bomber bug at height 15 with its shadow,
   `bomberwasp_projectile` bombs, `explosion`): 5760, 5970, 5985, 6000, 6015, 8010, 8595, 8865: every projectile,
-  shadow, flyer and effect quad equal; the frames still differ by 6 group-0 objects that are not projectiles (below).
+  shadow, flyer and effect quad equal; the frames then differed by 6 group-0 objects that are not projectiles: the bunkers, drawn since (8 of 8 EQUAL, "Bunkers" below).
 - `level20.mortar` (new recording: `ANTHILL_PLAY_SECONDS=160 play.py level20 --script immortal_hive --out
   level20.mortar`; the first mortar bug comes in wave 3, its first shell at frame 6640, aimed at the hive): 6640,
   6645, 6700, 6750, 6800, 6865, 6870, 6880: the shell (group 3, z = its arc height, 40.839 at 6750 in both), its
-  shadow and the `explosion` equal; the same 6 group-0 objects differ, and one UserInterface item (below).
+  shadow and the `explosion` equal; the same 6 group-0 objects (the bunkers, drawn since) and one UserInterface item (below).
 - Unchanged: `level0` 22 of 22 (to 10670) and 27 of 27 (10676-10900, `--no-world-quads`); `boot` 83 of 84 as before
   (frame 700 is a level frame the boot script does not reach).
 
-Left, not projectiles (found on these frames, not looked into): 6 group-0 objects of levels 20 and 21 (sheet rect
+Left, not projectiles (found on these frames; **since drawn: they are the `bunker` creeps**, "Bunkers" under the gameplay pieces): 6 group-0 objects of levels 20 and 21 (sheet rect
 220,1020 100 x 100 in colour 0xfdfdfdfd with 12 small 9 x 9 quads each) that the port draws as one quad in colour 0 at
 scale 0.74: most likely the milk larvae, which the simulation does not port yet. (The level 20 UserInterface item,
 the skull marker at the screen's edge, is ported now: next section.)
@@ -648,7 +648,7 @@ Checks (`tools/port_draws.sh level20.mortar <frames>` with `ANTHILL_IMMORTAL_HIV
 5808-5810 (none), 5811 (the mortar bug made: the marker at its spawn point, arrow at the instance's rotation), 5812,
 5813, 6000, 6300, 6640, 6645, 6700, 6750, 6800, 6865, 6870 (camera shake), 6880, 7590-7610 (on the top edge, turned
 towards the bug) and 7615, 7620, 7700 (gone after 30 s): same quads, sheet rects, colours and matrices; every number
-within 1e-4 except 6300 (0.008 units, the walking bug). The frames' other differences are the 2-6 larvae quads (above).
+within 1e-4 except 6300 (0.008 units, the walking bug). The frames' other differences were the bunkers (above; since drawn: all 23 frames EQUAL).
 `tools/check_all.sh` MATCH x3; `level0` 22 of 22 and 27 of 27 unchanged. Pictures: `build/shots/level20.mortar_<f>_side.png`
 (5811, 6300, 6750, 6870, 7610, 7615) and the widescreen window `build/shots/wide/2560x1080_level20_{6000,6750}.png`
 (`tools/wide/shots.gd ... 2560 1080 p`).
@@ -1393,13 +1393,13 @@ and the end values); `tools/gameplay_compare.sh LEVEL NAME [frames]`; `tools/ora
 frame replay of a named recording); `tools/compare_play.py --no-origin` (leaves the camera's +0x28/+0x2c out).
 
 The original does not zoom on a pinch begun in the level's first frames (frame 1: the oracle's zoom stays 1.0; the port's
-replay zooms): the play script waits 2 s first. Not hunted (the port's World::Input has no such gate yet).
+replay zooms): the play script waits 2 s first. Ported since: "The pinch gate" below.
 
 Also found and ported on the way (they kept the recordings apart):
 - **The levels' ant limits.** LevelDefinition::Load reads Level.MaxWorkers / MaxSoldiers / MaxSpitters / MaxBombers
   (default -1) into Level+0xc0; TryBuyAnt refuses a kind whose Player count (+0x20) has reached a limit >= 0: no food
   taken, the simple banner `game_ui_maxcount` ("Ant Limit Reached!"; its hold time, ShowCustomSimpleBanner's float,
-  is taken as 0) and `menu_error`. Only levels 26 (10 workers) and 99 (100 each) set them.
+  0.5 s, read since: "The ant-limit banner" below) and `menu_error`. Only levels 26 (10 workers) and 99 (100 each) set them.
 - **Slowed creeps recover.** CreepSimulator::UpdateCreeps (0x3ddab0), after the two cooldowns: while +0x130 < 1 it
   grows by (0.15 / +0x130 + 0.25) x dt (1 x dt at 0 or below), uncapped (it may pass 1 on the last step). Before,
   a Goo hit slowed a creep for good.
@@ -1421,7 +1421,7 @@ Not settled (left after the time cap):
   while the tutorial's welcome held the input in both (no trail); the push code fired in the port only in a run
   whose start the oracle did not match. Needs a recording on a level whose tutorial leaves trails free at once.
 - Healing food, larva and army runs diverge later (75 s, 105 s, 30 s) on fights and pushes, not on these pieces.
-- The ant-limit banner is not yet compared with the oracle's draw lists (its hold time is a guess, above).
+- The ant-limit banner: compared since (below).
 
 Drawing (`tools/oracle/draw_frames.py level26 3060,3200 --play level26.larva --heal`, `ANTHILL_IMMORTAL_HIVE=1
 tools/port_draws.sh level26.larva 3060,3200`): the larva's toolbar icon (sheet rect 1618,1598 33 x 42, at 172.9,
@@ -1431,12 +1431,59 @@ a rise of the food sets +0xf8 = 0.2; Toolbar::Update, which runs before the simu
 GetTextScale(t) = 1 + 0.35 x (5 t)^2 while t > 0 and counts t down; +0xe8 starts at -1, so the level's start food
 pulses too): oracle 1.119 at frame 3060, port equal. What still differs on those frames: the dots of the two worker
 trails come in the other order (older, trail drawing). Unchanged: `level0` 22 of 22, `boot` 83 of 84, `level11_flash`
-10 of 10; `level21.bomber_immortal` differs only by the 6 objects below.
+10 of 10; `level21.bomber_immortal` then differed only by the 6 objects below (the bunkers; 8 of 8 EQUAL since).
 
 The 6 "group-0 objects of levels 20 and 21" noted under the projectiles are **not** the milk larvae: in level 21 they
 stand at the 6 `bunker` creeps (sprite `bunker`, DrawGroup dirt), e.g. the oracle's 100 x 100 quad at 318.2, 736.3 and
 its 12 dots (sheet 177,147, 4.5 x 4.5) around the bunker at 343.2, 761.3; the port draws one quad in colour 0 at
 scale 0.74 there. The milk larvae on the ground are drawn equal. Not fixed here (creep drawing, outside this work).
+
+### Bunkers, the pinch gate and the ant-limit banner (2026-12-20)
+
+**Bunkers** (`Visualizer._update_objects`). A `*_bunker` creep stands in a `bunker` creep (DoNothing, TakesNoDamage,
+DrawGroup dirt) made under it; its sprite `bunker` (ingame.bin, 50 frames, **no labels**) is the dirt hole
+(`dirthole_gfx`, sheet 110,510 50 x 50) fading in and growing from scale 0.74 to 1.0 over frames 0-13, and from frame 8
+the 12 dirt dots (`dirt_particles`: `dirt_particle_gfx`, sheet 177,147 4.5 x 4.5) spreading out to frame 18. The port held
+it on frame 0 (a creep's sprite waits for its animation label, and this one has none): colour 0 (alpha key 0), scale
+0.74, no dots. Visualizer::EntityAdded (0x2d0528, case 0) compares the creep definition's type with "bunker",
+"shieldbug" and "shieldbug_attack" (strings behind the literal pools 0x2d1064, 0x2d1068, 0x2d18e4) and for those three
+makes the root **play once** (+0xe6 = 0, a done clip back to frame 0, +0xe4 = 1, +0xe6 = 1) instead of waiting; the
+bunker then runs its 50 frames and stays on the last (colour 0xfdfdfdfd: alpha 0.992). No other creep uses the
+`bunker` sprite. The two shieldbug sprites have labels, so UpdateGameObjects holds them on their label as before (the
+play once only shows while a label is missing). Checks: `level21.bomber_immortal` 5760-8865 **8 of 8 EQUAL** (was 0 of
+8: 72 dots missing, 6 quads in colour 0); `level20.mortar` **23 of 23 EQUAL** (its frames differed by the same
+objects). Pictures: `build/shots/level21_bunker_5760_side.png` (original | port before | port after, the view moved
+onto three bunkers; made by `python tools/bunker_shots.py 5760 343.2 761.3`), `build/shots/level21.bomber_immortal_<f>_side.png` (whole frames;
+the bunkers are off screen there).
+
+**The pinch gate** (`GameWorld.input`). Ingame::Input (0x2ae784) hands the input to Ingame+0x50 when it holds a menu and
+only otherwise calls World::Input; at a level's start +0x50 holds the level's LoadingMenu while it fades out (the same
+overlay that makes Ingame::Update give the first Simulator updates dt 0, `Simulator.HOLD_UPDATES`). Measured in the
+oracle (level 21, hooks on Ingame::Input, World::Input, Camera::ApplyZoomDelta): +0x50 is an AbstractMenu on level
+frames 0-53 and empty from 54; World::Input is first reached on frame 54. So nothing of the World takes input then: no
+pinch, pan, toolbar button, tutorial button or trail. The port returns from `GameWorld.input` while
+`sim.update_count < HOLD_UPDATES` (frame f's input follows f + 1 updates: frames 0-53 are held). The InputHandler still
+sees the touches (System::Input* runs), so a pinch held into frame 54 zooms from there. Check: new recording
+`level21.pinch_start` (`play.py level21 --every 1 --script pinch_start --out level21.pinch_start`: a pinch on frames
+1-22, the same pinch on frames 60-81, the camera's zoom in the rows' stats): the original's zoom stays 1.0 through the
+first pinch; the port without the gate zoomed from frame 3 (76 of 112 rows off), with it the first pinch does nothing
+and the second zooms to 0.5 as the original's, its 17 steps one row earlier than the original's rows show them (the
+same offset on the second pinch only, so not the gate; not hunted). Rows: 112 of 112 equal (`tools/gameplay_compare.sh
+level21 level21.pinch_start`).
+
+**The ant-limit banner** (`Visualizer._banners`). Simulator::TryBuyAnt passes the hold time in r2 (soft float):
+`mov r2, #0x3f000000` at 0x37b558, **0.5 s**; ToolbarSimpleBanner::Show stores it in +0x7c and Update counts it down
+once the intro is over before it starts the outro (the countdown's Show from Toolbar::SetTimeLeft passes 0, 0x3779d4).
+The buy comes from World::Input, before UserInterface::Update, so the banner's intro already advances on the frame of
+the tap (the Final Wave and countdown Shows come from Simulator::Update, after it). Checked on `level26.larva` (the
+refused worker buy, TryBuyAnt at frame 2689; `draw_frames.py level26 2690,2700,2712,2725,2740,2755,2770 --play
+level26.larva --heal`): the banner's part of the draw list (from the banners' rect on) equal on 2700-2770 (alpha 0xdc
+at 2700, white to 2725, 0xfc at 2740, 0x32 at 2755, gone at 2770; with hold 0 the port's was gone by 2740); before the
+reordering the port ran one frame late. Left: on the first frame (2690, alpha 0x32) the original lays the text out on
+one line at y 151 and the port on two (equal from 2700); not hunted. The rest of those frames differs by the older
+worker-trail dot order. Picture: `build/shots/level26.larva_2740_side.png`.
+
+Unchanged: `tools/check_all.sh` MATCH x3, `tools/port_draws.sh level0` 22 of 22, `boot` 83 of 84 (frame 700 as before).
 
 ## Infinity mode (level 99, 2026-12-20)
 
