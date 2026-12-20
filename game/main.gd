@@ -308,7 +308,7 @@ func _pc_changed(k: String) -> void:
 		"wide":
 			if is_inside_tree():
 				Wide.set_on(bool(Pc.get_s("wide")), get_window())
-		"window_mode", "window_size", "vsync", "fps_cap", "monitor":
+		"window_mode", "window_size", "fs_size", "vsync", "fps_cap", "monitor":
 			if is_inside_tree():
 				Pc.apply_window(get_window())
 		"music", "sound":
@@ -372,6 +372,8 @@ func _key_menus() -> Array:
 		return []
 	if flow.current.overlay != null:
 		return [flow.current.overlay]  # a message box over the menu takes the keys alone
+	if flow.current.key_menus.is_valid():
+		return flow.current.key_menus.call()
 	return [flow.current]
 
 
@@ -531,6 +533,9 @@ func _options_capturing() -> bool:
 ## A right click: in a level the pop-up's cancel or a selected trail's deselection; in the menus (the pause menu
 ## too) Back, as the Back key (on the Keys page over a key: that key cleared).
 func _right_click(p: Vector2) -> void:
+	if sim == null and flow != null and flow.state == 0:
+		flow._logos_end()  # the logos: any click ends them
+		return
 	var menus_now := _key_menus()
 	if sim != null and menus_now.is_empty():
 		pcg.actions.append("cancel")

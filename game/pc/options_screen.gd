@@ -352,16 +352,23 @@ func _onoff(label: String, key: String) -> Dictionary:
 func _picture_rows() -> Array:
 	var w := _window()
 	var out := []
-	out.append({"kind": "choice", "label": "Window mode", "values": ["Windowed", "Borderless", "Fullscreen"],
+	out.append({"kind": "choice", "label": "Window mode", "values": ["Windowed", "Borderless", "Exclusive fullscreen"],
 		"index": int(Pc.get_s("window_mode")), "set": func(i: int) -> void: Pc.set_s("window_mode", i), "enabled": true})
-	var sizes := Pc.sizes_for(w)
-	var cur: Array = Pc.get_s("window_size")
-	var si := 0
-	for i in sizes.size():
-		if sizes[i][0] == int(cur[0]) and sizes[i][1] == int(cur[1]):
-			si = i
-	out.append({"kind": "choice", "label": "Window size", "values": sizes.map(func(z): return "%d x %d" % [z[0], z[1]]),
-		"index": si, "set": func(i: int) -> void: Pc.set_s("window_size", sizes[i]), "enabled": int(Pc.get_s("window_mode")) == 0})
+	# the size row follows the mode: the windowed sizes; Borderless: the monitor's own resolution, which it cannot change;
+	# Exclusive fullscreen: its resolutions
+	var mode := int(Pc.get_s("window_mode"))
+	if mode == 1:
+		var nat := Pc.native_size(w)
+		out.append({"kind": "choice", "label": "Resolution", "values": ["%d x %d (screen)" % [nat[0], nat[1]]], "index": 0,
+			"set": func(_i: int) -> void: pass, "enabled": false})
+	else:
+		var sizes := Pc.sizes_for(w) if mode == 0 else Pc.fullscreen_sizes(w)
+		var cur := Pc.window_size(w) if mode == 0 else Pc.fullscreen_size(w)
+		var si := maxi(0, sizes.find(cur))
+		var key := "window_size" if mode == 0 else "fs_size"
+		out.append({"kind": "choice", "label": "Window size" if mode == 0 else "Resolution",
+			"values": sizes.map(func(z): return "%d x %d" % [z[0], z[1]]),
+			"index": si, "set": func(i: int) -> void: Pc.set_s(key, sizes[i]), "enabled": true})
 	out.append(_onoff("VSync", "vsync"))
 	var caps := Pc.FPS_CAPS
 	out.append({"kind": "choice", "label": "Frame rate cap", "values": caps.map(func(c): return "Unlimited" if c == 0 else str(c)),

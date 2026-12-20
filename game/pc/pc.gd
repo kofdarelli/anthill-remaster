@@ -30,6 +30,7 @@ static var s := {}  # the settings (defaults merged with the file)
 static var keys := {}
 static var _loaded := false
 static var fake_held := {}  # tests: actions held as if their key were down (the test has no real keyboard)
+static var fake_screen := []  # tests: [the monitor's size, its usable size] (a headless DisplayServer has no monitor)
 static var fake_buttons := {}  # tests: mouse buttons held (a headless Input does not follow the mouse's buttons)
 ## The mouse pointer in screen units (main.gd, PC play): the round buttons' hover look (RoundButton); far away when
 ## the pointer is not over the window.
@@ -80,8 +81,11 @@ const ACTIONS := [
 
 const DEFAULTS := {
 	"music": 0.5, "sound": 0.8,  # the original's defaults (oracle: the options menu's knobs on a new install)
-	"window_mode": 0,  # 0 windowed, 1 borderless (Godot's fullscreen: a borderless window over the screen), 2 fullscreen (exclusive)
-	"window_size": [1440, 960],
+	# 0 windowed, 1 borderless (Godot's fullscreen: a borderless window over the screen, at the monitor's own resolution),
+	# 2 fullscreen (exclusive). A first run is Borderless on the monitor it opens on.
+	"window_mode": 1,
+	"window_size": [0, 0],  # windowed: [0, 0] = the largest size that fits the screen (until a size is chosen)
+	"fs_size": [0, 0],  # exclusive fullscreen's resolution: [0, 0] = the monitor's own
 	"vsync": true,
 	"fps_cap": 0,  # 0 = unlimited
 	"monitor": -1,  # -1 = where the system puts the window
@@ -424,12 +428,16 @@ static func apply_window(w: Window) -> void:
 		2:
 			w.borderless = false
 			w.mode = Window.MODE_EXCLUSIVE_FULLSCREEN
+			var fs := fullscreen_size(w)
+			if Vector2i(fs[0], fs[1]) != w.size:
+				w.size = Vector2i(fs[0], fs[1])
 		_:
 			if w.mode != Window.MODE_WINDOWED:
 				w.mode = Window.MODE_WINDOWED
 			w.borderless = false
-			var sz := Vector2i(int(s.window_size[0]), int(s.window_size[1]))
-			var usable := DisplayServer.screen_get_usable_rect(w.current_screen)
+			var ws := window_size(w)
+			var sz := Vector2i(ws[0], ws[1])
+			var usable := DisplayServer.screen_get_usable_rect(screen_of(w))
 			sz = Vector2i(mini(sz.x, usable.size.x), mini(sz.y, usable.size.y))
 			if w.size != sz:
 				w.size = sz
@@ -438,20 +446,82 @@ static func apply_window(w: Window) -> void:
 	Engine.max_fps = int(s.fps_cap)
 
 
-## The window sizes the Picture page offers on this screen (those that fit), and the current one if it is not in it.
+## The monitor the window is on (the one chosen on the Picture page, else where the system put the window).
+static func screen_of(w: Window) -> int:
+	var m := int(s.get("monitor", -1))
+	if m >= 0 and m < DisplayServer.get_screen_count():
+		return m
+	return w.current_screen if w != null else DisplayServer.get_primary_screen()
+
+
+## The monitor's own resolution in real pixels (DisplayServer reports them whatever Windows' display scaling says: a
+## 2560 x 1440 monitor scaled to 125% still gives 2560 x 1440 here).
+static func native_size(w: Window) -> Array:
+	if not fake_screen.is_empty():
+		return fake_screen[0]
+	var sz := DisplayServer.screen_get_size(screen_of(w))
+	return [sz.x, sz.y]
+
+
+## The part of the monitor a window can use (without the taskbar), in pixels.
+static func usable_size(w: Window) -> Vector2i:
+	if not fake_screen.is_empty():
+		return Vector2i(fake_screen[1][0], fake_screen[1][1])
+	return DisplayServer.screen_get_usable_rect(screen_of(w)).size
+
+
+## The window sizes the Picture page offers when windowed: the standard sizes that fit the screen's usable area, the
+## monitor's own size (always: a window of it is made as large as the area allows), and the current one if it is not
+## among them.
 static func sizes_for(w: Window) -> Array:
-	var usable := DisplayServer.screen_get_usable_rect(w.current_screen if w != null else 0).size
+	var usable := usable_size(w)
 	var out := []
 	for sz in SIZES:
 		if sz[0] <= usable.x and sz[1] <= usable.y:
 			out.append(sz)
 	if out.is_empty():
 		out.append([960, 640])
-	var cur := [int(s.window_size[0]), int(s.window_size[1])]
-	if not cur in out:
-		out.append(cur)
-		out.sort_custom(func(a, b): return a[0] * a[1] < b[0] * b[1])
+	for extra in [native_size(w), window_size(w)]:
+		if not extra in out:
+			out.append(extra)
+	out.sort_custom(func(a, b): return a[0] * a[1] < b[0] * b[1])
 	return out
+
+
+## The windowed size: the chosen one, or (none chosen yet) the largest standard size that fits the usable area.
+static func window_size(w: Window) -> Array:
+	ensure()
+	var cur: Array = s.window_size
+	if int(cur[0]) > 0 and int(cur[1]) > 0:
+		return [int(cur[0]), int(cur[1])]
+	var usable := usable_size(w)
+	var best := [960, 640]
+	for sz in SIZES:
+		if sz[0] <= usable.x and sz[1] <= usable.y and sz[0] * sz[1] > best[0] * best[1]:
+			best = sz
+	if native_size(w)[0] <= usable.x and native_size(w)[1] <= usable.y:
+		best = native_size(w)
+	return best
+
+
+## Exclusive fullscreen's resolutions: the monitor's own, and the standard sizes that are not larger (Godot cannot list
+## a monitor's display modes on every system).
+static func fullscreen_sizes(w: Window) -> Array:
+	var nat := native_size(w)
+	var out := [nat]
+	for sz in SIZES:
+		if sz[0] <= nat[0] and sz[1] <= nat[1] and sz != nat:
+			out.append(sz)
+	out.sort_custom(func(a, b): return a[0] * a[1] < b[0] * b[1])
+	return out
+
+
+## Exclusive fullscreen's resolution now: the chosen one if this monitor can have it, else its own.
+static func fullscreen_size(w: Window) -> Array:
+	ensure()
+	var cur: Array = s.fs_size
+	var cur2 := [int(cur[0]), int(cur[1])]
+	return cur2 if cur2 in fullscreen_sizes(w) else native_size(w)
 
 
 ## Music and sound volumes on their audio buses (made when missing; no sound is ported yet, the values are kept).
