@@ -1103,7 +1103,20 @@ lost. Not compared with the oracle (the oracle has no bot).
 - The bot (`game/tests/bot.gd`) now orders airstrikes (`TryOrderAirstrike` command): at the creep a step waits to see
   dead (`ladybug_dead` in levels 1 and 31), and at the enemy closest to the hive whenever a bomber is home.
 - Oracle script: `tools/oracle/scripts/level1.py` (buys the bomber, taps to send it, taps the ladybug, then sends
-  bombers at the closest enemy); recording `build/oracle/level1.play.jsonl`.
+  bombers at the closest enemy); recording `build/oracle/level1.play.jsonl` (11 airstrikes, the ladybug killed at
+  frame 1803, the level lost at 7665), oracle replays `build/oracle/level1.replay.jsonl` (2400 frames) and
+  `level1.replay_in.jsonl` (600, `--input`). Port: `ANTHILL_PORT_DIR=build/port_airstrike tools/play_compare.sh level1
+  2400 touches --no-tut`.
+- **Result**: the first airstrike (ordered at frame 216) is equal to the oracle frame by frame: the random facing, the
+  flight, the bomb, the turn away, the flight home and the return to the hive (x, y, rotation to the recording's
+  decimals, food equal); the ladybug's moves are equal to frame 2400. **Left, outside the bomber:** (1) from frame 213
+  the port is one entity id short: when the tutorial step changes there (NewState) the oracle's StartTrail makes an
+  EffectObject and a Trail entity and cancels the build trail (`DisplaySelectedTrailInterface` events), the port makes
+  one id; every later id is one lower (bomber 10 is 9). (2) Between frames 233 and 300 the port's camera zooms from 0.5
+  to 0.75 and moves (a tutorial camera action of `they_live` / `they_die` / `spawn_bug`, not checked), so the later
+  taps land on other world points and the later bombers fly elsewhere; the oracle's ladybug dies at 1803 to the 11th
+  bomber, the port's lives. Both are tutorial/camera ports, not the airstrike. The tutorial-flag list also differs
+  from frame 0 (`DisableUnitType` shown as a flag in the port's pre_welcome), hence `--no-tut`.
 
 ## Not ported yet
 
