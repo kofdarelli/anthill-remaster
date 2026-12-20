@@ -303,9 +303,11 @@ func _draw_pc(vis: Visualizer) -> void:
 	var o := _origin()
 	var small := BmFont.get_font("map_small")
 	var dim := Color(col.r, col.g, col.b, col.a * 0.7)
-	if page == 2:
+	if page == 2 or rows.size() > ROWS:
 		fit_label(vis, Rect2(o.x + 12.0, o.y + 164.0, 50.0, 16.0), small, "%d-%d of %d" % [scroll + 1, mini(scroll + ROWS, rows.size()), rows.size()], 7, dim)
-		var hint := "Press a key or mouse button (Esc: cancel)" if not capture.is_empty() else "Click a key to change it, right-click clears it"
+		var hint := "Click a row or its switch, the wheel scrolls"
+		if page == 2:
+			hint = "Press a key or mouse button (Esc: cancel)" if not capture.is_empty() else "Click a key to change it, right-click clears it"
 		fit_label(vis, Rect2(o.x + 66.0, o.y + 164.0, 174.0, 16.0), small, hint, 3, dim)
 	else:
 		fit_label(vis, Rect2(o.x + 12.0, o.y + 164.0, 228.0, 16.0), small, "Click a row or its switch, or use the arrow keys and Enter", 0, dim)
@@ -373,6 +375,7 @@ func _picture_rows() -> Array:
 	var caps := Pc.FPS_CAPS
 	out.append({"kind": "choice", "label": "Frame rate cap", "values": caps.map(func(c): return "Unlimited" if c == 0 else str(c)),
 		"index": maxi(0, caps.find(int(Pc.get_s("fps_cap")))), "set": func(i: int) -> void: Pc.set_s("fps_cap", caps[i]), "enabled": true})
+	out.append(_onoff("Smooth motion", "smooth"))
 	var n := DisplayServer.get_screen_count()
 	if n > 1:
 		var names := []
@@ -595,7 +598,7 @@ func right_click(p: Vector2) -> bool:
 
 ## The wheel over the menu (PC): the Keys page scrolls.
 func wheel(d: int) -> void:
-	if page == 2:
+	if page == 1 or page == 2:
 		scroll = clampi(scroll + d, 0, maxi(0, _rows().size() - ROWS))
 	elif page == 0 and confirm == null:
 		# a volume slider under the pointer moves a twentieth per notch (up louder), as dragging its knob does
@@ -690,12 +693,12 @@ func key(a: String) -> bool:
 					"key":
 						capture = [r.action, slot]
 		"page_up":
-			if page != 2:
+			if page == 0:
 				return true
 			wheel(-ROWS + 1)
 			row = maxi(row - ROWS + 1, 0)
 		"page_down":
-			if page != 2:
+			if page == 0:
 				return true
 			wheel(ROWS - 1)
 			row = mini(row + ROWS - 1, rows.size() - 1)
@@ -704,7 +707,7 @@ func key(a: String) -> bool:
 		_:
 			return false
 	# keep the focused row in view
-	if page == 2 and row >= 0:
+	if page >= 1 and row >= 0:
 		if row < scroll:
 			scroll = row
 		elif row >= scroll + ROWS:

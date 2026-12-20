@@ -87,7 +87,8 @@ const DEFAULTS := {
 	"window_size": [0, 0],  # windowed: [0, 0] = the largest size that fits the screen (until a size is chosen)
 	"fs_size": [0, 0],  # exclusive fullscreen's resolution: [0, 0] = the monitor's own
 	"vsync": true,
-	"fps_cap": 0,  # 0 = unlimited
+	"fps_cap": 0,  # 0 = unlimited (with VSync on: the monitor's rate; see apply_window)
+	"smooth": true,  # smooth motion: frames between two updates are blended (Painter), for monitors above 60 Hz
 	"monitor": -1,  # -1 = where the system puts the window
 	"hd": true,
 	"wide": true,
@@ -443,7 +444,18 @@ static func apply_window(w: Window) -> void:
 				w.size = sz
 				w.position = usable.position + (usable.size - sz) / 2
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED if s.vsync else DisplayServer.VSYNC_DISABLED)
-	Engine.max_fps = int(s.fps_cap)
+	Engine.max_fps = fps_limit(bool(s.vsync), int(s.fps_cap), DisplayServer.screen_get_refresh_rate(screen_of(w)))
+
+
+## Engine.max_fps for the settings: the chosen cap; with no cap and VSync on, a ceiling above the monitor's rate (as
+## 9 Heroes does: VSync is what paces the frames, the ceiling only keeps a card from racing where VSync does not work,
+## so it never holds the game below the monitor's rate); with no cap and no VSync, none.
+static func fps_limit(vsync: bool, cap: int, refresh: float) -> int:
+	if cap > 0:
+		return cap
+	if not vsync:
+		return 0
+	return maxi(240, int(maxf(refresh, 0.0) * 1.25))
 
 
 ## The monitor the window is on (the one chosen on the Picture page, else where the system put the window).
