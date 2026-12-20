@@ -1383,7 +1383,22 @@ Not settled (left after the time cap):
   while the tutorial's welcome held the input in both (no trail); the push code fired in the port only in a run
   whose start the oracle did not match. Needs a recording on a level whose tutorial leaves trails free at once.
 - Healing food, larva and army runs diverge later (75 s, 105 s, 30 s) on fights and pushes, not on these pieces.
-- The `icon_foodlarva` toolbar icons and the ant-limit banner are not yet compared with the oracle's draw lists.
+- The ant-limit banner is not yet compared with the oracle's draw lists (its hold time is a guess, above).
+
+Drawing (`tools/oracle/draw_frames.py level26 3060,3200 --play level26.larva --heal`, `ANTHILL_IMMORTAL_HIVE=1
+tools/port_draws.sh level26.larva 3060,3200`): the larva's toolbar icon (sheet rect 1618,1598 33 x 42, at 172.9,
+292.9, scale 1.2 while it plays; z = its instance depth, 1) and its place in Toolbar::Draw (after ToolbarTop, before
+the banners' rect) equal on both frames. Found there and ported: **the food label's pulse** (Toolbar::SetResources:
+a rise of the food sets +0xf8 = 0.2; Toolbar::Update, which runs before the simulation's update, scales the label by
+GetTextScale(t) = 1 + 0.35 x (5 t)^2 while t > 0 and counts t down; +0xe8 starts at -1, so the level's start food
+pulses too): oracle 1.119 at frame 3060, port equal. What still differs on those frames: the dots of the two worker
+trails come in the other order (older, trail drawing). Unchanged: `level0` 22 of 22, `boot` 83 of 84, `level11_flash`
+10 of 10; `level21.bomber_immortal` differs only by the 6 objects below.
+
+The 6 "group-0 objects of levels 20 and 21" noted under the projectiles are **not** the milk larvae: in level 21 they
+stand at the 6 `bunker` creeps (sprite `bunker`, DrawGroup dirt), e.g. the oracle's 100 x 100 quad at 318.2, 736.3 and
+its 12 dots (sheet 177,147, 4.5 x 4.5) around the bunker at 343.2, 761.3; the port draws one quad in colour 0 at
+scale 0.74 there. The milk larvae on the ground are drawn equal. Not fixed here (creep drawing, outside this work).
 
 ## Infinity mode (level 99, 2026-12-20)
 
