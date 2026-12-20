@@ -1079,8 +1079,8 @@ func _toolbar(sim: Simulator, view2: Array, hidden := false) -> void:
 		# all in float32 (sinf): level 0 frame 10600 and level 11 frames 4530, 4550 need both this and the summed time
 		var v := F32.add(0.5, F32.mul(0.5, F32.r(sin(F32.mul(10.0, _game_time(frame + boot_frames))))))
 		bar_col = Color(v + (1.0 - v) * 0.63, v * 0.25, 0.0, 1.0)
+	var fr := Atlas.frame("$sym_465[4444]")
 	for i in out.size():
-		var fr := Atlas.frame("$sym_465[4444]")
 		if out[i][1] == fr[1]:
 			out[i][1] = Rect2(fr[1].position, Vector2(fr[1].size.x * share, fr[1].size.y))
 			out[i][4] = out[i][4] * bar_col  # the item's colour times the bar's (the menu's intro fades it in)
@@ -1182,14 +1182,36 @@ func _ui_label(item: String, font: BmFont, text: String, align: int, view2: Arra
 func _label_at(box: Rect2, font: BmFont, text: String, align: int, color: Color, view2: Array, count := -1, s := 1.0) -> void:
 	if text == "":
 		return
-	var ents := font.create_multiline(text, box, align, 0)
-	font.align_entries(ents, Rect2(Vector2.ZERO, box.size), align, 0)
-	var lb := font.bounds(ents)
+	var lay := _layout(font, text, box, align)
+	var ents: Array = lay[0]
+	var lb: Rect2 = lay[1]
 	var tx := F32.add(F32.add(F32.sub(F32.mul(lb.size.x, 0.5), lb.position.x), box.position.x), F32.mul(F32.mul(lb.size.x, -0.5), s))
 	var ty := F32.add(F32.add(F32.sub(F32.mul(lb.size.y, 0.5), lb.position.y), box.position.y), F32.mul(F32.mul(lb.size.y, -0.5), s))
 	_begin(IDENTITY, "LabelMenuItem::Draw")
 	ops.append(["font", "LabelMenuItem::Draw"])
 	_quads(font.draw(ents, Transform2D(Vector2(s, 0), Vector2(0, s), Vector2(tx, ty)), color, count), view2)
+
+
+## A text laid out in its box (create_multiline, then aligned in (0, 0, box size)) and the layout's bounds, as
+## [entries, bounds]. The same text in the same box with the same font and alignment always gives the same layout, and
+## the toolbar's and menus' texts rarely change, so it is made once (the layouts are only read).
+static var _layouts := {}
+
+
+static func _layout(font: BmFont, text: String, box: Rect2, align: int) -> Array:
+	var hits: Array = _layouts.get(text, [])
+	for h in hits:
+		if h[0] == font and h[1] == box and h[2] == align:
+			return h[3]
+	var ents := font.create_multiline(text, box, align, 0)
+	font.align_entries(ents, Rect2(Vector2.ZERO, box.size), align, 0)
+	var lay := [ents, font.bounds(ents)]
+	if _layouts.size() > 1024:
+		_layouts.clear()
+		hits = []
+	hits.append([font, box, align, lay])
+	_layouts[text] = hits
+	return lay
 
 
 ## Toolbar's banners, driven as Simulator::Update drives them: ToolbarBanner (ui_banner) shows "Final Wave" when the

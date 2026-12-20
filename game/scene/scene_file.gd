@@ -190,6 +190,86 @@ static func key_at(keys: Array, frame: int) -> Dictionary:
 ## The polygon named `shape` of a definition, its points through the shape's key transform (frame 0), relative to
 ## the sprite's origin: key position + rotation x scale x point (SpriteTools::GetUntransformedPolygon).
 func shape_points(def_name: String, shape: String, frame := 0) -> Array:
+	# the shapes never change: each is worked out once (callers read the array, never change it)
+	var ck := "%s|%s|%d" % [def_name, shape, frame]
+	var c: Variant = _shape_cache.get(ck)
+	if c == null:
+		c = _shape_points(def_name, shape, frame)
+		_shape_cache[ck] = c
+	return c
+
+
+var _shape_cache := {}
+var _orders := {}
+var _active := {}
+var _inst_states := {}
+
+
+## An instance at a frame, as [its key is visible, its local Transform2D (the instance's own position), its colour
+## factor]: what a walk of a tree needs of the instance when no code has moved or tinted its clock. Worked out once.
+func inst_state(def_name: String, frame: int, idx: int) -> Array:
+	var per: Array = _inst_states.get(def_name, [])
+	if per.is_empty():
+		per.resize(defs[def_name].instances.size())
+		for i in per.size():
+			per[i] = {}
+		_inst_states[def_name] = per
+	var st: Variant = per[idx].get(frame)
+	if st == null:
+		var inst: Dictionary = defs[def_name].instances[idx]
+		var k := key_at(inst.keys, frame)
+		var pos := Vector2(inst.x, inst.y) + Vector2(k.get("x", 0.0), k.get("y", 0.0))
+		var sc := Vector2(inst.sx * k.get("sx", 1.0), inst.sy * k.get("sy", 1.0))
+		var rgba: Array = inst.rgba
+		var kc: Array = k.get("rgba", [1.0, 1.0, 1.0, 1.0])
+		st = [bool(k.get("visible", true)), Transform2D(inst.rot + k.get("rot", 0.0), sc, 0.0, pos),
+			Color(rgba[0] * kc[0], rgba[1] * kc[1], rgba[2] * kc[2], rgba[3] * kc[3])]
+		per[idx][frame] = st
+	return st
+
+
+## The instances of a definition that are drawn at `frame`: in their frame range, not hidden (with `need_visible`) and
+## whose key at that frame is visible; in drawing order, each as [index, its local Transform2D, its colour factor,
+## whether its name starts with "label_"]. SpriteDraw's walks go through these. All of it depends on the definition and
+## the frame only, so it is worked out once (a sprite with hundreds of instances is mostly instances that are not
+## there at the moment, and the rest keep their key transforms from frame to frame); callers read it only.
+func active_at(def_name: String, frame: int, need_visible: bool) -> Array:
+	var ck := def_name + ("|v|" if need_visible else "|a|") + str(frame)
+	var a: Variant = _active.get(ck)
+	if a == null:
+		a = []
+		var insts: Array = defs[def_name].instances
+		for idx in draw_order(def_name):
+			var inst: Dictionary = insts[idx]
+			if frame < inst.start or frame > inst.end or (need_visible and not inst.visible):
+				continue
+			var k := key_at(inst.keys, frame)
+			if not k.get("visible", true):
+				continue
+			var pos := Vector2(inst.x + k.get("x", 0.0), inst.y + k.get("y", 0.0))
+			var rot: float = inst.rot + k.get("rot", 0.0)
+			var sc := Vector2(inst.sx * k.get("sx", 1.0), inst.sy * k.get("sy", 1.0))
+			var rgba: Array = inst.rgba
+			var kc: Array = k.get("rgba", [1.0, 1.0, 1.0, 1.0])
+			a.append([idx, Transform2D(rot, sc, 0.0, pos), Color(rgba[0] * kc[0], rgba[1] * kc[1], rgba[2] * kc[2], rgba[3] * kc[3]),
+				String(inst.name).begins_with("label_")])
+		_active[ck] = a
+	return a
+
+
+## The indices of a definition's instances in the order they are drawn (by depth; SpriteDraw's walks). The order of a
+## definition never changes, so it is sorted once (callers read the array only).
+func draw_order(def_name: String) -> Array:
+	var o: Variant = _orders.get(def_name)
+	if o == null:
+		var insts: Array = defs[def_name].instances
+		o = range(insts.size())
+		o.sort_custom(func(a, b): return insts[a].depth < insts[b].depth)
+		_orders[def_name] = o
+	return o
+
+
+func _shape_points(def_name: String, shape: String, frame: int) -> Array:
 	for sh in defs[def_name].shapes:
 		if sh.name != shape:
 			continue
