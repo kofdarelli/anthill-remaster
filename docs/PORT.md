@@ -1065,7 +1065,7 @@ it (`tools/oracle/trace_events.py`, `ANTHILL_TRACE`, `tools/compare_events.py`):
   drawing order (level 14).
 
 Result (2026-12-20, `build/logs/sweep_all_3.txt`): all 34 campaign levels (1-27, 30-36) MATCH for 240 s (level 11's
-recording is 180 s). Level 99 differs from frame 0: Infinity mode's waves are not ported.
+recording is 180 s). Level 99 (Infinity) MATCHes too since Infinity mode's waves were ported (below).
 
 - **Defaults are float32 too.** A definition value missing from the XML takes the constructor's default, a float32:
   MoveRotationSpeed 0.4 is 0.4000000059604645. The port's `GameData.num` returned the double 0.4, and in level 17 a
@@ -1151,6 +1151,38 @@ the upgrades menu's two native message boxes; the spitter and its projectiles; t
 bomber's Burn upgrade (burner bombs), the spitter's upgrades and the soldier's grenades in play (their definitions are already rewritten);
 healing resources, milk larvae, DisbandGroup; the credits screen; the projectiles are not drawn yet. Machines and
 instructions not ported (the port prints "instruction ... not ported" once and the creep stands): the bomber bug
-(FlyWobblyDirector, FlyLeft, FlyRight, FlyTarget, FlyAttack),
-Infinity mode's wave generation (`SpawnSystem::GenerateWave`, `SelectRandomWave`, `CalculateWavePoints`, the boss
-waves: level 99 differs from frame 0, its queue starts empty where the original's has 11 entries).
+(FlyWobblyDirector, FlyLeft, FlyRight, FlyTarget, FlyAttack).
+(Infinity mode's waves are ported, see "Infinity mode" below.)
+
+## Infinity mode (level 99, 2026-12-20)
+
+`SpawnSystem` (game/sim/spawn_system.gd) reads `<InfinityMode>` (PointFactor, WaveGroup/GroupItem, DeploymentGroup/
+Deployment/SpawnPoint, SpecialEvents/Event/SpawnPoint) and, as the original's constructor does after the PreSpawns,
+draws +0x90 = NextFp(100) (the Sin factors' phase) and generates the first wave. From then on `Update` makes the next
+wave when the current one has ended (`end < time`, strict), before moving due entries. Read from the machine code
+(`build/decompiled/game.c` 249101-252245, constants through `tools/oracle/emu.py` at Ghidra address - 0x10000):
+
+- **Wave n** = index + 1. **Boss** when n % 5 == 0 (n > 1), else **miniboss** when n % 3 == 0 (n > 1):
+  `SelectRandomWave("boss"/"miniboss", n)` takes the groups of that Type with StartWave <= n <= EndWave (-1 open),
+  one at `Next(count)`; none (or a normal wave): group 0 (`default`), no draw.
+- **CalculateWavePoints(n)**, float32: Constant + A; Linear + n A; Sin + sin(phase + n B) A; Squared + n^2 A;
+  MinLinear sets a floor n A. Points = int(points x PointMultiplier).
+- **Wave record**: start = the last wave's end (10.0 for the first), end = start + WaveTime.
+- **Units**: the group's items with a creep definition, cost = CreepDefinition+0x54 (int) <= points, n within the
+  item's StartWave/EndWave, MaxPlayerUpgradeLevel < 0 or >= the used stars (SpawnSystem+4 =
+  `SessionSystem::GetUsedStarsCount`; the port's `used_stars`, 0 as in the oracle). Total = the sum of the weights.
+- **Default deployment**: `Next(count)` among the first DeploymentGroup's deployments, drawn even with no units.
+- **Up to 1000 picks**: r = NextFp(total); subtract weights from the first until <= 0 (the last one if never).
+  Too expensive, or MaxPerWave (>= 1) reached: the unit is removed (its weight leaves the total). Else points -= cost;
+  the deployment is the default, or `Next` among the unit's DeploymentGroup's; its spawn point at `Next(count)`;
+  time = max(MinTimeStart, the point's TimeStart) + wave start + the point's running offset (a per-wave map by
+  position name, += Interval after each use); the position from `Level::GetPosition` (areas draw x, y).
+- **Special events** (from wave 2): a card from the yes/no deck (DeckPositives true, DeckNegatives false, weight 1,
+  refilled without a draw); on yes, up to 100 cards from the event-name deck until one spawns. An event outside its
+  StartWave/EndWave stops that card; SpawnCount (at least 1) is cut to MaxCount minus the ones already made (MaxCount
+  > 0). Each spawn draws from the event's position deck (built on first use from its SpawnPoints through
+  GetPosition, weight 1) and is queued at time 0 (a resource unless it is a creep type), so it comes out this update.
+
+Checks: `tools/sweep.sh 240 level99` MATCH (2400 of 2400 snapshots, the first queue's 11 entries identical).
+The oracle's level 99 recording is 240 s, so waves 1-4 (one miniboss wave, n = 3) are compared; the first boss wave
+(n = 5, at 250 s) and the special events beyond wave 4 are only exercised by the bot (10 minutes, below), not compared.
