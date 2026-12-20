@@ -65,7 +65,9 @@ const ACTIONS := [
 	["unit3", "Spitter (buy, pick)", "game", [KEY_3, KEY_KP_3], "Click icon"],
 	["unit4", "Bomber (buy, pick)", "game", [KEY_4, KEY_KP_4], "Click icon"],
 	["delete_trail", "Delete trail", "game", [KEY_DELETE, null], "Click the X"],
+	["draw_trail", "Draw trail (hold)", "game", [KEY_SPACE, null], "Hold + left drag"],
 	["pause", "Pause", "game", [KEY_P, null], "Pause button"],
+	# Space is Next / OK in the menus only: in a level the draw-trail key takes it (main.gd: a level's own action wins)
 	["confirm", "Next, OK", "both", [KEY_ENTER, KEY_SPACE], "Left click"],
 	["back", "Back, cancel, pause", "both", [KEY_ESCAPE, KEY_BACKSPACE], "Right, side Back"],
 	["menu_up", "Menu: up", "menu", [KEY_UP, null], "Mouse"],

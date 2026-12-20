@@ -13,7 +13,7 @@ static func rows() -> Array:
 	var drag := "Right-drag or " if Pc.mouse_free(MOUSE_BUTTON_RIGHT, "game") else ""
 	var wheel := "Wheel or " if Pc.mouse_free(MOUSE_BUTTON_WHEEL_UP, "game") and Pc.mouse_free(MOUSE_BUTTON_WHEEL_DOWN, "game") else ""
 	return [
-		["Draw a trail", "Drag from the hill"],
+		["Draw a trail", "Drag from the hill, or %s + drag" % Pc.key_of("draw_trail")],
 		["Move the view", drag + pan],
 		["Zoom", "%s%s / %s" % [wheel, Pc.key_of("zoom_in"), Pc.key_of("zoom_out")]],
 		["Select a trail", "Click it"],
