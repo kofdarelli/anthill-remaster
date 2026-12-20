@@ -406,6 +406,8 @@ func _pc_input(e: InputEvent) -> bool:
 		Pc.pointer = p
 		if down:
 			pcg.left_move(p)
+			if pcg.holding_press():
+				return true  # the press waits for the hill's handle: its moves with it (PcGame)
 		if not _drag.is_empty():
 			var d: Vector2 = p - _drag.pos
 			_drag.moved = float(_drag.moved) + d.length()
@@ -438,7 +440,9 @@ func _pc_input(e: InputEvent) -> bool:
 				if not pcg.release_wait.is_empty():
 					pending.append(["Ended", [pcg.release_wait.pos]])
 					pcg.release_wait = {}
-				pcg.left_down(p)
+				if pcg.left_down(p):
+					down = true
+					return true  # held back for the hill's handle (PcGame.left_down)
 				return false  # the finger, as always
 			if pcg.left_up(p):
 				down = false
@@ -587,7 +591,9 @@ func _bound(k: InputEvent, p: Vector2) -> bool:
 	if sim != null and menus_now.is_empty():
 		if echo:
 			return true
-		var acts := Pc.actions_of(k, "game") + both
+		# a level's own action on the key takes it alone (Space: draw trail here, Next / OK in the menus)
+		var game := Pc.actions_of(k, "game")
+		var acts := game if not game.is_empty() else both
 		for a in acts:
 			if notch and sim != null:
 				_notch(a, k as InputEventMouseButton, p)

@@ -129,6 +129,7 @@ func pre_step() -> void:
 		_do(a)
 	actions.clear()
 	_release_if_selected()
+	_feed_handle_press()
 
 
 # ---- the key actions -----------------------------------------------------------------------------------------
@@ -214,26 +215,141 @@ func pause() -> void:
 		main.menus.open_pause()
 
 
-# ---- click to select a trail ---------------------------------------------------------------------------------
+# ---- the press the hill's handle waits for -------------------------------------------------------------------
+# The hill has no trail waiting at its handle for a moment after each trail (the pop-up's pick, then StartTrail in the
+# next PostUpdate) and while a cancelled one retracts (0.2 - 0.9 s). A finger held still on the handle then is a hold,
+# and TrailSimulator's hold part selects the nearest creep trail within 24: every trail starts at the hill, so one is
+# always there. A selected trail cancels the build trail and PostUpdate starts none while it stays selected, so no drag
+# from the handle draws until the selection is cleared; the original clears it with a tap, which on the PC was a click
+# that the click-to-select below turned back into a hold on the same trails (the player stuck at level 0's "clean up").
+# So a left press on the handle while no trail waits there is held back (no touch yet) until the hill's trail is
+# there, a selected trail deselected first as a tap does; then the press goes in as it was. Holding the "draw trail"
+# key (Space) a press anywhere in the field goes in at the handle itself, the drag's points after it, as a finger put
+# on the handle and moved to the pointer: the trail follows the pointer.
 
-func left_down(p: Vector2) -> void:
-	press = {"frame": main.frame, "pos": p, "moved": 0.0}
+const HANDLE_WAIT := 90  # updates a press waits for the hill's trail before it goes in as it was
+var handle_press := {}  # {pos, last, space, frame, started}
+
+
+## The hill's handle on the screen: the build trail's end, else the hill (where the next one starts).
+func handle_screen() -> Vector2:
+	var ts := _sim().trail_sim
+	var w: Vector2 = ts.end_point() if ts.build_trail != 0 and not ts.build_retracting else Vector2(_sim().hive.pos)
+	return _world().camera.to_screen(w)
+
+
+## A trail waits at the handle for a finger.
+func trail_ready() -> bool:
+	var ts := _sim().trail_sim
+	return ts.build_trail != 0 and ts.bt_state == 1 and not ts.build_retracting and ts.selected_trail == 0 and not ts.hold_pending
+
+
+## A trail is there or will be (PostUpdate starts one): the hill alive, new trails allowed, the input reaching them.
+func trail_coming() -> bool:
+	var sim := _sim()
+	if sim.hive.is_empty() or not sim.hive.get("alive", true) or not main.world.ui_on:
+		return false
+	return _sim_input_ok() and not sim.trail_sim.should_disable_main_trail()
+
+
+## On a HUD button or the tutorial's message band: the press stays theirs.
+func _on_hud(p: Vector2) -> bool:
+	var w := _world()
+	var vp: Vector2 = main.get_viewport().get_visible_rect().size if main.is_inside_tree() else Wide.BASE
+	if Wide.on and Wide.margin(vp) != Vector2.ZERO and Wide._button_shift(p, w, vp) != null:
+		return true
+	if not _tut().has_flag("HideToolbar"):
+		for b in w.toolbar:
+			if UiButtons.poly_hit(Vector2.ZERO, 1.0, b.points, p):
+				return true
+	return _tut().menu_idle() and GameWorld._in_rect(_tut().label_area(), p)
+
+
+## The left press: true when it is held back for the handle (handle_press).
+func left_down(p: Vector2) -> bool:
 	release_wait = {}
+	handle_press = {}
+	var near := false
+	if _sim() != null and not menu_open() and trail_coming():
+		near = p.distance_to(handle_screen()) < 48.0 * HANDLE_REACH
+	press = {"frame": main.frame, "pos": p, "moved": 0.0, "near": near}
+	if _sim() == null or menu_open() or not trail_coming() or _on_hud(p):
+		return false
+	var space := Pc.held("draw_trail")
+	if not space and (not near or trail_ready()):
+		return false  # the press goes in as it is (on the waiting handle it starts the drawing itself)
+	handle_press = {"pos": p, "last": p, "space": space, "frame": main.frame, "started": false}
+	return true
 
+
+## A press held back for the handle, not in yet: the pointer's moves wait with it.
+func holding_press() -> bool:
+	return not handle_press.is_empty() and not handle_press.started
+
+
+## Before the frame's touches: the held-back press goes in once the hill's trail waits (see above).
+func _feed_handle_press() -> void:
+	if not handle_press.is_empty() and handle_press.get("move_next", false):
+		# the update after the press: the pointer's place (one point per update reaches the simulation: the press and
+		# a move in the same update would leave only the move, away from the handle)
+		handle_press.move_next = false
+		main.pending.append(["Moved", [handle_press.last], true])
+		return
+	if not holding_press():
+		return
+	var ts := _sim().trail_sim
+	if ts.selected_trail != 0 and _sim_input_ok():
+		# what a tap does to a selected trail (TrailSimulator::Input): deselected; PostUpdate starts the hill's trail
+		ts.clear_selected_trail()
+		ts.release_trail()
+	var hp := handle_press
+	var at: Vector2
+	if trail_ready():
+		at = handle_screen() if hp.space else hp.pos
+	elif main.frame - int(hp.frame) > HANDLE_WAIT or not trail_coming():
+		hp.started = true
+		if hp.space:
+			return  # nothing to draw from: the press is dropped
+		at = hp.pos  # the press as it was
+	else:
+		return
+	hp.started = true
+	# straight to the world's input (a key's tap is marked so: no widescreen HUD move, the press is in the field)
+	Wide._touch_shift = {}
+	main.pending.append(["Began", [at], true])
+	hp.move_next = hp.last != at
+
+
+# ---- click to select a trail ---------------------------------------------------------------------------------
 
 func left_move(p: Vector2) -> void:
 	if press.has("pos"):
 		press.moved = maxf(press.moved, p.distance_to(press.pos))
+	if not handle_press.is_empty():
+		handle_press.last = p
 
 
-## The left button's release: true when it is put off (the click becomes a hold on a trail).
+## The left button's release: true when it is put off (the click becomes a hold on a trail) or dropped (a press held
+## back for the handle that never went in: a click on the handle with a trail selected deselects it, as a tap does).
 func left_up(p: Vector2) -> bool:
 	var pr := press
 	press = {}
+	var hp := handle_press
+	handle_press = {}
 	if _sim() == null or pr.is_empty() or menu_open():
 		return false
+	if not hp.is_empty():
+		if hp.started:
+			return false
+		var ts := _sim().trail_sim
+		if ts.selected_trail != 0 and _sim_input_ok():
+			ts.clear_selected_trail()
+			ts.release_trail()
+		return true
 	if main.frame - int(pr.frame) >= 12 or float(pr.moved) > 5.0:
 		return false  # a hold or a drag already
+	if pr.get("near", false):
+		return false  # a click on the hill's handle is not one on the trails that start there
 	if not _on_trail(pr.pos) or _on_button():
 		return false
 	release_wait = {"pos": p, "frame": main.frame}
