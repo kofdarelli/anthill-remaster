@@ -1057,12 +1057,14 @@ it (`tools/oracle/trace_events.py`, `ANTHILL_TRACE`, `tools/compare_events.py`):
 - **Bodies dropped after the resource pass** (by a projectile's kill) have already been counted once in that update's
   drawing order (level 14).
 
-Result (2026-12-20, `build/logs/sweep_all_2.txt`): levels 1-16, 18-27 and 30-36 MATCH for 240 s (level 11's recording
-is 180 s). Level 17: the first difference over the 0.001 tolerance is firebeetle 147's x at frame 8316 (oracle 988.364,
-port 988.3629); the machine events and random draws are equal (traced 8290-8320), and exact float32 comparison of every
-creep (`trace_creep.py` state, a per-frame oracle dump) shows single-bit differences already before frame 8150
-(firebeetles 31 and 146 standing in a crowd that pushes each other, and a rotation of creep 240 at 8185): a rounding
-step somewhere in movement or push, not found yet. Level 99 differs from frame 0: Infinity mode's waves are not ported.
+Result (2026-12-20, `build/logs/sweep_all_3.txt`): all 34 campaign levels (1-27, 30-36) MATCH for 240 s (level 11's
+recording is 180 s). Level 99 differs from frame 0: Infinity mode's waves are not ported.
+
+- **Defaults are float32 too.** A definition value missing from the XML takes the constructor's default, a float32:
+  MoveRotationSpeed 0.4 is 0.4000000059604645. The port's `GameData.num` returned the double 0.4, and in level 17 a
+  turning firebeetle's target point landed exactly on a float32 rounding midpoint at frame 4193, rounding the other way;
+  the one-bit error grew to 0.0011 by frame 8316. Found by dumping every creep's exact floats from the oracle per frame
+  and recomputing the step in numpy float32.
 
 Raw definition bytes: `tools/oracle/export_creep_defs.py` now also writes each CreepDefinition's first 0x110 bytes
 (`raw`) into `data/creep_defs.json`; `CreepSim.def_u8 / def_i32 / def_f32` read the fields the port has no XML name for.

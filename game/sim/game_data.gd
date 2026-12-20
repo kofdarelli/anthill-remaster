@@ -79,8 +79,8 @@ static func _table(rel: String) -> Dictionary:
 
 static func num(d: Dictionary, key: String, default: float = 0.0) -> float:
 	if not d.has(key):
-		return default
+		return F32.r(default)  # a default too is a float32 in the original (0.4 for MoveRotationSpeed: level 17)
 	var v: Variant = d[key]
 	if v is String:
-		return F32.r(float(v)) if v != "" else default
+		return F32.r(float(v)) if v != "" else F32.r(default)
 	return F32.r(float(v))  # a number Upgrades.apply wrote
