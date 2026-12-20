@@ -37,6 +37,12 @@ var _drag := {}  # the right / middle button held: {"button", "pos" (screen unit
 var _ticks := 0  # updates so far (a key's tap counts its release in them)
 var fingers := {}  # the touch screen's fingers down: index -> screen point
 var _tap_end: Array = []  # a key's tap on a menu button: [physics frame of its release, point]
+## Smooth motion (Painter, Smoother): the window paints a blend of the last two draw lists on every frame, on a PC
+## monitor faster than the 60 updates a second and on a phone alike. -1: by the settings (the window of the real game
+## only: never under a test script, a replay or a screenshot run), 0 / 1: forced off / on (tests/smooth_bench.gd).
+var smooth_mode := -1
+var tick_us := 0
+var _list_source: Array = []  # what made the last draw list: a new source (a level, another menu) is not blended
 
 
 func _init() -> void:
@@ -75,6 +81,9 @@ func _ready() -> void:
 	save = SaveData.load_from("user://progress.json")
 	add_child(painter)
 	Engine.physics_ticks_per_second = 60
+	# a frame that is late catches up with at most 6 updates (as 9 Heroes' STEP * 6): a slow machine plays slower
+	# instead of spending ever longer in catch-up updates (the spiral)
+	Engine.max_physics_steps_per_frame = 6
 	if pcg != null:
 		painter.keys = false  # F2 / F3 are bindings here
 	if args.is_empty() or args[0] == "boot":
@@ -104,6 +113,7 @@ func _load_level(name: String) -> void:
 	world = run.world
 	level = run.level
 	vis = run.vis
+	vis.keys_on = painter.smooth
 	menus = run.menus
 	frame = 0
 	if pcg != null:
@@ -234,6 +244,13 @@ func _zoom_at(p: Vector2, ratio: float) -> void:
 
 
 func _physics_process(_dt: float) -> void:
+	var t0 := Time.get_ticks_usec()
+	_update()
+	tick_us = Time.get_ticks_usec() - t0
+
+
+## One update (simulation, input, draw list), 60 times a second. tick_us: what the last one took (tools/pc/perf_probe.gd).
+func _update() -> void:
 	_ticks += 1
 	if sim == null:
 		_menus_process()
@@ -268,8 +285,7 @@ func _physics_process(_dt: float) -> void:
 		return
 	if menus != null and sim.won and vis.won != null and not vis.won.on_restart.is_valid():
 		vis.won.on_restart = func() -> void: _fade_then(_restart)
-	painter.list = list
-	painter.queue_redraw()
+	_push(list, [run])
 	if shots.has(frame - 1):
 		_save_shot(frame - 1)
 	frame += 1
@@ -296,8 +312,43 @@ func _menus_process() -> void:
 	pending.clear()
 	var list := flow.step()
 	if sim == null:
-		painter.list = list
-		painter.queue_redraw()
+		var cur: MenuScreen = flow.current
+		_push(list, [flow, flow.state, cur, cur.overlay if cur != null else null, flow.next_menu])
+
+
+## A draw list for the painter. `source` names what made it (the level's run, the menus' screen): a list from another
+## source than the last one is painted as it is, not blended with it.
+func _push(list: Dictionary, source: Array) -> void:
+	var snap := source.size() != _list_source.size()
+	if not snap:
+		for i in source.size():
+			if not is_same(source[i], _list_source[i]):
+				snap = true
+				break
+	_list_source = source
+	painter.push(list, snap)
+
+
+## Whether the window paints blended frames now (see smooth_mode).
+func _smooth_wanted() -> bool:
+	if smooth_mode >= 0:
+		return smooth_mode == 1
+	if not shots.is_empty() or not replay.is_empty() or DisplayServer.get_name() == "headless":
+		return false
+	if get_tree().current_scene != self:
+		return false  # a script that holds the game itself (tools/*/shots.gd, tests/chain.gd) wants plain frames
+	if Pc.on:
+		return bool(Pc.get_s("smooth"))
+	return Pc.phone
+
+
+## Every rendered frame: the painter blends the last two draw lists by how far the next update is.
+func _process(_dt: float) -> void:
+	var on := _smooth_wanted()
+	if on != painter.smooth:
+		painter.smooth = on
+		if vis != null:
+			vis.keys_on = on
 
 
 # ---- PC play -------------------------------------------------------------------------------------------------
