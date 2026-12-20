@@ -41,6 +41,9 @@ var paused_by_transition := true  # AbstractMenu::Update returns while the Syste
 var focus := ""
 ## PC play: the screen's own keyboard handling (OptionsScreen); (action) -> true when it used the key.
 var on_key: Callable
+## PC play: the menus the keys work on while this screen is current, when more than the screen itself (the campaign
+## menu: its control menu with Back and Upgrades, and the open territory's map instead of its minimaps).
+var key_menus: Callable
 ## PC play: the button Esc / Backspace tap when the screen has no Back of its own (the controls guide's Got it, the
 ## Reset box's No); "" for the usual back buttons (MenuNav.BACK).
 var back_item := ""

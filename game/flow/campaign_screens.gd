@@ -54,6 +54,9 @@ func _init(f: GameFlow) -> void:
 	control.wide_pin = "corners"  # widescreen: Back and Upgrades in the window's bottom corners, as the level's HUD
 	screen.on_update = _update
 	screen.on_input = input
+	# the keys (Esc, the arrows, Enter) reach the control menu's Back and Upgrades and the open map's levels, not the
+	# minimaps under the map
+	screen.key_menus = func() -> Array: return [sub if sub != null else screen, control]
 	screen.post_draw = _draw_rest
 	screen.start_intro()
 	control.start_intro()

@@ -7,9 +7,11 @@
 ## page's window mode, size, VSync, frame-rate cap, monitor, HD art and widescreen, and the controls: edge scrolling,
 ## key hints, whether the controls guide was shown, and the key bindings.
 ##
-## Bindings: every action has up to two keys (a physical key and its modifiers); the mouse alternative is shown next
-## to them and is fixed. Actions belong to a group (game: in a level, menu: in menus, both): two actions of
-## overlapping groups cannot share a key, so binding a key that another such action holds swaps them.
+## Bindings: every action has up to two keys (a physical key and its modifiers) or mouse buttons (any but the left one,
+## which is the finger: Right, Middle, Wheel up / down / left / right, side Back and Forward, with modifiers); the
+## mouse's hard-coded uses are shown next to them. Actions belong to a group (game: in a level, menu: in menus, both):
+## two actions of overlapping groups cannot share a key or button, so binding one that another such action holds
+## swaps them. A bound button wins over the hard-coded uses of that button (right-drag, wheel zoom, side Back, ...).
 class_name Pc
 extends RefCounted
 
@@ -23,9 +25,13 @@ static var on := _default()
 static var phone := _is_phone()
 static var persist := true  # false in tests: nothing written
 static var s := {}  # the settings (defaults merged with the file)
-static var keys := {}  # action -> [binding or null, binding or null]; a binding: {"k": physical keycode, "alt", "ctrl", "shift"}
+## action -> [binding or null, binding or null]; a binding: {"k": physical keycode, "alt", "ctrl", "shift"}, or for a
+## mouse button {"k": 0, "m": the button index, "alt", "ctrl", "shift"} (files from before the mouse had no "m")
+static var keys := {}
 static var _loaded := false
 static var fake_held := {}  # tests: actions held as if their key were down (the test has no real keyboard)
+static var fake_screen := []  # tests: [the monitor's size, its usable size] (a headless DisplayServer has no monitor)
+static var fake_buttons := {}  # tests: mouse buttons held (a headless Input does not follow the mouse's buttons)
 ## The mouse pointer in screen units (main.gd, PC play): the round buttons' hover look (RoundButton); far away when
 ## the pointer is not over the window.
 static var pointer := Vector2(-1e9, -1e9)
@@ -75,8 +81,11 @@ const ACTIONS := [
 
 const DEFAULTS := {
 	"music": 0.5, "sound": 0.8,  # the original's defaults (oracle: the options menu's knobs on a new install)
-	"window_mode": 0,  # 0 windowed, 1 borderless (Godot's fullscreen: a borderless window over the screen), 2 fullscreen (exclusive)
-	"window_size": [1440, 960],
+	# 0 windowed, 1 borderless (Godot's fullscreen: a borderless window over the screen, at the monitor's own resolution),
+	# 2 fullscreen (exclusive). A first run is Borderless on the monitor it opens on.
+	"window_mode": 1,
+	"window_size": [0, 0],  # windowed: [0, 0] = the largest size that fits the screen (until a size is chosen)
+	"fs_size": [0, 0],  # exclusive fullscreen's resolution: [0, 0] = the monitor's own
 	"vsync": true,
 	"fps_cap": 0,  # 0 = unlimited
 	"monitor": -1,  # -1 = where the system puts the window
@@ -89,6 +98,13 @@ const DEFAULTS := {
 const FPS_CAPS := [30, 60, 120, 144, 240, 0]
 const SIZES := [[960, 640], [1280, 720], [1280, 800], [1440, 960], [1600, 900], [1920, 1080], [1920, 1200],
 	[2560, 1080], [2560, 1440], [3440, 1440], [3840, 2160]]
+
+
+## The mouse buttons that can be bound (never the left one: it is the finger) and how they are named.
+const MOUSE_NAMES := {MOUSE_BUTTON_RIGHT: "Mouse Right", MOUSE_BUTTON_MIDDLE: "Mouse Middle", MOUSE_BUTTON_WHEEL_UP: "Wheel Up",
+	MOUSE_BUTTON_WHEEL_DOWN: "Wheel Down", MOUSE_BUTTON_WHEEL_LEFT: "Wheel Left", MOUSE_BUTTON_WHEEL_RIGHT: "Wheel Right",
+	MOUSE_BUTTON_XBUTTON1: "Mouse Back", MOUSE_BUTTON_XBUTTON2: "Mouse Forward"}
+const WHEELS := [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN, MOUSE_BUTTON_WHEEL_LEFT, MOUSE_BUTTON_WHEEL_RIGHT]
 
 
 static func load_settings(path := PATH) -> void:
@@ -123,20 +139,25 @@ static func ensure() -> void:
 		load_settings()
 
 
-static func save() -> void:
-	if not persist:
-		return
+## The settings file's text.
+static func to_json() -> String:
 	var d := s.duplicate(true)
 	var kb := {}
 	for a in keys:
 		kb[a] = keys[a]
 	d["keys"] = kb
 	d["version"] = VERSION
+	return JSON.stringify(d, "  ")
+
+
+static func save() -> void:
+	if not persist:
+		return
 	var f := FileAccess.open(PATH, FileAccess.WRITE)
 	if f == null:
 		push_error("cannot write " + PATH)
 		return
-	f.store_string(JSON.stringify(d, "  "))
+	f.store_string(to_json())
 	f.close()
 
 
@@ -166,6 +187,10 @@ static func _bind(k: Variant) -> Variant:
 
 
 static func _bind_from(v: Variant) -> Variant:
+	if v is Dictionary and v.has("m"):  # a mouse button (the left one is never a binding)
+		if not (v.m is int or v.m is float) or not MOUSE_NAMES.has(int(v.m)):
+			return null
+		return {"k": 0, "m": int(v.m), "alt": bool(v.get("alt", false)), "ctrl": bool(v.get("ctrl", false)), "shift": bool(v.get("shift", false))}
 	if v is Dictionary and v.has("k"):
 		return {"k": int(v.k), "alt": bool(v.get("alt", false)), "ctrl": bool(v.get("ctrl", false)), "shift": bool(v.get("shift", false))}
 	return null
@@ -186,7 +211,8 @@ static func action_info(id: String) -> Array:
 
 
 static func _same(a: Variant, b: Variant) -> bool:
-	return a != null and b != null and a.k == b.k and a.alt == b.alt and a.ctrl == b.ctrl and a.shift == b.shift
+	return a != null and b != null and a.k == b.k and int(a.get("m", 0)) == int(b.get("m", 0)) \
+		and a.alt == b.alt and a.ctrl == b.ctrl and a.shift == b.shift
 
 
 static func _overlap(g1: String, g2: String) -> bool:
@@ -201,12 +227,32 @@ static func bind_of(e: InputEventKey) -> Variant:
 	return {"k": k, "alt": e.alt_pressed, "ctrl": e.ctrl_or_meta_pressed if OS.get_name() == "macOS" else e.ctrl_pressed, "shift": e.shift_pressed}
 
 
-## The actions a key event stands for, in the given groups ("game" or "menu"; "both" always counts). A binding with a
-## modifier needs it; one without takes the key only when Alt and Ctrl are up (Shift is allowed, for Shift+wheel's
-## keyboard friends).
-static func actions_of(e: InputEventKey, group: String) -> Array:
+## The binding a mouse button's press makes, or null for the left button (the finger) and buttons that cannot be bound.
+static func bind_of_mouse(e: InputEventMouseButton) -> Variant:
+	if not MOUSE_NAMES.has(int(e.button_index)):
+		return null
+	return {"k": 0, "m": int(e.button_index), "alt": e.alt_pressed, "ctrl": e.ctrl_or_meta_pressed if OS.get_name() == "macOS" else e.ctrl_pressed, "shift": e.shift_pressed}
+
+
+## The binding a key press or a mouse button's press makes.
+static func bind_of_event(e: InputEvent) -> Variant:
+	if e is InputEventKey:
+		return bind_of(e as InputEventKey)
+	if e is InputEventMouseButton:
+		return bind_of_mouse(e as InputEventMouseButton)
+	return null
+
+
+static func is_mouse(b: Variant) -> bool:
+	return b != null and int(b.get("m", 0)) != 0
+
+
+## The actions a key or a mouse button's press stands for, in the given groups ("game" or "menu"; "both" always
+## counts). A binding with a modifier needs it; one without takes the key only when Alt and Ctrl are up (Shift is
+## allowed, for Shift+wheel's keyboard friends).
+static func actions_of(e: InputEvent, group: String) -> Array:
 	ensure()
-	var b: Variant = bind_of(e)
+	var b: Variant = bind_of_event(e)
 	if b == null:
 		return []
 	var out := []
@@ -214,7 +260,7 @@ static func actions_of(e: InputEventKey, group: String) -> Array:
 		if not (a[2] == group or a[2] == "both"):
 			continue
 		for kb in keys[a[0]]:
-			if kb == null or kb.k != b.k:
+			if kb == null or kb.k != b.k or int(kb.get("m", 0)) != int(b.get("m", 0)):
 				continue
 			if kb.alt != b.alt or kb.ctrl != b.ctrl:
 				continue
@@ -225,7 +271,49 @@ static func actions_of(e: InputEventKey, group: String) -> Array:
 	return out
 
 
-## Whether an action's key is held now (for the camera keys and repeated buying).
+## Whether any binding (in a group that overlaps `group`) uses this mouse button, whatever its modifiers.
+static func mouse_used(button: int, group := "both") -> bool:
+	ensure()
+	for a in ACTIONS:
+		if not _overlap(a[2], group):
+			continue
+		for kb in keys[a[0]]:
+			if kb != null and int(kb.get("m", 0)) == button:
+				return true
+	return false
+
+
+## The hard-coded mouse uses each action shows on the Keys page: [text, buttons]. A use is only shown while no binding
+## has taken its button (a bound button wins over it).
+const MOUSE_USES := {
+	"cam_up": [["Right-drag", [MOUSE_BUTTON_RIGHT]]], "cam_down": [["Right-drag", [MOUSE_BUTTON_RIGHT]]],
+	"cam_left": [["Shift+wheel", [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]]],
+	"cam_right": [["Shift+wheel", [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]]],
+	"zoom_in": [["Wheel up", [MOUSE_BUTTON_WHEEL_UP]]], "zoom_out": [["Wheel down", [MOUSE_BUTTON_WHEEL_DOWN]]],
+	"back": [["Right", [MOUSE_BUTTON_RIGHT]], ["side Back", [MOUSE_BUTTON_XBUTTON1]]],
+	"page_up": [["Wheel up", [MOUSE_BUTTON_WHEEL_UP]]], "page_down": [["Wheel down", [MOUSE_BUTTON_WHEEL_DOWN]]],
+}
+
+
+## The Keys page's Mouse column for an action: its hard-coded mouse uses that are still free, or its fixed text.
+static func mouse_alt(id: String) -> String:
+	var info := action_info(id)
+	if not MOUSE_USES.has(id):
+		return info[4]
+	var out := []
+	for u in MOUSE_USES[id]:
+		if not u[1].any(func(b: int) -> bool: return mouse_used(b, info[2])):
+			out.append(u[0])
+	return ", ".join(out) if not out.is_empty() else "-"
+
+
+## Whether a mouse button still has its hard-coded use in a group ("game": right-drag, the wheel's zoom; "menu").
+static func mouse_free(button: int, group: String) -> bool:
+	return not mouse_used(button, group)
+
+
+## Whether an action's key or button is held now (for the camera keys and repeated buying). A wheel notch has no
+## "held": it acts once per notch (main.gd).
 static func held(id: String) -> bool:
 	ensure()
 	if fake_held.has(id):
@@ -233,12 +321,17 @@ static func held(id: String) -> bool:
 	for kb in keys.get(id, []):
 		if kb == null:
 			continue
-		if Input.is_physical_key_pressed(kb.k) or Input.is_key_pressed(kb.k):
-			if kb.alt and not Input.is_key_pressed(KEY_ALT):
+		var m := int(kb.get("m", 0))
+		if m != 0:
+			if m in WHEELS or not (fake_buttons.has(m) or Input.is_mouse_button_pressed(m)):
 				continue
-			if not kb.alt and (Input.is_key_pressed(KEY_ALT) or Input.is_key_pressed(KEY_CTRL)):
-				continue
-			return true
+		elif not (Input.is_physical_key_pressed(kb.k) or Input.is_key_pressed(kb.k)):
+			continue
+		if kb.alt != Input.is_key_pressed(KEY_ALT) or kb.ctrl != Input.is_key_pressed(KEY_CTRL):
+			continue
+		if kb.shift and not Input.is_key_pressed(KEY_SHIFT):
+			continue
+		return true
 	return false
 
 
@@ -272,6 +365,8 @@ static func reset_keys() -> void:
 static func key_name(b: Variant) -> String:
 	if b == null:
 		return ""
+	if is_mouse(b):
+		return _mods_name(b) + str(MOUSE_NAMES.get(int(b.m), "Mouse"))
 	var k := int(b.k)
 	# the key as this keyboard's layout labels it (headless: the physical key's own name)
 	var shown := DisplayServer.keyboard_get_keycode_from_physical(k) if k < KEY_SPECIAL and DisplayServer.get_name() != "headless" else k
@@ -280,6 +375,10 @@ static func key_name(b: Variant) -> String:
 		"Kp Subtract": "Num -", "Equal": "=", "Minus": "-", "Escape": "Esc", "Pageup": "PgUp", "Pagedown": "PgDn",
 		"Backspace": "Backspace", "Kp Enter": "Num Enter", "Delete": "Del", "Space": "Space"}
 	n = nice.get(n, n)
+	return _mods_name(b) + n
+
+
+static func _mods_name(b: Variant) -> String:
 	var pre := ""
 	if b.ctrl:
 		pre += "Ctrl+"
@@ -287,7 +386,7 @@ static func key_name(b: Variant) -> String:
 		pre += "Alt+"
 	if b.shift:
 		pre += "Shift+"
-	return pre + n
+	return pre
 
 
 ## The first key of an action, or "" (for the key hints and the tutorial's texts).
@@ -329,12 +428,16 @@ static func apply_window(w: Window) -> void:
 		2:
 			w.borderless = false
 			w.mode = Window.MODE_EXCLUSIVE_FULLSCREEN
+			var fs := fullscreen_size(w)
+			if Vector2i(fs[0], fs[1]) != w.size:
+				w.size = Vector2i(fs[0], fs[1])
 		_:
 			if w.mode != Window.MODE_WINDOWED:
 				w.mode = Window.MODE_WINDOWED
 			w.borderless = false
-			var sz := Vector2i(int(s.window_size[0]), int(s.window_size[1]))
-			var usable := DisplayServer.screen_get_usable_rect(w.current_screen)
+			var ws := window_size(w)
+			var sz := Vector2i(ws[0], ws[1])
+			var usable := DisplayServer.screen_get_usable_rect(screen_of(w))
 			sz = Vector2i(mini(sz.x, usable.size.x), mini(sz.y, usable.size.y))
 			if w.size != sz:
 				w.size = sz
@@ -343,20 +446,82 @@ static func apply_window(w: Window) -> void:
 	Engine.max_fps = int(s.fps_cap)
 
 
-## The window sizes the Picture page offers on this screen (those that fit), and the current one if it is not in it.
+## The monitor the window is on (the one chosen on the Picture page, else where the system put the window).
+static func screen_of(w: Window) -> int:
+	var m := int(s.get("monitor", -1))
+	if m >= 0 and m < DisplayServer.get_screen_count():
+		return m
+	return w.current_screen if w != null else DisplayServer.get_primary_screen()
+
+
+## The monitor's own resolution in real pixels (DisplayServer reports them whatever Windows' display scaling says: a
+## 2560 x 1440 monitor scaled to 125% still gives 2560 x 1440 here).
+static func native_size(w: Window) -> Array:
+	if not fake_screen.is_empty():
+		return fake_screen[0]
+	var sz := DisplayServer.screen_get_size(screen_of(w))
+	return [sz.x, sz.y]
+
+
+## The part of the monitor a window can use (without the taskbar), in pixels.
+static func usable_size(w: Window) -> Vector2i:
+	if not fake_screen.is_empty():
+		return Vector2i(fake_screen[1][0], fake_screen[1][1])
+	return DisplayServer.screen_get_usable_rect(screen_of(w)).size
+
+
+## The window sizes the Picture page offers when windowed: the standard sizes that fit the screen's usable area, the
+## monitor's own size (always: a window of it is made as large as the area allows), and the current one if it is not
+## among them.
 static func sizes_for(w: Window) -> Array:
-	var usable := DisplayServer.screen_get_usable_rect(w.current_screen if w != null else 0).size
+	var usable := usable_size(w)
 	var out := []
 	for sz in SIZES:
 		if sz[0] <= usable.x and sz[1] <= usable.y:
 			out.append(sz)
 	if out.is_empty():
 		out.append([960, 640])
-	var cur := [int(s.window_size[0]), int(s.window_size[1])]
-	if not cur in out:
-		out.append(cur)
-		out.sort_custom(func(a, b): return a[0] * a[1] < b[0] * b[1])
+	for extra in [native_size(w), window_size(w)]:
+		if not extra in out:
+			out.append(extra)
+	out.sort_custom(func(a, b): return a[0] * a[1] < b[0] * b[1])
 	return out
+
+
+## The windowed size: the chosen one, or (none chosen yet) the largest standard size that fits the usable area.
+static func window_size(w: Window) -> Array:
+	ensure()
+	var cur: Array = s.window_size
+	if int(cur[0]) > 0 and int(cur[1]) > 0:
+		return [int(cur[0]), int(cur[1])]
+	var usable := usable_size(w)
+	var best := [960, 640]
+	for sz in SIZES:
+		if sz[0] <= usable.x and sz[1] <= usable.y and sz[0] * sz[1] > best[0] * best[1]:
+			best = sz
+	if native_size(w)[0] <= usable.x and native_size(w)[1] <= usable.y:
+		best = native_size(w)
+	return best
+
+
+## Exclusive fullscreen's resolutions: the monitor's own, and the standard sizes that are not larger (Godot cannot list
+## a monitor's display modes on every system).
+static func fullscreen_sizes(w: Window) -> Array:
+	var nat := native_size(w)
+	var out := [nat]
+	for sz in SIZES:
+		if sz[0] <= nat[0] and sz[1] <= nat[1] and sz != nat:
+			out.append(sz)
+	out.sort_custom(func(a, b): return a[0] * a[1] < b[0] * b[1])
+	return out
+
+
+## Exclusive fullscreen's resolution now: the chosen one if this monitor can have it, else its own.
+static func fullscreen_size(w: Window) -> Array:
+	ensure()
+	var cur: Array = s.fs_size
+	var cur2 := [int(cur[0]), int(cur[1])]
+	return cur2 if cur2 in fullscreen_sizes(w) else native_size(w)
 
 
 ## Music and sound volumes on their audio buses (made when missing; no sound is ported yet, the values are kept).
@@ -386,8 +551,12 @@ static func text(key: String, original: String) -> String:
 		"tutorial_level0_step1":
 			return "First, let's cover some basics. Here is our precious hill!\n\nClick the arrow to the right (or press %s) to continue." % key_of("confirm")
 		"tutorial_level0_step2.1":
+			if not mouse_free(MOUSE_BUTTON_RIGHT, "game"):
+				return "Take a look around!\n\nScroll with %s." % pan
 			return "Take a look around!\n\nScroll by dragging with the right mouse button, or with %s." % pan
 		"tutorial_level0_step2.2":
+			if not (mouse_free(MOUSE_BUTTON_WHEEL_UP, "game") and mouse_free(MOUSE_BUTTON_WHEEL_DOWN, "game")):
+				return "It's a big world out there, so try zooming to get a better view!\n\nZoom with %s." % zoom
 			return "It's a big world out there, so try zooming to get a better view!\n\nZoom with the mouse wheel, or with %s." % zoom
 		"tutorial_level0_step4":
 			return "Let's get some food.\n\nClick and hold the white handle at the top of the hill, then drag it to the highlighted dead insect."
