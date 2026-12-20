@@ -408,9 +408,9 @@ func _picture_page_checks(o: OptionsScreen) -> void:
 	Pc.s.window_size = [0, 0]
 	var rows: Array = o._picture_rows()
 	var r: Dictionary = rows[1]
-	check("Windowed: the row is 'Window size', editable, with the monitor's own size", r.label == "Window size" and r.enabled
+	check("Windowed: the row is 'Window size', editable, with the monitor's own size (a window of it is made as large as fits)", r.label == "Window size" and r.enabled
 		and "2560 x 1440" in r.values and "1920 x 1080" in r.values and not "3840 x 2160" in r.values)
-	check("Windowed, first time: the largest that fits the usable area (%s)" % r.values[r.index], Pc.window_size(w) == [2560, 1440] or r.values[r.index] == "2560 x 1440")
+	check("Windowed, first time: the largest that fits the usable area (%s)" % r.values[r.index], Pc.window_size(w) == [2560, 1080] and r.values[r.index] == "2560 x 1080")
 	r.set.call(r.values.find("1920 x 1080"))
 	check("Windowed: a size chosen is kept (%s)" % [Pc.get_s("window_size")], Pc.window_size(w) == [1920, 1080] and o._picture_rows()[1].values[o._picture_rows()[1].index] == "1920 x 1080")
 	# borderless: the monitor's resolution, not editable
