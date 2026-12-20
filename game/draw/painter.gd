@@ -180,7 +180,7 @@ func _paint() -> void:
 			"quad":
 				var v: Array = o[8]
 				var model: Transform2D = xf(o[7]) if bi == null else Smoother.blend_xf(bi, f)
-				if probe_key >= 0 and sm != null and int(sm.cur.get("keys", {}).get(oi, -2)) == probe_key:
+				if probe_key >= 0 and int(list.get("keys", {}).get(oi, -2)) == probe_key:
 					probe_pos = model.origin
 				if kind != 0 and not camv.is_empty():
 					v = camv[kind]

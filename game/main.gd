@@ -41,6 +41,7 @@ var _tap_end: Array = []  # a key's tap on a menu button: [physics frame of its 
 ## monitor faster than the 60 updates a second and on a phone alike. -1: by the settings (the window of the real game
 ## only: never under a test script, a replay or a screenshot run), 0 / 1: forced off / on (tests/smooth_bench.gd).
 var smooth_mode := -1
+var keep_keys := false  # tests/smooth_bench.gd: the lists carry keys and the camera even when painting plain frames
 var tick_us := 0
 var _list_source: Array = []  # what made the last draw list: a new source (a level, another menu) is not blended
 
@@ -113,7 +114,7 @@ func _load_level(name: String) -> void:
 	world = run.world
 	level = run.level
 	vis = run.vis
-	vis.keys_on = painter.smooth
+	vis.keys_on = painter.smooth or keep_keys
 	menus = run.menus
 	frame = 0
 	if pcg != null:
@@ -348,7 +349,7 @@ func _process(_dt: float) -> void:
 	if on != painter.smooth:
 		painter.smooth = on
 		if vis != null:
-			vis.keys_on = on
+			vis.keys_on = on or keep_keys
 
 
 # ---- PC play -------------------------------------------------------------------------------------------------

@@ -52,6 +52,7 @@ func _ready() -> void:
 	Pc._loaded = true
 	main = load("res://main.gd").new()
 	main.smooth_mode = 1 if mode_on else 0
+	main.keep_keys = true
 	add_child(main)
 	print("screens: ", DisplayServer.get_screen_count(), " this one ", get_window().current_screen, " refresh ",
 		DisplayServer.screen_get_refresh_rate(get_window().current_screen), " size ", DisplayServer.screen_get_size(get_window().current_screen),
@@ -122,15 +123,16 @@ func _frame() -> void:
 	var p: Painter = main.painter
 	if _t0 == 0:
 		_t0 = Time.get_ticks_usec()
-	rows.append([Time.get_ticks_usec(), p.painted_cam.x, p.painted_cam.y, p.painted_zoom, p.paints, p.probe_pos.x, p.probe_pos.y, 1 if _active else 0])
-	if _active and _shots < 2 and rows.size() > 400:
+	rows.append([Time.get_ticks_usec(), p.painted_cam.x, p.painted_cam.y, p.painted_zoom, p.paints, p.probe_pos.x, p.probe_pos.y, 1 if _active else 0, _tick])
+	if _shots < 2 and _tick > _warm + _pan_ticks + 8 and rows.size() % 20 == 0:  # after the pan: writing a picture stalls a frame
 		_shots += 1
-		get_viewport().get_texture().get_image().save_png(ProjectSettings.globalize_path("res://").path_join("../build/smooth/%s_%s_frame%d.png" % [level, "on" if mode_on else "off", _shots]))
+		DirAccess.make_dir_recursive_absolute(_out_dir())
+		get_viewport().get_texture().get_image().save_png(_out_dir().path_join("%s_%s_frame%d.png" % [level, "on" if mode_on else "off", _shots]))
 
 
 func _finish() -> void:
 	var name := "%s_%s_v%d" % [level, "on" if mode_on else "off", 1 if vsync else 0]
-	var dir := ProjectSettings.globalize_path("res://").path_join("../build/smooth")
+	var dir := _out_dir()
 	DirAccess.make_dir_recursive_absolute(dir)
 	var f := FileAccess.open(dir.path_join(name + ".csv"), FileAccess.WRITE)
 	for r in rows:
@@ -142,7 +144,17 @@ func _finish() -> void:
 	res["refresh"] = DisplayServer.screen_get_refresh_rate(get_window().current_screen)
 	res["window"] = [get_window().size.x, get_window().size.y]
 	print("RESULT ", JSON.stringify(res))
+	var rf := FileAccess.open(dir.path_join(name + ".json"), FileAccess.WRITE)  # (an exported game has no console)
+	rf.store_string(JSON.stringify(res))
+	rf.close()
 	get_tree().quit()
+
+
+## build/smooth of the project (the game's folder is game/; an exported game's is the program's own folder).
+func _out_dir() -> String:
+	if OS.has_feature("editor"):
+		return ProjectSettings.globalize_path("res://").path_join("../build/smooth")
+	return OS.get_executable_path().get_base_dir().path_join("smooth")
 
 
 func _stats() -> Dictionary:
@@ -156,8 +168,8 @@ func _stats() -> Dictionary:
 	for i in range(1, rows.size()):
 		var a: Array = rows[i - 1]
 		var b: Array = rows[i]
-		if rows.size() > 200 and i < 120:
-			continue
+		if int(b[8]) < _warm - 20 or int(b[8]) > _warm + _pan_ticks + 4:
+			continue  # the level's loading and the first seconds are not what is measured
 		ft.append((b[0] - a[0]) / 1000.0)
 		if int(a[7]) == 1 and int(b[7]) == 1:
 			n_act += 1

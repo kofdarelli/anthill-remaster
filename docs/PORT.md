@@ -1518,3 +1518,66 @@ wave when the current one has ended (`end < time`, strict), before moving due en
 Checks: `tools/sweep.sh 240 level99` MATCH (2400 of 2400 snapshots, the first queue's 11 entries identical).
 The oracle's level 99 recording is 240 s, so waves 1-4 (one miniboss wave, n = 3) are compared; the first boss wave
 (n = 5, at 250 s) and the special events beyond wave 4 are only exercised by the bot (10 minutes, below), not compared.
+
+## Smooth motion and the update's cost (2026-12-21: `game/draw/smoother.gd`, `Painter`, `Visualizer`)
+
+Two problems showed up on a 144 Hz monitor, and only the second was about the monitor. The first is pacing: the game
+steps 60 times a second and each step makes one draw list, so a 144 Hz screen showed every list two or three times (the
+camera moved in jerks of uneven length, 59% of the frames did not move at all). The second is cost: one update took
+20-38 ms on busy levels (the budget at 60 a second is 16.7 ms), so the game ran at 4-10 frames a second there whatever the
+monitor, and Godot's catch-up updates made it worse (the spiral). Both are fixed without touching a rule.
+
+**Render interpolation (follows 9 Heroes' `Smooth`: blend each thing from its previous place to the new one, snap the
+long jumps).** The simulation, the input and the draw lists the tests record are exactly as before. The Painter keeps the
+last two lists (`Painter.push`, from `main.gd _push`, once per update) and on every rendered frame (`_process`) paints
+them blended by `Engine.get_physics_interpolation_fraction()`; the painting is one update behind. `Smoother` pairs each op
+of the new list with its partner in the previous one when the list is pushed:
+- **The camera first**: the list carries the camera (`"cam"`: zoom, translation); the view matrices (the plain, the
+  second, the parallax, and the air groups' perspective, `Visualizer.camera_views`) are made again for the blended camera
+  and substituted into every quad, `pbegin`, `static` and `fill` that used one. Zoom blends too (not over 1.3x, a cut).
+- **Then the things**: a quad's model matrix is blended from its previous partner (translation lerp, the 2x2 part lerped
+  too, not when it changes by over 0.4: a flip), prects' rectangles too. The partner is found by the op's key.
+- **Keys** (`"keys"`: sparse, op index -> int): owner id * 512 + the quad's place in its sprite, plus a kind (sprite,
+  shadow, health bar, dot, interface, floater, build dot). The HUD's and menus' quads have no owner; they take a
+  generic key (batch, texture, source rectangle, ordinal) and blend the same way.
+- **Snaps (drawn as is, no blend)**: no partner (a new object), a different texture or rectangle (an animation frame; it
+  follows the owner's other quads' move when there is one), a jump over 24 units (a teleport, a spawn), a camera jump over
+  80, and everything when the source changes (a level begins, restarts, a menu or overlay comes: `main.gd _push`'s
+  `source`).
+- **Extra fields only**: `keys` and `cam` are made only when `Visualizer.keys_on` is set, that is when the window paints
+  smooth. The lists the tests record and the oracle compares are byte for byte as before (the draw lists of levels 0, 11,
+  21, 33 at 12 frames were diffed against the unchanged program).
+- **Off in tests, replays, recordings and screenshot runs** (`main.gd _smooth_wanted`: not with `shots`/`replay`, not
+  headless, not when a script holds the game); on in the real window when the Picture page's **Smooth motion** is On
+  (`Pc.s.smooth`, default On, saved in `settings.json`) and always on the phone. `smooth_mode` forces it for the bench.
+
+**The setting.** The Picture page of the game's own Options menu has a row Smooth motion (On / Off) after Frame rate cap;
+the page now has eight rows and scrolls (wheel, Page Up / Down, keyboard) as the Keys page does. With VSync on and no cap
+`Engine.max_fps` is `max(240, 1.25 x the monitor's rate)` (`Pc.fps_limit`, as 9 Heroes does), never below the monitor.
+
+**The update's cost** (`tools/perf_split.gd`: headless, PC layer on). `Visualizer.build` was 12-14 ms of the 13-14 ms of an
+update on level 33 (the simulation takes 0.2-0.5 ms): nearly all GDScript walking the toolbar. Cached now, with the same
+arithmetic in the same order so the lists are identical: `GameMenu.item_state` walks the path to the clock made once (it
+searched the whole sprite tree per call), `items()` and the polygon points of shapes, the instance state of a sprite at
+a frame (`SceneFile.inst_state` / `active_at`: key visibility, local transform, colour, sorted once), the three sprite
+walks of `SpriteDraw`, and the text layouts (`Visualizer._layout`). An update of level 33 is about 3 ms now. A frame that
+runs late catches up with at most 6 updates (`Engine.max_physics_steps_per_frame`, as 9 Heroes' `STEP * 6`), so a slow
+machine plays slower instead of spiralling.
+
+**Checks.** `tools/perf_check.sh` (called by `tools/check_all.sh`): an update of level 33 must take at most 8 ms and the
+draw-list build at most 6 (`PERF OK`). `tools/pc/perf_probe.gd` plays a level in a real window and prints frame times,
+update and paint times and the update rate (`PROBE="level33 15 exclusive on on"`: level, seconds, windowed / full /
+exclusive, VSync on / off, smooth on / off; run it with `--screen 1 --audio-driver Dummy --log-file`);
+`game/tests/smooth_bench.gd` pans the camera on a script and logs the painted camera per rendered frame (the evenness of
+the step, the share of frames that did not move). Numbers of 2026-12-21 (144 Hz second monitor, exclusive fullscreen,
+the editor binary, so GDScript is slower than in the release export):
+
+- Before (main): level 0 p99 frame 15.8 ms (VSync off) / 95 fps (on); level 21 160 / 69 fps, p99 66 / 49 ms; level 33
+  106 / 97 fps, p99 147 / 24 ms (VSync off / on); the game itself ran slower than real time there.
+- After, smooth off: VSync off 1815 / 1377 / 1675 fps (levels 0 / 21 / 33), p99 5.0 / 9.1 / 5.7 ms; VSync on 144 / 142 /
+  144 fps; 60.0 updates a second (real time) everywhere.
+- After, smooth on: VSync off 517 / 310 / 336 fps, p99 6.2 / 9.4 / 9.8 ms; VSync on 144 / 142 / 143 fps, 60.1 updates a
+  second. One update of level 33 is 3.2 ms (p99 5 ms), one paint 1.5 ms (p99 2.8 ms).
+- Painted camera in a scripted pan (`smooth_bench`, VSync on, 144 Hz): smooth off, 59% of the frames do not move and the
+  step varies with a coefficient of variation of 1.19; smooth on, no frame is still and the coefficient is 0.02-0.06
+  (level 33 0.021, level 11 0.032, level 0 0.060). The frames have the pan's 0.83 units step each.
