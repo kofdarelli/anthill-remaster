@@ -11,10 +11,10 @@
 [![Windows](https://img.shields.io/badge/Windows-x64-0078D6?logo=windows&logoColor=white)](https://github.com/kofdarelli/anthill-remaster/releases/latest)
 [![Android](https://img.shields.io/badge/Android-arm64-3DDC84?logo=android&logoColor=white)](https://github.com/kofdarelli/anthill-remaster/releases/latest)
 [![Godot](https://img.shields.io/badge/Godot-4.7.2-478CBF?logo=godotengine&logoColor=white)](https://godotengine.org)
-[![Levels](https://img.shields.io/badge/levels-35%20checked-brightgreen)](#-how-it-was-checked)
+[![Levels](https://img.shields.io/badge/levels-35%20checked-brightgreen)](#how-it-was-checked)
 [![Release](https://img.shields.io/badge/release-v1.0-orange)](https://github.com/kofdarelli/anthill-remaster/releases/tag/v1.0)
 
-[**Download**](#-download) &nbsp;·&nbsp; [**Before / after**](#-original--remaster) &nbsp;·&nbsp; [**Controls**](#-pc-controls) &nbsp;·&nbsp; [**How it was checked**](#-how-it-was-checked)
+[**Download**](#download) &nbsp;·&nbsp; [**Before / after**](#original--remaster) &nbsp;·&nbsp; [**Controls**](#pc-controls) &nbsp;·&nbsp; [**How it was checked**](#how-it-was-checked)
 
 </div>
 
