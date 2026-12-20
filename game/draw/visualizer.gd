@@ -48,6 +48,9 @@ var _ui: GameMenu = null  # Toolbar (ui)
 var _banner: GameMenu = null  # ToolbarBanner (ui_banner)
 var _larvae: Array = []  # Toolbar+0xd8: an "icon_foodlarva" sprite per milk larva brought home
 var _generator_ticks := 0
+var _food_seen := -1  # Toolbar+0xe8, the food last shown
+var _food_pulse := 0.0  # Toolbar+0xf8
+var _food_scale := 1.0  # the food label's text scale (LabelMenuItem+0x48)
 var _simple: GameMenu = null  # ToolbarSimpleBanner (ui_banner2)
 var _simple_hold := 0.0  # ToolbarSimpleBanner+0x7c
 var _time_left := 0  # Toolbar+0xf0: the last whole second SetTimeLeft showed
@@ -702,6 +705,7 @@ func build(world: GameWorld, level: LevelData, at_frame: int) -> Dictionary:
 	_sprite("ui_top", "iphone", Transform2D(0.0, Vector2(240, 160)), _ui_top_age, q, Color.WHITE, {"@depth": true})
 	_quads(q, screen2)
 	_begin(IDENTITY, "Toolbar::Draw")
+	_draw_larvae(screen2)
 	_banners(sim, screen2)
 	_damage_flash()
 	# World::Update makes the won screen when the simulation has won (an update ran with all waves done, Simulator+0x100;
@@ -850,6 +854,18 @@ func _toolbar(sim: Simulator, view2: Array, hidden := false) -> void:
 				n.set_visible_tree(false)
 	_ui.update(_ui_dt)
 	_update_larvae(sim)
+	# Toolbar::Update scales the food's label by GetTextScale(+0xf8) (1 + 0.35 x (5 t)^2 while t > 0, else 1) and
+	# counts +0xf8 down; the simulation's update comes after it and calls Toolbar::SetResources (0x387b..), where a
+	# rise of the food sets +0xf8 = 0.2: the label grows from the next frame (oracle, level26.larva frame 3060)
+	_food_scale = 1.0
+	if 0.0 < _food_pulse:
+		var k := F32.mul(_food_pulse, 5.0)
+		_food_scale = F32.add(F32.mul(F32.mul(k, k), 0.3499999940395355), 1.0)
+		_food_pulse = F32.sub(_food_pulse, _ui_dt)
+	if sim.food != _food_seen:
+		if _food_seen < sim.food:
+			_food_pulse = 0.20000000298023224
+		_food_seen = sim.food
 	# Toolbar::Update counts the flash down by the frame's time; Toolbar::ShowHiveWarning (0x381bf4, from
 	# Simulator::HitTarget on the hive, damage share d) sets it to 0.7 min(10 max(d, 0.025), 1) when that is more.
 	# The frame of the hit draws it whole (oracle, level 11 with no input: 0.175 at 2453, 0.175 - 1/60 at 2454)
@@ -905,11 +921,10 @@ func _toolbar(sim: Simulator, view2: Array, hidden := false) -> void:
 	if not tut_active():  # Toolbar::ShowScore(not TutorialSystem::IsActive)
 		_ui_label("label_score", BmFont.get_font("white_menu_medium"), str(sim.score), 7, view2)
 		_ui_label("label_score_title", small, _text.get("game_ui_score", "Score:"), 3, view2)
-	_ui_label("label_resources_text", bold, str(sim.food), 7, view2)
+	_label_at(_ui.item_box("label_resources_text"), bold, str(sim.food), 7, _ui.item_color("label_resources_text"), view2, -1, _food_scale)
 	_ui_label("label_resources", small, _text.get("game_ui_resources", "Food:"), 3, view2)
 	_ui_label("label_wave", bold, "%d/%d" % [mini(sim.spawns.wave_index + 1, n_waves), n_waves], 7, view2)
 	_ui_label("label_wave_text", small, _text.get("game_ui_wave", "wave"), 3, view2)
-	_draw_larvae(view2)
 	if pc_toolbar_extra.is_valid():
 		pc_toolbar_extra.call(self, sim, hidden)
 
@@ -934,7 +949,8 @@ func _update_larvae(sim: Simulator) -> void:
 		k.update(_ui_dt)
 
 
-## Toolbar::Draw (0x384f04), after the menu and ToolbarTop: the icons in one QuadBatch (identity view).
+## Toolbar::Draw (0x384f04), after the menu and ToolbarTop: the icons in its QuadBatch (identity view), before the
+## banners.
 func _draw_larvae(view2: Array) -> void:
 	if _larvae.is_empty():
 		return
@@ -947,8 +963,7 @@ func _draw_larvae(view2: Array) -> void:
 	var q := []
 	for i in n:
 		var p := Vector2(F32.add(x0, F32.mul(float(i), -step)), box.position.y)
-		SpriteDraw.flatten_clock(ingame, _larvae[i], Transform2D(0.0, Vector2.ONE, 0.0, p), Color.WHITE, q)
-	_begin(IDENTITY, "Toolbar::Draw (larvae)")
+		SpriteDraw.flatten_clock(ingame, _larvae[i], Transform2D(0.0, Vector2.ONE, 0.0, p), Color.WHITE, q, {"@depth": true})
 	_quads(q, view2)
 
 

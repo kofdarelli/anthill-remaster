@@ -1308,10 +1308,82 @@ Regression checks after these changes: `tools/check_all.sh` MATCH x3; `tools/swe
 
 ## Not ported yet
 
-Obstacle pushes in ActiveTrailInput (level 0's only polygon is the world rim; a warning is printed if reached),
-the spitter's upgrades and the soldier's grenades in play (their definitions are already rewritten);
-healing resources, milk larvae, DisbandGroup. Machines and instructions not ported: none known (the port prints "instruction ... not ported" once and the creep stands if one is reached).
-(Infinity mode's waves are ported, see "Infinity mode" below.)
+Machines and instructions not ported: none known (the port prints "instruction ... not ported" once and the creep stands if one is
+reached). (Infinity mode's waves are ported, see "Infinity mode" below; grenades, the spitter's upgrades, healing
+food, milk larvae, DisbandGroup and obstacle pushes: "Gameplay pieces" below.)
+
+## Gameplay pieces (2026-12-20)
+
+Read from the machine code and checked against oracle recordings with input (`tools/oracle/scripts/gameplay.py`,
+compared by `tools/gameplay_compare.sh`, below).
+
+- **Healing food** (earth, earth_pool: ResourceDefinition+0x34 GivesHealth). `CreepSimulator::FindResource`
+  (0x3d8a40), when it found one: a bug (not an ant) offered healing food gets `notFoundResource`; an ant with no home
+  gets nothing (returns 1, no input); an ant whose home is unhurt (|hp - max| < 0.001) gets `notFoundResource`.
+  Neither clears +0x7c (seeking). `Simulator::ReturnAnt` (0x3d7f00): healing food gives the home (or the hive) Value
+  hit points, never past its maximum and only when it is hurt by 0.001 or more; no food and no score.
+- **Milk larvae** (ResourceDefinition+0x1c ValuePerSecond > 0). ReturnAnt adds ValuePerSecond to the Player's food per
+  second (+0x18, float32) and one to its generators (+0x1c), and shows the Score (AddScore type 1, always with a
+  floater). `Simulator::Update` (0x394a60, after SetHiveHealth): Simulator+0xfc gathers the frame time (also while the
+  waves are done); each whole second it loses 1.0 and the food grows by int(food per second + 0.5) (float32 add,
+  truncated). Toolbar: an `icon_foodlarva` sprite per generator (SetResourceGeneratorCount 0x387df0, not playing),
+  all played once on each whole second (ResourceGeneratorTick 0x381da0), placed by UpdateFoodLarvae (0x381e6c): icon i
+  at (right of the label_foodlarva item - i x step, its top), step 20 or the item's width / count when they would not
+  fit; drawn after the menu in one batch (Toolbar::Draw 0x384f04). The tick plays no sound.
+- **DisbandGroup** (0x38a68c): every living ant of the group (+0x104) gets +0xb1 cleared, `doneSubGatherResource` and
+  no waypoint (+0x188); the group goes to the zombies; its piece stays and, its group no longer found (GetEntity skips
+  the dead), the next ant starts a new one. Called from HitTarget (0x3938cc): a living attacker whose definition's
+  owner (+8) is not 1 (not a gatherer) that hits a piece a group carries disbands the group and does no damage, else
+  it is marked seeking (+0x7c) before the damage; and from the creep branch (IsAttackable) when the hit creep carries
+  in a group (+0xc0). The carried piece's follow loop skips a dead group (UpdateResource uses GetEntity).
+- **Obstacle pushes** in `TrailSimulator::ActiveTrailInput` (0x3a01cc-0x3a0320): for each polygon of pf_init, the first
+  edge the segment last -> new point crosses (Polygon::Intersects, nearest crossing); the new point projected on that
+  edge's line (GetDir, float32 mla); if the last point is inside the polygon (crossing number, as Polygon::Intersects
+  0x2f78c8: j from n-1, (yi < y <= yj) or (yj < y <= yi), mla(xi, xj - xi, (y - yi) / (yj - yi)) < x) the new point
+  is the last one, else the first crossing of last -> projection, or the projection. The first polygon hit ends it.
+- **Grenades** (soldier_upgrade2) and the **spitter's Rapid Fire, Goo and Splash** (spitter_upgrade0/1/2) needed no new
+  simulation code: `upgrades.gd` already rewrites the definitions (DeathExplosionType death_bomb_small, damage 150,
+  radius 40; the spitter's and spitter_bunker's reload, slow and splash), and KillTarget's death explosion and the
+  ranged attack read the rewritten definition. They are now checked in play (below).
+
+Tools: `tools/oracle/scripts/gameplay.py` (play.py script: waits 2 s, zooms out once, lays worker trails to the
+preferred resources, fighter trails to the enemy nearest the hive, buys; ANTHILL_PLAY_SECONDS, ANTHILL_OWNED (owned
+upgrades, hooks SessionSystem::HasUpgrade), ANTHILL_IMMORTAL, ANTHILL_HIVE_FLOOR, ANTHILL_WORKER_TO, ANTHILL_FIGHTERS,
+ANTHILL_OBSTACLE; rows also carry the hive's hit points and the food per second); `game/tests/replay_play.gd`
+ANTHILL_HIVE_FLOOR and the same two row fields; `tools/compare_rows.py` (row by row, then made / gone per creep type
+and the end values); `tools/gameplay_compare.sh LEVEL NAME [frames]`; `tools/oracle/replay_play.py --rec NAME` (per
+frame replay of a named recording); `tools/compare_play.py --no-origin` (leaves the camera's +0x28/+0x2c out).
+
+The original does not zoom on a pinch begun in the level's first frames (frame 1: the oracle's zoom stays 1.0; the port's
+replay zooms): the play script waits 2 s first. Not hunted (the port's World::Input has no such gate yet).
+
+Also found and ported on the way (they kept the recordings apart):
+- **The levels' ant limits.** LevelDefinition::Load reads Level.MaxWorkers / MaxSoldiers / MaxSpitters / MaxBombers
+  (default -1) into Level+0xc0; TryBuyAnt refuses a kind whose Player count (+0x20) has reached a limit >= 0: no food
+  taken, the simple banner `game_ui_maxcount` ("Ant Limit Reached!"; its hold time, ShowCustomSimpleBanner's float,
+  is taken as 0) and `menu_error`. Only levels 26 (10 workers) and 99 (100 each) set them.
+- **Slowed creeps recover.** CreepSimulator::UpdateCreeps (0x3ddab0), after the two cooldowns: while +0x130 < 1 it
+  grows by (0.15 / +0x130 + 0.25) x dt (1 x dt at 0 or below), uncapped (it may pass 1 on the last step). Before,
+  a Goo hit slowed a creep for good.
+
+Checks (`ANTHILL_PORT_DIR=build/port_gameplay tools/gameplay_compare.sh ...`, 300 s recordings, rows every 0.1 s):
+
+| recording | settings | rows equal before the first difference | what it shows |
+|---|---|---|---|
+| `level25.heal` | WORKER_TO=earth_pool, HIVE_FLOOR=500 | 756 of 3016 (75.7 s) | the hive healed 18 times, +10 each, on the same rows as the oracle (frames 2646-4260) |
+| `level26.larva` | WORKER_TO=milk_larva, IMMORTAL | 1048 of 3016 (104.9 s) | the larva home on the same row (3054); food equal on all 3016 rows (the per-second food); end 211 = 211, food per second [1.0, 1] = [1.0, 1] |
+| `level19.army` | OWNED=soldier_upgrade2, spitter_upgrade0/1/2, IMMORTAL | 300 of 3016 (30.1 s) | made / gone per type equal for soldiers 25/25, spitters 11/11, firebeetles 96 made, foodbugs, terror bugs; the port without the upgrades (control): 156 rows, soldiers 14 vs 25 made, workers 42 vs 30 |
+| `level21.obstacle` | OBSTACLE, 40 s | 259 of 401 | per frame (`replay_play.py --rec`, `compare_play.py --cam --no-origin`): equal to frame 1553, camera and trail calls included |
+
+Not settled (left after the time cap):
+- **After a group delivers its piece at the hive, a worker close by moves differently on that frame** (level21.obstacle
+  frame 1554, level19.army frame 1803: a jump of about 0.1-2 units). The same happens with main at 57c8ea6, so it is
+  older than this work. Probably the order in which the delivered group's ants leave the push pass.
+- **Obstacle pushes are not yet seen in a recording**: in level21.obstacle the scripted drag across the obstacle came
+  while the tutorial's welcome held the input in both (no trail); the push code fired in the port only in a run
+  whose start the oracle did not match. Needs a recording on a level whose tutorial leaves trails free at once.
+- Healing food, larva and army runs diverge later (75 s, 105 s, 30 s) on fights and pushes, not on these pieces.
+- The `icon_foodlarva` toolbar icons and the ant-limit banner are not yet compared with the oracle's draw lists.
 
 ## Infinity mode (level 99, 2026-12-20)
 
