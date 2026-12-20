@@ -304,7 +304,9 @@ func draw_toolbar_hints(vis: Visualizer, sim: Simulator, hidden: bool) -> void:
 		if t == "":
 			continue
 		# the top right corner: the count stands top left, the price bottom right
-		vis._label_at(Rect2(box.end.x - 24.0, box.position.y + 1.0, 20.0, 12.0), font, t, 2, col, MenuScreen.SCREEN2, -1, 0.9)
+		# a mouse button's name ("Mouse Right") is longer than a key's: smaller to stay on the button
+		var w := font.text_width(t)
+		vis._label_at(Rect2(box.end.x - 24.0, box.position.y + 1.0, 20.0, 12.0), font, t, 2, col, MenuScreen.SCREEN2, -1, minf(0.9, 26.0 / maxf(w, 1.0)))
 
 
 ## After the interfaces: the trail pop-up's keys at its buttons (worker, soldier, spitter: their buy keys; cancel:
@@ -329,4 +331,5 @@ func draw_popup_hints(vis: Visualizer, sim: Simulator, view2: Array, z: float) -
 			# towards the wedge's outer edge, where the icon leaves room
 			var at: Vector2 = itf.pos + b.offset + c * 1.3 * s  # as UiButtons.button_input places the polygon
 			var col := Color(1, 1, 1, 0.45) if b.disabled else Color.WHITE
-			vis._label_at(Rect2(at.x - 12.0 * s, at.y - 6.0 * s, 24.0 * s, 12.0 * s), font, t, 0, col, view2, -1, s)
+			var sc := minf(s, 28.0 * s / maxf(font.text_width(t), 1.0))
+			vis._label_at(Rect2(at.x - 12.0 * s, at.y - 6.0 * s, 24.0 * s, 12.0 * s), font, t, 0, col, view2, -1, sc)

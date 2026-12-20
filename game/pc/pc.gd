@@ -7,9 +7,11 @@
 ## page's window mode, size, VSync, frame-rate cap, monitor, HD art and widescreen, and the controls: edge scrolling,
 ## key hints, whether the controls guide was shown, and the key bindings.
 ##
-## Bindings: every action has up to two keys (a physical key and its modifiers); the mouse alternative is shown next
-## to them and is fixed. Actions belong to a group (game: in a level, menu: in menus, both): two actions of
-## overlapping groups cannot share a key, so binding a key that another such action holds swaps them.
+## Bindings: every action has up to two keys (a physical key and its modifiers) or mouse buttons (any but the left one,
+## which is the finger: Right, Middle, Wheel up / down / left / right, side Back and Forward, with modifiers); the
+## mouse's hard-coded uses are shown next to them. Actions belong to a group (game: in a level, menu: in menus, both):
+## two actions of overlapping groups cannot share a key or button, so binding one that another such action holds
+## swaps them. A bound button wins over the hard-coded uses of that button (right-drag, wheel zoom, side Back, ...).
 class_name Pc
 extends RefCounted
 
@@ -23,9 +25,12 @@ static var on := _default()
 static var phone := _is_phone()
 static var persist := true  # false in tests: nothing written
 static var s := {}  # the settings (defaults merged with the file)
-static var keys := {}  # action -> [binding or null, binding or null]; a binding: {"k": physical keycode, "alt", "ctrl", "shift"}
+## action -> [binding or null, binding or null]; a binding: {"k": physical keycode, "alt", "ctrl", "shift"}, or for a
+## mouse button {"k": 0, "m": the button index, "alt", "ctrl", "shift"} (files from before the mouse had no "m")
+static var keys := {}
 static var _loaded := false
 static var fake_held := {}  # tests: actions held as if their key were down (the test has no real keyboard)
+static var fake_buttons := {}  # tests: mouse buttons held (a headless Input does not follow the mouse's buttons)
 ## The mouse pointer in screen units (main.gd, PC play): the round buttons' hover look (RoundButton); far away when
 ## the pointer is not over the window.
 static var pointer := Vector2(-1e9, -1e9)
@@ -91,6 +96,13 @@ const SIZES := [[960, 640], [1280, 720], [1280, 800], [1440, 960], [1600, 900], 
 	[2560, 1080], [2560, 1440], [3440, 1440], [3840, 2160]]
 
 
+## The mouse buttons that can be bound (never the left one: it is the finger) and how they are named.
+const MOUSE_NAMES := {MOUSE_BUTTON_RIGHT: "Mouse Right", MOUSE_BUTTON_MIDDLE: "Mouse Middle", MOUSE_BUTTON_WHEEL_UP: "Wheel Up",
+	MOUSE_BUTTON_WHEEL_DOWN: "Wheel Down", MOUSE_BUTTON_WHEEL_LEFT: "Wheel Left", MOUSE_BUTTON_WHEEL_RIGHT: "Wheel Right",
+	MOUSE_BUTTON_XBUTTON1: "Mouse Back", MOUSE_BUTTON_XBUTTON2: "Mouse Forward"}
+const WHEELS := [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN, MOUSE_BUTTON_WHEEL_LEFT, MOUSE_BUTTON_WHEEL_RIGHT]
+
+
 static func load_settings(path := PATH) -> void:
 	s = DEFAULTS.duplicate(true)
 	keys = default_keys()
@@ -123,20 +135,25 @@ static func ensure() -> void:
 		load_settings()
 
 
-static func save() -> void:
-	if not persist:
-		return
+## The settings file's text.
+static func to_json() -> String:
 	var d := s.duplicate(true)
 	var kb := {}
 	for a in keys:
 		kb[a] = keys[a]
 	d["keys"] = kb
 	d["version"] = VERSION
+	return JSON.stringify(d, "  ")
+
+
+static func save() -> void:
+	if not persist:
+		return
 	var f := FileAccess.open(PATH, FileAccess.WRITE)
 	if f == null:
 		push_error("cannot write " + PATH)
 		return
-	f.store_string(JSON.stringify(d, "  "))
+	f.store_string(to_json())
 	f.close()
 
 
@@ -166,6 +183,10 @@ static func _bind(k: Variant) -> Variant:
 
 
 static func _bind_from(v: Variant) -> Variant:
+	if v is Dictionary and v.has("m"):  # a mouse button (the left one is never a binding)
+		if not (v.m is int or v.m is float) or not MOUSE_NAMES.has(int(v.m)):
+			return null
+		return {"k": 0, "m": int(v.m), "alt": bool(v.get("alt", false)), "ctrl": bool(v.get("ctrl", false)), "shift": bool(v.get("shift", false))}
 	if v is Dictionary and v.has("k"):
 		return {"k": int(v.k), "alt": bool(v.get("alt", false)), "ctrl": bool(v.get("ctrl", false)), "shift": bool(v.get("shift", false))}
 	return null
@@ -186,7 +207,8 @@ static func action_info(id: String) -> Array:
 
 
 static func _same(a: Variant, b: Variant) -> bool:
-	return a != null and b != null and a.k == b.k and a.alt == b.alt and a.ctrl == b.ctrl and a.shift == b.shift
+	return a != null and b != null and a.k == b.k and int(a.get("m", 0)) == int(b.get("m", 0)) \
+		and a.alt == b.alt and a.ctrl == b.ctrl and a.shift == b.shift
 
 
 static func _overlap(g1: String, g2: String) -> bool:
@@ -201,12 +223,32 @@ static func bind_of(e: InputEventKey) -> Variant:
 	return {"k": k, "alt": e.alt_pressed, "ctrl": e.ctrl_or_meta_pressed if OS.get_name() == "macOS" else e.ctrl_pressed, "shift": e.shift_pressed}
 
 
-## The actions a key event stands for, in the given groups ("game" or "menu"; "both" always counts). A binding with a
-## modifier needs it; one without takes the key only when Alt and Ctrl are up (Shift is allowed, for Shift+wheel's
-## keyboard friends).
-static func actions_of(e: InputEventKey, group: String) -> Array:
+## The binding a mouse button's press makes, or null for the left button (the finger) and buttons that cannot be bound.
+static func bind_of_mouse(e: InputEventMouseButton) -> Variant:
+	if not MOUSE_NAMES.has(int(e.button_index)):
+		return null
+	return {"k": 0, "m": int(e.button_index), "alt": e.alt_pressed, "ctrl": e.ctrl_or_meta_pressed if OS.get_name() == "macOS" else e.ctrl_pressed, "shift": e.shift_pressed}
+
+
+## The binding a key press or a mouse button's press makes.
+static func bind_of_event(e: InputEvent) -> Variant:
+	if e is InputEventKey:
+		return bind_of(e as InputEventKey)
+	if e is InputEventMouseButton:
+		return bind_of_mouse(e as InputEventMouseButton)
+	return null
+
+
+static func is_mouse(b: Variant) -> bool:
+	return b != null and int(b.get("m", 0)) != 0
+
+
+## The actions a key or a mouse button's press stands for, in the given groups ("game" or "menu"; "both" always
+## counts). A binding with a modifier needs it; one without takes the key only when Alt and Ctrl are up (Shift is
+## allowed, for Shift+wheel's keyboard friends).
+static func actions_of(e: InputEvent, group: String) -> Array:
 	ensure()
-	var b: Variant = bind_of(e)
+	var b: Variant = bind_of_event(e)
 	if b == null:
 		return []
 	var out := []
@@ -214,7 +256,7 @@ static func actions_of(e: InputEventKey, group: String) -> Array:
 		if not (a[2] == group or a[2] == "both"):
 			continue
 		for kb in keys[a[0]]:
-			if kb == null or kb.k != b.k:
+			if kb == null or kb.k != b.k or int(kb.get("m", 0)) != int(b.get("m", 0)):
 				continue
 			if kb.alt != b.alt or kb.ctrl != b.ctrl:
 				continue
@@ -225,7 +267,49 @@ static func actions_of(e: InputEventKey, group: String) -> Array:
 	return out
 
 
-## Whether an action's key is held now (for the camera keys and repeated buying).
+## Whether any binding (in a group that overlaps `group`) uses this mouse button, whatever its modifiers.
+static func mouse_used(button: int, group := "both") -> bool:
+	ensure()
+	for a in ACTIONS:
+		if not _overlap(a[2], group):
+			continue
+		for kb in keys[a[0]]:
+			if kb != null and int(kb.get("m", 0)) == button:
+				return true
+	return false
+
+
+## The hard-coded mouse uses each action shows on the Keys page: [text, buttons]. A use is only shown while no binding
+## has taken its button (a bound button wins over it).
+const MOUSE_USES := {
+	"cam_up": [["Right-drag", [MOUSE_BUTTON_RIGHT]]], "cam_down": [["Right-drag", [MOUSE_BUTTON_RIGHT]]],
+	"cam_left": [["Shift+wheel", [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]]],
+	"cam_right": [["Shift+wheel", [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]]],
+	"zoom_in": [["Wheel up", [MOUSE_BUTTON_WHEEL_UP]]], "zoom_out": [["Wheel down", [MOUSE_BUTTON_WHEEL_DOWN]]],
+	"back": [["Right", [MOUSE_BUTTON_RIGHT]], ["side Back", [MOUSE_BUTTON_XBUTTON1]]],
+	"page_up": [["Wheel up", [MOUSE_BUTTON_WHEEL_UP]]], "page_down": [["Wheel down", [MOUSE_BUTTON_WHEEL_DOWN]]],
+}
+
+
+## The Keys page's Mouse column for an action: its hard-coded mouse uses that are still free, or its fixed text.
+static func mouse_alt(id: String) -> String:
+	var info := action_info(id)
+	if not MOUSE_USES.has(id):
+		return info[4]
+	var out := []
+	for u in MOUSE_USES[id]:
+		if not u[1].any(func(b: int) -> bool: return mouse_used(b, info[2])):
+			out.append(u[0])
+	return ", ".join(out) if not out.is_empty() else "-"
+
+
+## Whether a mouse button still has its hard-coded use in a group ("game": right-drag, the wheel's zoom; "menu").
+static func mouse_free(button: int, group: String) -> bool:
+	return not mouse_used(button, group)
+
+
+## Whether an action's key or button is held now (for the camera keys and repeated buying). A wheel notch has no
+## "held": it acts once per notch (main.gd).
 static func held(id: String) -> bool:
 	ensure()
 	if fake_held.has(id):
@@ -233,12 +317,17 @@ static func held(id: String) -> bool:
 	for kb in keys.get(id, []):
 		if kb == null:
 			continue
-		if Input.is_physical_key_pressed(kb.k) or Input.is_key_pressed(kb.k):
-			if kb.alt and not Input.is_key_pressed(KEY_ALT):
+		var m := int(kb.get("m", 0))
+		if m != 0:
+			if m in WHEELS or not (fake_buttons.has(m) or Input.is_mouse_button_pressed(m)):
 				continue
-			if not kb.alt and (Input.is_key_pressed(KEY_ALT) or Input.is_key_pressed(KEY_CTRL)):
-				continue
-			return true
+		elif not (Input.is_physical_key_pressed(kb.k) or Input.is_key_pressed(kb.k)):
+			continue
+		if kb.alt != Input.is_key_pressed(KEY_ALT) or kb.ctrl != Input.is_key_pressed(KEY_CTRL):
+			continue
+		if kb.shift and not Input.is_key_pressed(KEY_SHIFT):
+			continue
+		return true
 	return false
 
 
@@ -272,6 +361,8 @@ static func reset_keys() -> void:
 static func key_name(b: Variant) -> String:
 	if b == null:
 		return ""
+	if is_mouse(b):
+		return _mods_name(b) + str(MOUSE_NAMES.get(int(b.m), "Mouse"))
 	var k := int(b.k)
 	# the key as this keyboard's layout labels it (headless: the physical key's own name)
 	var shown := DisplayServer.keyboard_get_keycode_from_physical(k) if k < KEY_SPECIAL and DisplayServer.get_name() != "headless" else k
@@ -280,6 +371,10 @@ static func key_name(b: Variant) -> String:
 		"Kp Subtract": "Num -", "Equal": "=", "Minus": "-", "Escape": "Esc", "Pageup": "PgUp", "Pagedown": "PgDn",
 		"Backspace": "Backspace", "Kp Enter": "Num Enter", "Delete": "Del", "Space": "Space"}
 	n = nice.get(n, n)
+	return _mods_name(b) + n
+
+
+static func _mods_name(b: Variant) -> String:
 	var pre := ""
 	if b.ctrl:
 		pre += "Ctrl+"
@@ -287,7 +382,7 @@ static func key_name(b: Variant) -> String:
 		pre += "Alt+"
 	if b.shift:
 		pre += "Shift+"
-	return pre + n
+	return pre
 
 
 ## The first key of an action, or "" (for the key hints and the tutorial's texts).
@@ -386,8 +481,12 @@ static func text(key: String, original: String) -> String:
 		"tutorial_level0_step1":
 			return "First, let's cover some basics. Here is our precious hill!\n\nClick the arrow to the right (or press %s) to continue." % key_of("confirm")
 		"tutorial_level0_step2.1":
+			if not mouse_free(MOUSE_BUTTON_RIGHT, "game"):
+				return "Take a look around!\n\nScroll with %s." % pan
 			return "Take a look around!\n\nScroll by dragging with the right mouse button, or with %s." % pan
 		"tutorial_level0_step2.2":
+			if not (mouse_free(MOUSE_BUTTON_WHEEL_UP, "game") and mouse_free(MOUSE_BUTTON_WHEEL_DOWN, "game")):
+				return "It's a big world out there, so try zooming to get a better view!\n\nZoom with %s." % zoom
 			return "It's a big world out there, so try zooming to get a better view!\n\nZoom with the mouse wheel, or with %s." % zoom
 		"tutorial_level0_step4":
 			return "Let's get some food.\n\nClick and hold the white handle at the top of the hill, then drag it to the highlighted dead insect."

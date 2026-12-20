@@ -10,10 +10,12 @@ extends RefCounted
 static func rows() -> Array:
 	var pan := "%s %s %s %s" % [Pc.key_of("cam_up"), Pc.key_of("cam_left"), Pc.key_of("cam_down"), Pc.key_of("cam_right")]
 	var units := "%s %s %s %s" % [Pc.key_of("unit1"), Pc.key_of("unit2"), Pc.key_of("unit3"), Pc.key_of("unit4")]
+	var drag := "Right-drag or " if Pc.mouse_free(MOUSE_BUTTON_RIGHT, "game") else ""
+	var wheel := "Wheel or " if Pc.mouse_free(MOUSE_BUTTON_WHEEL_UP, "game") and Pc.mouse_free(MOUSE_BUTTON_WHEEL_DOWN, "game") else ""
 	return [
 		["Draw a trail", "Drag from the hill"],
-		["Move the view", "Right-drag or %s" % pan],
-		["Zoom", "Wheel or %s / %s" % [Pc.key_of("zoom_in"), Pc.key_of("zoom_out")]],
+		["Move the view", drag + pan],
+		["Zoom", "%s%s / %s" % [wheel, Pc.key_of("zoom_in"), Pc.key_of("zoom_out")]],
 		["Select a trail", "Click it"],
 		["Delete a trail", Pc.key_of("delete_trail")],
 		["Buy, pick an ant", "%s (or click)" % units],

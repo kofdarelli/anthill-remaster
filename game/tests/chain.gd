@@ -390,6 +390,166 @@ func _mouse_extras() -> void:
 	check("the side Back button on the pause menu continues", main.menus.open() == null)
 
 
+## The row of an action on the Keys page, and a left click on one of its two slots (the page scrolled to it).
+func _slot_click(o: OptionsScreen, action: String, slot: int) -> void:
+	var rows: Array = o._rows()
+	for i in rows.size():
+		if rows[i].kind == "key" and rows[i].action == action:
+			o.scroll = i
+	tap(o._row_box(0).position + Vector2(100.0 if slot == 0 else 150.0, 9.0))
+	run(1)
+
+
+func _button(b: MouseButton) -> void:
+	mouse(b, Vector2(240, 160), true)
+	mouse(b, Vector2(240, 160), false)
+
+
+## The settings file's text read back as Pc does at the start (a file in user://, taken away after).
+func _reload(text: String) -> void:
+	var path := "user://chain_mouse_bindings.json"
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	f.store_string(text)
+	f.close()
+	var keep := Pc.s.duplicate(true)
+	Pc.load_settings(path)
+	Pc.s = keep
+	DirAccess.remove_absolute(path)
+
+
+func _mouse_binding_keys_page(o: OptionsScreen) -> String:
+	# Right, side Back and Wheel Up bound by clicking the slots, then the next button
+	_slot_click(o, "unit1", 0)
+	_button(MOUSE_BUTTON_RIGHT)
+	var b: Variant = Pc.keys.unit1[0]
+	check("a slot waiting takes Mouse Right (not a cancel)", o.capture.is_empty() and Pc.is_mouse(b) and int(b.m) == MOUSE_BUTTON_RIGHT
+		and Pc.key_name(b) == "Mouse Right")
+	_slot_click(o, "unit2", 1)
+	_button(MOUSE_BUTTON_XBUTTON1)
+	b = Pc.keys.unit2[1]
+	check("a slot takes Mouse Back", o.capture.is_empty() and Pc.is_mouse(b) and int(b.m) == MOUSE_BUTTON_XBUTTON1 and Pc.key_name(b) == "Mouse Back")
+	_slot_click(o, "unit3", 0)
+	_button(MOUSE_BUTTON_WHEEL_UP)
+	b = Pc.keys.unit3[0]
+	check("a slot takes Wheel Up", o.capture.is_empty() and Pc.is_mouse(b) and int(b.m) == MOUSE_BUTTON_WHEEL_UP and Pc.key_name(b) == "Wheel Up")
+	_slot_click(o, "unit4", 0)
+	mouse(MOUSE_BUTTON_WHEEL_DOWN, Vector2(240, 160), true, true)
+	check("modifiers are kept (Shift+Wheel Down)", Pc.key_name(Pc.keys.unit4[0]) == "Shift+Wheel Down")
+	for n in [[MOUSE_BUTTON_MIDDLE, "Mouse Middle"], [MOUSE_BUTTON_WHEEL_LEFT, "Wheel Left"], [MOUSE_BUTTON_WHEEL_RIGHT, "Wheel Right"], [MOUSE_BUTTON_XBUTTON2, "Mouse Forward"]]:
+		_slot_click(o, "delete_trail", 1)
+		_button(n[0])
+		check("names: %s" % n[1], Pc.key_name(Pc.keys.delete_trail[1]) == n[1])
+	Pc.rebind("delete_trail", 1, null)
+	Pc.rebind("unit4", 0, Pc._bind(KEY_4))
+	# the "Mouse" column gives up a hard-coded use whose button is bound
+	check("the Mouse column drops a use whose button is bound (Right, Back, Wheel Up taken; Wheel Down free)",
+		Pc.mouse_alt("back") == "-" and Pc.mouse_alt("cam_up") == "-" and Pc.mouse_alt("zoom_in") == "-" and Pc.mouse_alt("zoom_out") == "Wheel down")
+	# the shown rows, saved and reloaded
+	var text := Pc.to_json()
+	var d: Variant = JSON.parse_string(text)
+	check("saved with the other bindings", d is Dictionary and d.keys.unit1[0].m == MOUSE_BUTTON_RIGHT and d.keys.unit2[1].m == MOUSE_BUTTON_XBUTTON1 and d.keys.unit3[0].m == MOUSE_BUTTON_WHEEL_UP and d.keys.unit1[1].k == KEY_KP_1)
+	Pc.reset_keys()
+	_reload(text)
+	check("reloaded: Right, Back and Wheel Up come back with their names", Pc.key_name(Pc.keys.unit1[0]) == "Mouse Right"
+		and Pc.key_name(Pc.keys.unit2[1]) == "Mouse Back" and Pc.key_name(Pc.keys.unit3[0]) == "Wheel Up" and Pc.keys.unit2[0].k == KEY_2)
+	# old files (keys only) and a left button in a file
+	_reload('{"keys": {"unit1": [{"k": %d, "alt": false, "ctrl": false, "shift": true}, null], "unit2": [{"m": 1, "k": 0}, {"m": 2}]}}' % KEY_Q)
+	check("an old file still loads (Shift+Q), a left button in a file is dropped",
+		Pc.key_name(Pc.keys.unit1[0]) == "Shift+Q" and Pc.keys.unit1[1] == null and Pc.keys.unit2[0] == null and Pc.key_name(Pc.keys.unit2[1]) == "Mouse Right")
+	_reload(text)
+	# Esc cancels; a left click never binds
+	_slot_click(o, "unit4", 0)
+	check("a slot waits", o.capture == ["unit4", 0])
+	key(KEY_ESCAPE)
+	check("Esc cancels the wait and keeps the key", o.capture.is_empty() and int(Pc.keys.unit4[0].k) == KEY_4)
+	_slot_click(o, "unit4", 0)
+	click(o._row_box(0).position + Vector2(20.0, 9.0))  # a left click elsewhere (the action's name)
+	check("a left click elsewhere cancels the wait, binds nothing", o.capture.is_empty() and int(Pc.keys.unit4[0].k) == KEY_4 and not Pc.is_mouse(Pc.keys.unit4[0]))
+	_slot_click(o, "unit4", 0)
+	check("a left click on a slot waits again, never binds", o.capture == ["unit4", 0] and not Pc.is_mouse(Pc.keys.unit4[0]))
+	key(KEY_ESCAPE)
+	# a right click on a slot when nothing waits clears it, even while Right is bound
+	_slot_click(o, "unit1", 0)
+	_button(MOUSE_BUTTON_RIGHT)
+	check("unit1 on Mouse Right", Pc.key_name(Pc.keys.unit1[0]) == "Mouse Right")
+	o.scroll = 0
+	var rows: Array = o._rows()
+	for i in rows.size():
+		if rows[i].kind == "key" and rows[i].action == "unit1":
+			o.scroll = i
+	var at := o._row_box(0).position + Vector2(100.0, 9.0)
+	mouse(MOUSE_BUTTON_RIGHT, at, true)
+	mouse(MOUSE_BUTTON_RIGHT, at, false)
+	run(2)
+	check("a right click on a key slot clears it (Right being bound to it)", Pc.keys.unit1[0] == null and o.page == 2)
+	Pc.reset_keys()
+	check("reset: the Mouse column has its uses again", Pc.mouse_alt("back") == "Right, side Back" and Pc.mouse_alt("cam_up") == "Right-drag")
+	return text
+
+
+## Bound buttons act in a level, from the settings file as the game reads them: Right buys (the right-click cancel gives
+## way), the side Back held zooms out, Wheel Up moves the view a step per notch (the wheel's zoom gives way).
+func _mouse_binding_play(lv: String, by_tap: Array, text: String) -> void:
+	_reload(text)
+	Pc.rebind("zoom_out", 0, {"k": 0, "m": MOUSE_BUTTON_XBUTTON1, "alt": false, "ctrl": false, "shift": false})
+	Pc.rebind("cam_left", 0, {"k": 0, "m": MOUSE_BUTTON_WHEEL_UP, "alt": false, "ctrl": false, "shift": false})
+	Pc.rebind("cam_right", 0, {"k": 0, "m": MOUSE_BUTTON_WHEEL_DOWN, "alt": false, "ctrl": false, "shift": false})
+	_level(lv, 400)
+	_button(MOUSE_BUTTON_RIGHT)
+	run(31)
+	var by_right := [main.sim.food, main.sim.update_count, main.sim.creeps.size()]
+	check("a bound Mouse Right buys as a tap on the worker button does (%s, tap %s)" % [by_right, by_tap], by_right == by_tap)
+	_level(lv, 400)
+	var cam: GameCamera = main.world.camera
+	var z0: float = cam.zoom
+	Pc.fake_buttons[MOUSE_BUTTON_XBUTTON1] = true  # a headless Input does not follow the mouse's buttons
+	check("a button held counts for held()", Pc.held("zoom_out") and not Pc.held("zoom_in"))
+	mouse(MOUSE_BUTTON_XBUTTON1, Vector2(240, 160), true)
+	run(10)
+	var z1: float = cam.zoom
+	check("the side Back held zooms out (%.3f to %.3f), and does not pause" % [z0, z1], z1 < z0 and not main.menus.is_pause())
+	Pc.fake_buttons.clear()
+	mouse(MOUSE_BUTTON_XBUTTON1, Vector2(240, 160), false)
+	run(10)
+	var z2: float = cam.zoom
+	run(5)
+	check("let go, it stops (%.3f)" % z2, cam.zoom == z2 and not Pc.held("zoom_out"))
+	_level(lv, 400)
+	var steps := func(button: MouseButton, n: int) -> Array:
+		_level(lv, 400)
+		cam = main.world.camera
+		var t0: Vector2 = cam.trans
+		var zz: float = cam.zoom
+		for i in n:
+			mouse(button, Vector2(240, 160), true)
+			run(1)
+		run(3)
+		return [cam.trans - t0, cam.zoom - zz]
+	var button: MouseButton = MOUSE_BUTTON_WHEEL_UP
+	var one: Array = steps.call(button, 1)
+	if one[0] == Vector2.ZERO:
+		button = MOUSE_BUTTON_WHEEL_DOWN
+		one = steps.call(button, 1)
+	var three: Array = steps.call(button, 3)
+	check("a bound wheel moves the view a step per notch (1: %s, 3: %s), not the zoom" % [one[0], three[0]],
+		one[0].x != 0.0 and one[0].y == 0.0 and one[1] == 0.0 and three[1] == 0.0 and absf(three[0].x) > absf(one[0].x))
+	_level(lv, 10)
+	Pc.reset_keys()
+
+
+## A bound button acts in the menus too: the middle button as Back on the options menu.
+func _mouse_binding_menu() -> void:
+	tap(main.flow.current.menu.item_box("button_options").get_center())
+	run(90)
+	var o: OptionsScreen = main.flow.options
+	check("Options opens again", o != null and main.flow.current == o.screen)
+	Pc.rebind("back", 1, {"k": 0, "m": MOUSE_BUTTON_MIDDLE, "alt": false, "ctrl": false, "shift": false})
+	_button(MOUSE_BUTTON_MIDDLE)
+	run(120)
+	check("a bound Mouse Middle goes back from Options", main.flow.current != null and main.flow.current.name == "menu_main")
+	Pc.reset_keys()
+
+
 ## A fresh level for the PC checks, run `n` updates in.
 func _level(name: String, n: int) -> void:
 	main._start_level(name)
@@ -459,11 +619,13 @@ func _pc_checks() -> void:
 	check("a taken key swaps (cam_up gets Q)", int(Pc.keys.unit1[0].k) == KEY_W and int(Pc.keys.cam_up[0].k) == KEY_Q)
 	Pc.reset_keys()
 	check("reset keys", int(Pc.keys.unit1[0].k) == KEY_1 and int(Pc.keys.cam_up[0].k) == KEY_W)
+	var level_json := _mouse_binding_keys_page(o)
 	_dialog_checks()
 	# a rebound key works in the game: unit1 on Q buys as 1 did (below, after the comparison)
 	key(KEY_ESCAPE)
 	run(120)
 	check("Esc goes back from Options to the main menu", main.flow.current != null and main.flow.current.name == "menu_main")
+	_mouse_binding_menu()
 	# keyboard buying matches tapping: the same level twice, a tap on the worker button vs the key, same events after
 	var lv := "level11"
 	_level(lv, 400)
@@ -493,6 +655,7 @@ func _pc_checks() -> void:
 	var by_q := [main.sim.food, main.sim.update_count, main.sim.creeps.size()]
 	check("a rebound key (Q) buys the same", by_q == by_tap)
 	Pc.reset_keys()
+	_mouse_binding_play(lv, by_tap, level_json)
 	# the level 0 tutorial's scroll and zoom steps with the keyboard, the right button and the wheel; Enter = Next
 	_level("level0", 1)
 	var tut: Tutorial = main.sim.tutorial

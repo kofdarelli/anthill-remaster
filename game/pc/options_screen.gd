@@ -48,7 +48,7 @@ var on_back: Callable
 var row := 0
 var slot := 0
 var scroll := 0
-var capture := []  # [action, slot] while waiting for a key
+var capture := []  # [action, slot] while waiting for a key or a mouse button
 var _drag := -1  # the Picture / Keys row whose switch a finger holds
 var _clocks := {}
 
@@ -305,7 +305,7 @@ func _draw_pc(vis: Visualizer) -> void:
 	var dim := Color(col.r, col.g, col.b, col.a * 0.7)
 	if page == 2:
 		fit_label(vis, Rect2(o.x + 12.0, o.y + 164.0, 50.0, 16.0), small, "%d-%d of %d" % [scroll + 1, mini(scroll + ROWS, rows.size()), rows.size()], 7, dim)
-		var hint := "Press a key now (Esc: cancel)" if not capture.is_empty() else "Click a key to change it, right-click clears it"
+		var hint := "Press a key or mouse button (Esc: cancel)" if not capture.is_empty() else "Click a key to change it, right-click clears it"
 		fit_label(vis, Rect2(o.x + 66.0, o.y + 164.0, 174.0, 16.0), small, hint, 3, dim)
 	else:
 		fit_label(vis, Rect2(o.x + 12.0, o.y + 164.0, 228.0, 16.0), small, "Click a row or its switch, or use the arrow keys and Enter", 0, dim)
@@ -388,7 +388,7 @@ func _key_rows() -> Array:
 	out.append({"kind": "button", "label": "All keys", "value": "Defaults", "do": defaults})
 	out.append({"kind": "header", "label": "Action"})
 	for a in Pc.ACTIONS:
-		out.append({"kind": "key", "action": a[0], "label": a[1], "mouse": a[4]})
+		out.append({"kind": "key", "action": a[0], "label": a[1], "mouse": Pc.mouse_alt(a[0])})
 	return out
 
 
@@ -537,6 +537,7 @@ func _rows_input(gi: Dictionary) -> void:
 		_btn_down = ""
 	if not gi.tap:
 		return
+	capture = []  # a left click waiting for a key or button cancels the wait (on a key slot below it waits again)
 	for i in ROWS:
 		var k := scroll + i
 		if k >= rows.size() or not _row_box(i).has_point(gi.tap_pos):
@@ -558,23 +559,30 @@ func _rows_input(gi: Dictionary) -> void:
 		return
 
 
-## A right click at a screen point (PC): on a key slot it clears it; else it is Back. True when used here.
+## The key slot under a screen point on the Keys page, as [action, slot], or [] (also while a box or another page covers it).
+func slot_at(p: Vector2) -> Array:
+	if page != 2 or confirm != null:
+		return []
+	var rows := _rows()
+	for i in ROWS:
+		var k := scroll + i
+		if k < rows.size() and rows[k].kind == "key" and _row_box(i).has_point(p):
+			var x: float = p.x - _row_box(i).position.x
+			if x >= 92.0 and x < 180.0:
+				return [rows[k].action, 0 if x < 136.0 else 1]
+	return []
+
+
+## A right click at a screen point (PC) when no slot waits for a button: on a key slot it clears it; else it is Back.
+## True when used here. (While a slot waits, a right click is bound: main.gd gives it to mouse_event.)
 func right_click(p: Vector2) -> bool:
 	if confirm != null:
 		_confirm_done(false)
 		return true
-	if not capture.is_empty():
-		capture = []
+	var at := slot_at(p)
+	if not at.is_empty():
+		Pc.rebind(at[0], at[1], null)
 		return true
-	if page == 2:
-		var rows := _rows()
-		for i in ROWS:
-			var k := scroll + i
-			if k < rows.size() and rows[k].kind == "key" and _row_box(i).has_point(p):
-				var x: float = p.x - _row_box(i).position.x
-				if x >= 92.0 and x < 180.0:
-					Pc.rebind(rows[k].action, 0 if x < 136.0 else 1, null)
-					return true
 	return false
 
 
@@ -602,6 +610,19 @@ func key_event(e: InputEventKey) -> bool:
 	if b.k == KEY_ESCAPE and not b.alt and not b.ctrl:
 		capture = []
 		return true
+	Pc.rebind(capture[0], capture[1], b)
+	capture = []
+	return true
+
+
+## A mouse button's press while a slot waits: any button but the left one is bound (a conflict swaps), with the
+## modifiers held. True when used.
+func mouse_event(e: InputEventMouseButton) -> bool:
+	if capture.is_empty():
+		return false
+	var b: Variant = Pc.bind_of_mouse(e)
+	if b == null:
+		return false
 	Pc.rebind(capture[0], capture[1], b)
 	capture = []
 	return true
@@ -662,11 +683,15 @@ func key(a: String) -> bool:
 					"key":
 						capture = [r.action, slot]
 		"page_up":
+			if page != 2:
+				return true
 			wheel(-ROWS + 1)
-			row = maxi(row - ROWS + 1, 0) if page == 2 else row
+			row = maxi(row - ROWS + 1, 0)
 		"page_down":
+			if page != 2:
+				return true
 			wheel(ROWS - 1)
-			row = mini(row + ROWS - 1, rows.size() - 1) if page == 2 else row
+			row = mini(row + ROWS - 1, rows.size() - 1)
 		"back":
 			_back()
 		_:

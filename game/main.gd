@@ -423,10 +423,10 @@ func _pc_input(e: InputEvent) -> bool:
 		return false
 	var mb := e as InputEventMouseButton
 	var p := _screen(mb.position)
+	if mb.button_index != MOUSE_BUTTON_LEFT and _mouse_binding(mb, p):
+		return true
 	match mb.button_index:
 		MOUSE_BUTTON_LEFT:
-			if _options_capturing():
-				return true
 			if mb.pressed:
 				if not pcg.release_wait.is_empty():
 					pending.append(["Ended", [pcg.release_wait.pos]])
@@ -447,7 +447,7 @@ func _pc_input(e: InputEvent) -> bool:
 					_right_click(p)
 			return true
 		MOUSE_BUTTON_XBUTTON1:
-			if mb.pressed and not _options_capturing():
+			if mb.pressed:
 				_back_action()
 			return true
 		MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN, MOUSE_BUTTON_WHEEL_LEFT, MOUSE_BUTTON_WHEEL_RIGHT:
@@ -490,6 +490,38 @@ func _back_action() -> void:
 	_key_tap(MenuNav.back_point(menus_now))
 
 
+var _bound_down := {}  # mouse button index -> true while the press a binding took has not been let go
+
+
+## A mouse button other than the left one, before its hard-coded use (right-drag, the wheel's zoom, the side Back):
+## while the Keys page waits for a key the button is the new binding; otherwise a button some binding holds runs that
+## binding's actions, in a level and in the menus, as a key does. True when it took the event.
+func _mouse_binding(mb: InputEventMouseButton, p: Vector2) -> bool:
+	var i := int(mb.button_index)
+	if _options_capturing():
+		if mb.pressed:
+			flow.options.mouse_event(mb)
+		return true  # a button that cannot be bound is let go as well
+	if not mb.pressed:
+		return _bound_down.erase(i)
+	if not Pc.mouse_used(i):
+		return false
+	# on a key slot of the Keys page a right click clears the slot, whatever is bound to the button
+	if i == MOUSE_BUTTON_RIGHT and flow != null and flow.options != null and flow.current == flow.options.screen \
+			and not flow.options.slot_at(p).is_empty():
+		return false
+	if sim == null and flow != null and flow.state == 0:
+		if Pc.actions_of(mb, "menu").is_empty():
+			return false
+		flow._logos_end()  # any key or bound button ends the logos
+		_bound_down[i] = true
+		return true
+	if _bound(mb, p):
+		_bound_down[i] = true
+		return true
+	return false
+
+
 func _options_capturing() -> bool:
 	return flow != null and flow.options != null and flow.current == flow.options.screen and not flow.options.capture.is_empty()
 
@@ -519,8 +551,17 @@ func _pc_key(k: InputEventKey) -> bool:
 	if not k.echo and sim == null and flow != null and flow.state == 0:
 		flow._logos_end()
 		return true
+	return _bound(k, Vector2.ZERO)
+
+
+## The actions a key or a bound mouse button stands for, run as the key would: in a level (no menu open) the game's,
+## elsewhere the menus'. A wheel notch moves the view or zooms once (a held key does it every frame); p is a mouse
+## button's point in screen units. True when it took the event.
+func _bound(k: InputEvent, p: Vector2) -> bool:
+	var echo: bool = k is InputEventKey and (k as InputEventKey).echo
+	var notch := k is InputEventMouseButton and (k as InputEventMouseButton).button_index in Pc.WHEELS
 	var both := Pc.actions_of(k, "both")
-	if not k.echo:
+	if not echo:
 		for a in both:
 			match a:
 				"hd":
@@ -534,10 +575,12 @@ func _pc_key(k: InputEventKey) -> bool:
 					return true
 	var menus_now := _key_menus()
 	if sim != null and menus_now.is_empty():
-		if k.echo:
+		if echo:
 			return true
 		var acts := Pc.actions_of(k, "game") + both
 		for a in acts:
+			if notch and sim != null:
+				_notch(a, k as InputEventMouseButton, p)
 			match a:
 				"unit1", "unit2", "unit3", "unit4", "delete_trail":
 					pcg.actions.append(a)
@@ -550,11 +593,11 @@ func _pc_key(k: InputEventKey) -> bool:
 		return not acts.is_empty()
 	# a menu: its own keys first (the options menu), then the highlight
 	var acts := Pc.actions_of(k, "menu") + both
-	if sim != null and not k.echo and "pause" in Pc.actions_of(k, "game") and vis.world_menu != null \
+	if sim != null and not echo and "pause" in Pc.actions_of(k, "game") and vis.world_menu != null \
 			and main_pause():
 		acts = ["back"]  # P again: Continue
 	for a in acts:
-		if k.echo and not a.begins_with("menu_"):
+		if echo and not a.begins_with("menu_"):
 			continue
 		for m in menus_now:
 			if m is MenuScreen and (m as MenuScreen).on_key.is_valid() and (m as MenuScreen).on_key.call(a):
@@ -580,6 +623,24 @@ func _pc_key(k: InputEventKey) -> bool:
 				continue
 		return true
 	return false
+
+
+## A wheel notch bound to a camera or zoom action: one step, as Shift+wheel and the wheel do.
+func _notch(a: String, mb: InputEventMouseButton, p: Vector2) -> void:
+	var f := mb.factor if mb.factor > 0.0 else 1.0
+	match a:
+		"cam_up":
+			pcg.pan += Vector2(0.0, -PcGame.WHEEL_PAN * f)
+		"cam_down":
+			pcg.pan += Vector2(0.0, PcGame.WHEEL_PAN * f)
+		"cam_left":
+			pcg.pan += Vector2(-PcGame.WHEEL_PAN * f, 0.0)
+		"cam_right":
+			pcg.pan += Vector2(PcGame.WHEEL_PAN * f, 0.0)
+		"zoom_in":
+			pcg.zooms.append([pow(PcGame.WHEEL_ZOOM, f), p])
+		"zoom_out":
+			pcg.zooms.append([1.0 / pow(PcGame.WHEEL_ZOOM, f), p])
 
 
 func main_pause() -> bool:
