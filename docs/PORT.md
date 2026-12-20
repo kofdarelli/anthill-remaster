@@ -1083,7 +1083,13 @@ Raw definition bytes: `tools/oracle/export_creep_defs.py` now also writes each C
   def+0x20 AttackTargetGroup)`; `Simulator::AttackTarget` on each living creep among them (GameObject+0x40 == 0),
   in cell order; then `attackDone`, 1. AttackTarget keeps its own cooldown, so after the first shot the others in
   the same update only find it busy (as in the original).
-- None of the 240 s recordings (levels 8, 11, 21, 25) has a terror or AA bug yet; they come in later waves.
+- **Not compared with the oracle yet.** No oracle recording has a terror or AA bug: with no input, levels 8, 21 and
+  25 never lift FreezeSpawnSystem (600 s recordings `build/oracle/terror/level{8,21,25}.jsonl`: bunkers and guards
+  only; their first 240 s equal the old recordings), and level 8 played with only its two tutorial Next taps
+  (`tools/oracle/scripts/level8.py`, `build/oracle/level8.play.jsonl`) is lost in wave 3 of 9, before they come.
+  A recording needs a script that defends the hive into the later waves. The bot meets both bugs (level 8 won in
+  wave 8, levels 11 and 25 to waves 9 and 5) with no "not ported" message and no script error.
+- Checked: `tools/check_all.sh` MATCH x3; `tools/sweep.sh 240`: all 34 campaign levels MATCH (level 99 as before).
 
 ### The bot (`game/tests/bot.gd`, `tools/bot_all.sh`)
 
