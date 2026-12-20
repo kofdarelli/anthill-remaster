@@ -19,15 +19,18 @@ func _init() -> void:
 	var level_name: String = args[0] if args.size() > 0 else "level0"
 	var frames: int = int(args[1]) if args.size() > 1 else 100000
 	var mode: String = args[2] if args.size() > 2 else "commands"
+	# the recording's name when it is not the level's own (play.py --out NAME): build/oracle/NAME.play.jsonl,
+	# written to build/port/NAME.play.jsonl
+	var rec_name: String = args[3] if args.size() > 3 else level_name
 	var game := GameData.load_all()
 	var level := LevelData.load_level(level_name, game)
 	if level == null:
 		quit(2)
 		return
 	var root := ProjectSettings.globalize_path("res://").path_join("..").simplify_path()
-	var feed := _read_commands(root.path_join("build/oracle/%s.replay.jsonl" % level_name), mode)
+	var feed := _read_commands(root.path_join("build/oracle/%s.replay.jsonl" % rec_name), mode)
 	frames = mini(frames, int(feed.get("frames", frames)))
-	var touches := read_touches(root.path_join("build/oracle/%s.play.jsonl" % level_name)) if mode == "touches" else {}
+	var touches := read_touches(root.path_join("build/oracle/%s.play.jsonl" % rec_name)) if mode == "touches" else {}
 	var rng := Randomizer.new()
 	var rs: Dictionary = level.geo.rand_level_ctor
 	rng.set_state(int(rs.z), int(rs.w))
@@ -40,7 +43,7 @@ func _init() -> void:
 	sim.update()  # the load-frame update; play.py's frame 0 is the state after it
 	var out_dir := root.path_join("build/port")
 	DirAccess.make_dir_recursive_absolute(out_dir)
-	var f := FileAccess.open(out_dir.path_join(level_name + ".play.jsonl"), FileAccess.WRITE)
+	var f := FileAccess.open(out_dir.path_join(rec_name + ".play.jsonl"), FileAccess.WRITE)
 	# widescreen (ANTHILL_WIDE=1, window ANTHILL_WIDE_WINDOW, default 2560x1080): each recorded touch goes where a
 	# player of the wide window puts the finger (Wide.touch_to_window: a pinned button where it is drawn) and back
 	# through the window's own mapping (Wide.to_screen, Wide.remap_touch); it must come back the same point

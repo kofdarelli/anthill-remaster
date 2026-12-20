@@ -1,6 +1,6 @@
 """Play a level of the original game in the oracle with scripted touches, and record it.
 
-  .venv/Scripts/python.exe -B tools/oracle/play.py level0 [--every 6] [--twice]
+  .venv/Scripts/python.exe -B tools/oracle/play.py level0 [--every 6] [--twice] [--script NAME] [--out NAME]
 
 The script for a level is tools/oracle/scripts/<level>.py: a function play(bot) that drives the game
 with Bot's touch helpers (tap, drag, pinch, trail, buy, ...). Every touch goes through the same entry
@@ -177,8 +177,8 @@ def load_script(level):
     spec.loader.exec_module(m); return m
 
 
-def run(level, every):
-    script = load_script(level); t0 = time.time()
+def run(level, every, script_name=None):
+    script = load_script(script_name or level); t0 = time.time()
     g = boot.Game(); bot = Bot(g, level, every); bot.start(); t1 = time.time(); err = None
     try:
         script.play(bot)
@@ -189,19 +189,22 @@ def run(level, every):
 
 def main():
     level = sys.argv[1]; every = int(sys.argv[sys.argv.index("--every") + 1]) if "--every" in sys.argv else 6
-    g, bot, err, t0, t1 = run(level, every)
+    # --script NAME: play with tools/oracle/scripts/NAME.py; --out NAME: write build/oracle/NAME.play.jsonl / .json
+    script_name = sys.argv[sys.argv.index("--script") + 1] if "--script" in sys.argv else None
+    name = sys.argv[sys.argv.index("--out") + 1] if "--out" in sys.argv else level
+    g, bot, err, t0, t1 = run(level, every, script_name)
     OUT.mkdir(parents=True, exist_ok=True)
     text = "".join(json.dumps(r, separators=(",", ":")) + "\n" for r in bot.rows)
-    (OUT / f"{level}.play.jsonl").write_text(text, encoding="utf-8")
+    (OUT / f"{name}.play.jsonl").write_text(text, encoding="utf-8")
     info = {"level": level, "frames": bot.frame, "game_seconds": round(bot.frame / 60, 2), "ingame_from_frame": bot.start_frame,
             "ended": bot.ended, "script_error": err, "system_state_at_end": g.state, "last_stats": bot.rows and next((r["stats"] for r in reversed(bot.rows) if "stats" in r), None),
             "touches": sum(1 for r in bot.rows if "touch" in r), "signals": bot.signals,
             "seconds_wall": round(time.time() - t1, 1), "boot_seconds": round(t1 - t0, 1),
             "godot_errors": g.G.godot_errors, "oracle_errors": g.E.errors[3:], "sha256": hashlib.sha256(text.encode()).hexdigest()}
     if "--twice" in sys.argv:                                     # a second boot and play: the same file?
-        _, bot2, err2, _, _ = run(level, every)
+        _, bot2, err2, _, _ = run(level, every, script_name)
         info["second_run_identical"] = bot2.rows == bot.rows and err2 == err
-    (OUT / f"{level}.play.json").write_text(json.dumps(info, indent=1) + "\n", encoding="utf-8")
+    (OUT / f"{name}.play.json").write_text(json.dumps(info, indent=1) + "\n", encoding="utf-8")
     print(json.dumps({k: info[k] for k in ("level", "frames", "game_seconds", "ended", "script_error", "system_state_at_end", "last_stats", "touches", "seconds_wall", "sha256", "second_run_identical") if k in info}, indent=1))
 
 
