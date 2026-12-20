@@ -98,7 +98,8 @@ func _ready() -> void:
 ## continues over it (Visualizer's transition) and its clocks count from the boot frame it starts on.
 func _load_level(name: String) -> void:
 	level_name = name
-	run = LevelRun.make(name, not standalone, flow.text if flow != null else {}, [] if standalone else save.upgrades)
+	run = LevelRun.make(name, not standalone, flow.text if flow != null else {}, [] if standalone else save.upgrades,
+		0 if standalone else save.used_stars())
 	sim = run.sim
 	world = run.world
 	level = run.level

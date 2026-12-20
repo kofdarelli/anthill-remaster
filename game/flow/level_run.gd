@@ -20,7 +20,9 @@ var sounds: LevelSounds
 
 ## The level from its start (its loading overlay, then the game); with_menus: the pause and game over menus;
 ## upgrades: the ones bought (World::InitializeStep1's UpdateOverrides: Upgrades.apply), none in the oracle checks.
-static func make(name: String, with_menus := true, text := {}, upgrades: Array = []) -> LevelRun:
+## used_stars: SessionSystem::GetUsedStarsCount (the stars spent on upgrades), which the SpawnSystem's constructor keeps
+## in +4 for Infinity mode's GroupItem MaxPlayerUpgradeLevel; 0 in the oracle checks.
+static func make(name: String, with_menus := true, text := {}, upgrades: Array = [], used_stars := 0) -> LevelRun:
 	var r := LevelRun.new()
 	r.level_name = name
 	r.vis = Visualizer.new()
@@ -31,6 +33,7 @@ static func make(name: String, with_menus := true, text := {}, upgrades: Array =
 	var rs: Dictionary = r.level.geo.rand_level_ctor
 	rng.set_state(int(rs.z), int(rs.w))
 	r.sim = Simulator.new(r.level, rng)
+	r.sim.spawns.used_stars = used_stars
 	r.sim.load_level()
 	r.world = GameWorld.new(r.sim)
 	r.sim.make_interfaces = true
