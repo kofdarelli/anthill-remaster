@@ -241,6 +241,7 @@ func _sprite(def: String, label: String, xf: Transform2D, age: int, out: Array, 
 
 const _DEPTH := {"@depth": true}
 const DRAW_GROUPS := {"dirt": 0, "ground": 1, "air": 2}
+const PLAY_ONCE_CREEPS := ["bunker", "shieldbug", "shieldbug_attack"]
 
 
 ## Visualizer::EntityAdded / EntityRemoved and Update (UpdateGameObjects, UpdateEffectObjects,
@@ -286,8 +287,18 @@ func _update_objects(world: GameWorld) -> void:
 		var list: Variant = d.get("Sprites", null)
 		if list is Array and (list as Array).size() > 0:
 			spr = String(list[int(c.get("sprite", 0)) % (list as Array).size()])
-		_obj(c, spr, "creep", int(DRAW_GROUPS.get(String(d.get("DrawGroup", "ground")), 1)),
+		var co := _obj(c, spr, "creep", int(DRAW_GROUPS.get(String(d.get("DrawGroup", "ground")), 1)),
 			GameData.num(d, "HeightPriority", 0.0), seen)
+		# EntityAdded (0x2d0528, case 0): the root of a "bunker", "shieldbug" or "shieldbug_attack" creep plays once
+		# (+0xe6 = 0, a done clip back to frame 0, +0xe4 = 1, +0xe6 = 1); other creeps wait for their label. The
+		# bunker's sprite has no labels, so it plays its 50 frames (the dirt hole fading in, its 12 dirt dots
+		# growing) and stays on the last
+		if not co.is_empty() and co.fresh and String(c.type) in PLAY_ONCE_CREEPS:
+			var root: SpriteClock = co.clock
+			root.once = false
+			root.restart_if_done()
+			root.playing = true
+			root.once = true
 	for e in sim.effects:
 		if e.alive:
 			var o := _obj(e, String(e.name), "fx", int(e.group), 0.0, seen)
@@ -1184,9 +1195,10 @@ func _label_at(box: Rect2, font: BmFont, text: String, align: int, color: Color,
 ## Toolbar's banners, driven as Simulator::Update drives them: ToolbarBanner (ui_banner) shows "Final Wave" when the
 ## last wave starts (Simulator::NewWave) and "20 seconds left" when the level's time left
 ## (SpawnSystem::GetTotalTimeLeft) rounds to 20 (Toolbar::SetTimeLeft); ToolbarSimpleBanner (ui_banner2) counts the
-## last ten seconds. Each runs its menu's clocks first (UserInterface::Update), the Show (SetText, intro) comes after:
+## last ten seconds; the ant limit's "Ant Limit Reached!" (Simulator::TryBuyAnt) shows on the simple banner from the
+## input, before the clocks run. Each runs its menu's clocks (UserInterface::Update) before the simulator's Shows:
 ## ToolbarBanner::Update (0x39e4..) starts the outro as soon as the intro is over; ToolbarSimpleBanner::Update after
-## its hold time (Show's second argument, 0 here).
+## its hold time (Show's second argument: 0 for the countdown (SetTimeLeft 0x3779d4), 0.5 s for the ant limit).
 ## ToolbarBanner::Draw: a PrimitiveBatch (identity) rect over label_banner_bg's box in colour (0, 0, 0, its sprite
 ## alpha), then the menu (ui_banner) and its text; then the simple banner's menu and text.
 func _banners(sim: Simulator, view2: Array) -> void:
@@ -1195,14 +1207,17 @@ func _banners(sim: Simulator, view2: Array) -> void:
 		_banner.on_update = _banner_update
 		_simple = GameMenu.make(ingame, "ui_banner2")
 		_simple.on_update = _simple_update
-	_banner_update(_ui_dt)
-	_simple_update(_ui_dt)
 	for e in sim.events:
 		if e[0] == "MaxCount":
-			# Simulator::TryBuyAnt at the level's limit: Toolbar::ShowCustomSimpleBanner("game_ui_maxcount")
+			# Simulator::TryBuyAnt at the level's limit: Toolbar::ShowCustomSimpleBanner("game_ui_maxcount", 0.5)
+			# (0x37b558: mov r2, #0x3f000000; ToolbarSimpleBanner::Show stores it in +0x7c). The buy button fires in
+			# World::Input, before UserInterface::Update: the intro already runs this frame (oracle level26.larva,
+			# frames 2690-2770: the banner's alpha equal frame by frame)
 			_simple_text = _text.get("game_ui_maxcount", "")
-			_simple_hold = 0.0
+			_simple_hold = 0.5
 			_simple.start_animation(GameMenu.INTRO)
+	_banner_update(_ui_dt)
+	_simple_update(_ui_dt)
 	var waves: Array = sim.spawns.waves
 	if waves.size() > 0:
 		if sim.spawns.wave_index == waves.size() - 1 and _last_wave != sim.spawns.wave_index:
