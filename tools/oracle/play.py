@@ -179,7 +179,9 @@ def load_script(level):
 
 def run(level, every, script_name=None):
     script = load_script(script_name or level); t0 = time.time()
-    g = boot.Game(); bot = Bot(g, level, every); bot.start(); t1 = time.time(); err = None
+    g = boot.Game(); bot = Bot(g, level, every)
+    if hasattr(script, "before"): script.before(bot)         # e.g. hooks that must be in place when the level is made
+    bot.start(); t1 = time.time(); err = None
     try:
         script.play(bot)
         if hasattr(script, "after"): script.after(bot)          # e.g. leave the end screen
