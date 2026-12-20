@@ -17,6 +17,7 @@ const KEY_ZOOM := 1.025  # per frame, the zoom keys (= / -)
 const WHEEL_ZOOM := 1.1  # per wheel step
 const WHEEL_PAN := 40.0  # screen units per Shift+wheel step
 const EDGE := 6.0  # screen units from the window's edge where edge scrolling starts
+const HANDLE_REACH := 1.6  # the trail handle's grab distance, times the original's 48 screen units, for the mouse
 const REPEAT_FIRST := 24  # frames before a held buy key repeats
 const REPEAT_EVERY := 8  # then every 8 frames (7.5 a second)
 const UNITS := ["worker", "soldier", "spitter", "bomber"]

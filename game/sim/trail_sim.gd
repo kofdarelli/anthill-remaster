@@ -31,6 +31,9 @@ var bt_clamped := false  # +0xa2
 var bt_clamp := Vector2.ZERO  # +0xa4
 var bt_min := 0.0  # +0x90: the hive's radius (StartTrail's third argument)
 var bt_reach := 1.0  # Trail+0x2c: 1 / camera zoom, set by PostUpdate
+## How far from the trail's end (the white handle) a press still takes it, times the original's 48 screen units. PC play
+## makes it larger: a mouse pointer is less sure than a fingertip and a miss would otherwise start nothing.
+var reach_scale := 1.0
 ## Widescreen play only (main.gd sets it; zero everywhere else, so the original's rule is unchanged): the window's
 ## margin around the original screen in screen units. The edge scroll then starts at the same distance from the
 ## window's edge as on the phone's 3:2 screen.
@@ -360,7 +363,7 @@ func input(cgi: Dictionary) -> bool:
 				_edge_scroll()
 				return true
 		elif bt_state == 1 and (down or tap):
-			var reach := F32.mul(bt_reach, 48.0)
+			var reach := F32.mul(bt_reach, 48.0 * reach_scale)
 			var e := end_point()
 			var off := Vector2(F32.sub(pt.x, e.x), F32.sub(pt.y, e.y))
 			if F32.sqrt32(F32.mla(F32.mul(off.x, off.x), off.y, off.y)) < reach:

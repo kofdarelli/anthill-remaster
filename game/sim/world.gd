@@ -17,6 +17,9 @@ var camera: GameCamera
 var input_handler := InputHandler.new()
 var zoom_total := 0.0  # World+0xec
 var scroll_total := 0.0  # World+0xf0
+## PC play turns it off: a one-finger drag that no button, handle or trail took does not pan (the mouse's left button
+## draws; the view moves by the right or middle drag, the keys and edge scrolling). The phone keeps the original's.
+var finger_pans := true
 ## Simulator::Input(gi) -> consumed (Simulator.input).
 var simulator_input: Callable
 
@@ -78,7 +81,7 @@ func input() -> void:
 	var d: Vector2
 	if pinch:
 		d = gi.zoom_delta
-	elif not consumed and gi.slide:
+	elif finger_pans and not consumed and gi.slide:
 		d = gi.slide_delta
 	else:
 		if scroll_total > 300.0:

@@ -106,6 +106,8 @@ func _load_level(name: String) -> void:
 	menus = run.menus
 	frame = 0
 	if pcg != null:
+		world.finger_pans = false
+		sim.trail_sim.reach_scale = PcGame.HANDLE_REACH
 		vis.pc_toolbar_extra = pcg.draw_toolbar_hints
 		vis.pc_interfaces_extra = pcg.draw_popup_hints
 		pcg.release_wait = {}
