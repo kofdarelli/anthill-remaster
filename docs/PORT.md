@@ -557,6 +557,64 @@ DrawFloaters walks the floater map (Visualizer+0xd0, HashOrder) calling FontLayo
 logs all the FontLayout::Draw calls before any glyph quad reaches QuadBatch::AddEntry (frame 7030: three fonts,
 then three quads in the same order). The port collects the glyphs and adds them after the walk; 7030 now equal.
 
+### Projectiles, shadows and flight heights (drawn, 2026-12-20: `Visualizer._update_objects`, `_draw_group`, `_draw_shadows`)
+
+Read from the machine code (evidence C), then checked against the oracle's draw lists (B):
+
+- **EntityAdded case 2** (0x2d0528): a projectile gets a VisualProjectile only when its definition names a sprite
+  (ProjectileDefinition+8): the bombs (`ant_spitter_projectile`), `bomberwasp_projectile`, the spitters' shots,
+  `mortar_bug_projectile`, `aa_fly`. Death explosions and the burners have none: the burner's fire is only its
+  `bombsplat` hit effects (one every 0.4 s), already drawn as effects. The sprite's root plays (looping, restarted if
+  done), then UpdateProjectiles runs once with a zero time. The draw group is the definition's +0x0c (copied to
+  Projectile+0x24): 1 for most, 2 for `aa_bug_projectile`, 3 for the mortar shell.
+- **UpdateProjectiles** (0x2ce9a8): the sprite at the projectile's position (+0x14) and angle (+0x1c), no scale;
+  `Sprite::SetDepth(+0x20)` (every node's depth = the height: the quads' model z); held on the animation label
+  (+0x90, "idle": the constructor's TriggerAnimation, nothing else sets it) with that frame's first visible child
+  playing, looping. While +0x20 != 0 a `blobshadow` sprite stands at the projectile's position.
+- **Height** (+0x20): only the mortar shell (kind 0) has one, set by Simulator::UpdateProjectile (0x394568) before it
+  moves: t = total - d (total = Projectile+0x48, the start's distance to the aim point; d the distance now),
+  h = 0.5 x float32((float32(t x total) - t^2) x 0.001 in double): a parabola, total^2 / 8000 at the top. The
+  simulation does not keep it (it changes nothing there), so the Visualizer computes it from the shell's position
+  before each update (`_mortar_height`).
+- **Game objects** (UpdateGameObjects 0x2cc0c4) do the same with their Entity+0x20: SetDepth (the ant bomber's 1..13,
+  the bomber bug's 15, 0 for walkers) and a `blobshadow` while it is not 0. The port had put every air quad at z = 1;
+  now a creep's quads stand at its height (oracle level 1 frame 285: the bomber at z 13), an effect's at its bitmap's
+  depth (1) as before.
+- **Draw order**: Visualizer::Draw(group) draws the projectiles last, after the effects, in the walk order of the
+  projectile map (Visualizer+0x54, `HashOrder`). DrawShadows (its own Begin with the world view, after the parallax
+  layers) walks the game object map, then the projectile map. Groups 2 and 3 are both drawn through the parallax
+  effect with the identity view (World::Draw): the mortar shells rise towards the camera with their arc.
+
+Checks (`tools/port_draws.sh <name> <frames>`, whole draw lists; oracle `tools/oracle/draw_frames.py`, which now takes
+`--play REC` (a play.py recording's touches), `--script NAME` (its `before`) and `--heal` (the immortal hive); the
+port's `draw_frames.gd` takes the same through `ANTHILL_UPGRADES` and `ANTHILL_IMMORTAL_HIVE=1` and writes under
+`ANTHILL_PORT_DIR`):
+
+- `level1` (airstrikes: the bomber's height and shadow, its bomb, `bombsplat`, `bombcursor`): frames 230, 260, 280,
+  285, 290, 296, 300, 320, 780, 1800: **10 of 10 EQUAL** (before: 0 of 10; the bomb, the shadow and the bomber's z
+  were missing or wrong).
+- `level1.burn` (`--play level1.burn --script level1_burn --heal`, the burners): 290, 300, 320, 350, 400, 445, 480,
+  1500: **8 of 8 EQUAL**.
+- `level21.bomber_immortal` (`--play level21.bomber_immortal --heal`: the bomber bug at height 15 with its shadow,
+  `bomberwasp_projectile` bombs, `explosion`): 5760, 5970, 5985, 6000, 6015, 8010, 8595, 8865: every projectile,
+  shadow, flyer and effect quad equal; the frames still differ by 6 group-0 objects that are not projectiles (below).
+- `level20.mortar` (new recording: `ANTHILL_PLAY_SECONDS=160 play.py level20 --script immortal_hive --out
+  level20.mortar`; the first mortar bug comes in wave 3, its first shell at frame 6640, aimed at the hive): 6640,
+  6645, 6700, 6750, 6800, 6865, 6870, 6880: the shell (group 3, z = its arc height, 40.839 at 6750 in both), its
+  shadow and the `explosion` equal; the same 6 group-0 objects differ, and one UserInterface item (below).
+- Unchanged: `level0` 22 of 22 (to 10670) and 27 of 27 (10676-10900, `--no-world-quads`); `boot` 83 of 84 as before
+  (frame 700 is a level frame the boot script does not reach).
+
+Left, not projectiles (found on these frames, not looked into): 6 group-0 objects of levels 20 and 21 (sheet rect
+220,1020 100 x 100 in colour 0xfdfdfdfd with 12 small 9 x 9 quads each) that the port draws as one quad in colour 0 at
+scale 0.74: most likely the milk larvae, which the simulation does not port yet; and in level 20 a UserInterface
+item drawn by the original (a skull in a ring with an arrow at the screen's edge: the marker pointing at the
+off-screen mortar bug), which the port does not have.
+
+Not compared with the oracle: the anti-air shots (`aa_fly`, group 2; the only recording with AA bugs,
+`level8.strike`, leaves the oracle at frame 5220, before they come) and the player's spitters' shots (no recording
+buys spitters). They go through the same code as the compared kinds.
+
 ### The game from the boot (ported: `game/flow/`, 2026-12-18)
 
 `GameFlow` runs `System::Update`/`Draw` from the first frame; `game/tests/draw_frames.gd boot` writes its draw lists,
@@ -1251,10 +1309,8 @@ Regression checks after these changes: `tools/check_all.sh` MATCH x3; `tools/swe
 ## Not ported yet
 
 Obstacle pushes in ActiveTrailInput (level 0's only polygon is the world rim; a warning is printed if reached),
-the upgrades menu's two native message boxes; the spitter and its projectiles; the remaining bug machines; the
 the spitter's upgrades and the soldier's grenades in play (their definitions are already rewritten);
-healing resources, milk larvae, DisbandGroup; the credits screen; the projectiles are not drawn yet. Machines and
-instructions not ported: none known (the port prints "instruction ... not ported" once and the creep stands if one is reached).
+healing resources, milk larvae, DisbandGroup. Machines and instructions not ported: none known (the port prints "instruction ... not ported" once and the creep stands if one is reached).
 (Infinity mode's waves are ported, see "Infinity mode" below.)
 
 ## Infinity mode (level 99, 2026-12-20)
