@@ -1000,10 +1000,38 @@ and the PC settings stay). The oracle has no stand-in for the native box, so it 
   24 updates every 8; with the trail pop-up open 1-3 run its TrailMenuResult (not for a disabled kind) and Esc / right
   click its cancel. Delete runs the selected trail's delete button (CancelCreepTrail); Esc / right click deselect a
   selected trail (what a tap does), else Esc and P pause (World::DoPause, as the pause button), and the window losing
-  focus pauses. Enter / Space press the tutorial's Next (while it is shown and enabled).
+  focus pauses. Enter presses the tutorial's Next (while it is shown and enabled); Space does in the menus only: in a
+  level a key bound to a level action takes it alone, and Space is the draw-trail key (below).
   A *left click on a trail selects it*: a click shorter than the 0.2 s hold that lands within 24 units of a creep trail,
   not on a button or the trail being drawn, keeps the finger down until the InputHandler's hold has selected the trail
   (TrailSimulator's hold part), then lifts it; only the touches change, so a replay of them gives the same game.
+  *The press the hill's handle waits for* (2026-12-21, `PcGame.left_down` / `_feed_handle_press`): the owner, on level 0
+  in Exclusive fullscreen, drew the soldier trail, then at "clean up" ("Victory! Now quickly draw worker trails to
+  collect the corpses!") could draw nothing for the rest of the level. Cause: a trail was selected (its delete X up).
+  A finger held still 0.2 s on a trail selects it, and every trail starts at the hill, so a press at or near the
+  handle while no build trail waits there (the moment after a pop-up pick, a cancelled trail retracting for 0.2-0.9 s)
+  or a slow start of a drag selects one. TrailSimulator::Input then cancels the build trail and PostUpdate starts none
+  while a trail is selected: no drag draws until the selection is cleared. The original clears it with a tap
+  (TrailSimulator::Input's first branch); on the PC a click near the hill was turned by the click-to-select above into
+  a hold on the trails that start there, which selected the trail again, every time. Oracle evidence:
+  `tools/oracle/scripts/trail_hold.py` (`level0.trail_hold`): a trail cancelled on its pop-up at 5229, at once a press
+  held on the handle: SelectTrail at the hill's point (578.6, 522.3) from 5242, CancelBuildTrail, no ResumeDraw while
+  selected; the port's replay of those touches is equal (`play_compare.sh level0 100000 touches` on that recording).
+  The PC now: a click within the handle's reach is never made a hold; a press there while no trail waits is held back
+  (no touch yet) until the hill's trail is there, a selected trail deselected first as a tap does, then goes in as it
+  was (after 90 updates without a trail, as it was anyway). Holding the *draw-trail key* (Space, rebindable, "Draw trail
+  (hold)") a left press anywhere in the field (not on a HUD button or the message band) goes in at the handle itself
+  and the pointer's place one update later (one point per update reaches the simulation: both in one update would leave
+  only the far one), so the trail starts at the hill and follows the pointer, for any trail kind. Without the key a far
+  press draws nothing and moves nothing. Only the touches change: replays give the same game.
+  Check: `tools/pc/leftdrag.sh` also runs `tools/pc/tutorial_play.gd`, level 0's whole tutorial played in the real
+  window as a player plays it (main.gd's updates on the engine's physics ticks, uncapped frames, VSync off, the mouse
+  in window pixels), 16:9 windowed and Exclusive fullscreen: every trail the tutorial asks for, a trail selected then
+  a click and a drag on the handle, the handle held while a cancelled trail retracts, the handle moved round the screen
+  and zoomed, Space + drag at do_path and clean up, trails after the tutorial. Before the change, Exclusive fullscreen:
+  a trail selected at clean up, `build_trail 0 selected 43` for the rest of the level (12 failed).
+  The tests now pass `--log-file build/logs/...`: run without it, every test run rotated the game's own logs in the
+  user folder (`%APPDATA%/AnthillRemaster/logs`).
   *Menus*: the arrow keys move a highlight (the button's own "active" look; dialog choices' labels in gold), Enter taps
   the highlighted button (a finger down on its centre and up two updates later), Esc / Backspace tap the back button
   (Back, Cancel, the pause menu's Continue), Page Up / Down and the wheel turn the best scores' pages and scroll the Keys
