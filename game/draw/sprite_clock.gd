@@ -30,6 +30,7 @@ var name := ""  # the instance name (+0x134 holds the definition's; menu items a
 var pos: Variant = null  # +0x10/+0x14 set by a menu item (SpriteSetPosition): replaces the instance's position
 var scale: Variant = null  # SpriteSetScale (a Vector2): replaces the instance's scale
 var tint: Variant = null  # SpriteSetColor (a Color): replaces the instance's colour
+var rot: Variant = null  # +0x28 set by code (UserInterface::Update: a pointer's arrow): replaces the instance's rotation
 var all_kids := false  # +0x6c: update every visible child, in its frame range or not (an AbstractMenu's switch sprite)
 
 

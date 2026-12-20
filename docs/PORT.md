@@ -607,13 +607,51 @@ port's `draw_frames.gd` takes the same through `ANTHILL_UPGRADES` and `ANTHILL_I
 
 Left, not projectiles (found on these frames, not looked into): 6 group-0 objects of levels 20 and 21 (sheet rect
 220,1020 100 x 100 in colour 0xfdfdfdfd with 12 small 9 x 9 quads each) that the port draws as one quad in colour 0 at
-scale 0.74: most likely the milk larvae, which the simulation does not port yet; and in level 20 a UserInterface
-item drawn by the original (a skull in a ring with an arrow at the screen's edge: the marker pointing at the
-off-screen mortar bug), which the port does not have.
+scale 0.74: most likely the milk larvae, which the simulation does not port yet. (The level 20 UserInterface item,
+the skull marker at the screen's edge, is ported now: next section.)
 
 Not compared with the oracle: the anti-air shots (`aa_fly`, group 2; the only recording with AA bugs,
 `level8.strike`, leaves the oracle at frame 5220, before they come) and the player's spitters' shots (no recording
 buys spitters). They go through the same code as the compared kinds.
+
+### The boss pointer at the screen's edge (drawn, 2026-12-20: `Visualizer._update_pointers`, `_draw_pointers`)
+
+The skull in a ring with an arrow at the screen's edge is a UserInterface **Pointer** (UserInterface+0x1c, a vector
+of {id, sprite, position, time left}), read from the machine code (evidence C):
+
+- **Who gets one.** Simulator::CreateCreep calls UserInterface::AddPointer(position, CreepDefinition+0x108, 30 s) when
+  the definition names a `WarningPointer`: `boss_cursor` for **greenboss, supergreenboss, mortarbug, deerbug, aabug**
+  (creeps.xml; no other creep has one). Simulator::UpdateSpawnSystem also adds a `warning_cursor` (the same
+  arrow, its own icon `warning_icon_anim`) for each spawn of an Infinity-mode special event (SpawnSystem::GenerateWave pushes the event's place to
+  SpawnSystem+0x18; UpdateSpawnSystem takes them last first) - `SpawnSystem.warnings`, the only change in game/sim.
+  CreepSimulator::UpdateCreeps moves the pointer to the creep's place (UpdatePointer, before the creep's move) and
+  DestroyEntity removes it. AddPointer: the sprite plays (PlayAll), is updated once with a zero time and stands at the
+  place with its `arrow` child shown at the instance's rotation; the ids count from 1.
+- **UserInterface::Update** (0x36dc68; World::Update runs it after Camera::Update, before Simulator::Update, so it
+  sees the pointer as the last frame's update left it): rect = the camera's view rect (+0x68) moved in 20 on every
+  side. Outside it, the sprite goes where the line from the rect's centre to the pointer leaves the rect
+  (fpRect::CollidesEdge: top, left, bottom, right, the first edge crossed; fpLineSegment2::Collides gives the point),
+  `arrow` shown (Sprite+0x5c) and turned (Sprite+0x28 replaces the instance's rotation) to GetAngle(the unit vector from
+  that point to the pointer), and the time runs down by the frame's time. Inside: the sprite on the pointer, `arrow`
+  hidden, the time runs down 15 times as fast. At 0 the pointer goes: **30 s off the screen, 2 s on it**, even while
+  the creep lives (level 20: the mortar bug's marker is gone from frame 7615). The sprite clock runs on the frame's
+  time (`warning_boss_icon_anim`: the ring's pulse).
+- **UserInterface::Draw** (0x36c674): Begin(world view), each pointer's sprite in the vector's order, then the
+  toolbar. Quads: `arrow` (`warning_cursor_gfx`, scale 0.5), then the icon; model z = the bitmap's depth (1).
+- **Widescreen.** `Visualizer.edge_margin` (main.gd: Wide.margin, the same as the trail's edge scroll) widens the
+  camera's rect by the margin / zoom on each side, so the marker stands at the window's edge, 20 units in, and counts
+  as on the screen when the window shows the creep. Zero under the checks (the original's rect). HD comes through the
+  Painter's Atlas.texture like every quad.
+
+Checks (`tools/port_draws.sh level20.mortar <frames>` with `ANTHILL_IMMORTAL_HIVE=1`; new oracle frames from
+`draw_frames.py level20 ... --play level20.mortar --script immortal_hive --heal`): the UserInterface::Draw quads of
+5808-5810 (none), 5811 (the mortar bug made: the marker at its spawn point, arrow at the instance's rotation), 5812,
+5813, 6000, 6300, 6640, 6645, 6700, 6750, 6800, 6865, 6870 (camera shake), 6880, 7590-7610 (on the top edge, turned
+towards the bug) and 7615, 7620, 7700 (gone after 30 s): same quads, sheet rects, colours and matrices; every number
+within 1e-4 except 6300 (0.008 units, the walking bug). The frames' other differences are the 2-6 larvae quads (above).
+`tools/check_all.sh` MATCH x3; `level0` 22 of 22 and 27 of 27 unchanged. Pictures: `build/shots/level20.mortar_<f>_side.png`
+(5811, 6300, 6750, 6870, 7610, 7615) and the widescreen window `build/shots/wide/2560x1080_level20_{6000,6750}.png`
+(`tools/wide/shots.gd ... 2560 1080 p`).
 
 ### The game from the boot (ported: `game/flow/`, 2026-12-18)
 

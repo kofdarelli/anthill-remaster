@@ -5,6 +5,8 @@ extends SceneTree
 ## with the recorded touches (build/oracle/level0.play.jsonl), level frames 1500 and 5000, the won screen (10530).
 ## RUN "b": the same to level frame 1500, then the pause button where it is drawn, the pause menu.
 ## RUN "e": level frame 5000, then the camera dragged against the level's top left edge (what lies beyond it).
+## RUN "p": level 20 from build/oracle/level20.mortar.play.jsonl (immortal hive): the off-screen mortar bug's pointer
+## at the window's edge, frames 6000 and 6750 (level20_<f>).
 ## RUN "m": the menus only (title, territory, map), then the map's Back clicked where it is drawn (pinned to the
 ## window's bottom left corner) and checked: the map closes ("map_back").
 ## Taps go in as mouse events at the window point where the item is drawn (Wide.to_window), so the window's own
@@ -109,6 +111,20 @@ func _run(run_name: String) -> void:
 			await shot("map_back")
 			quit(0)
 			return
+	if run_name == "p":
+		# level 20 from the recording level20.mortar (its touches, the hive kept alive as scripts/immortal_hive.py does):
+		# the mortar bug off the screen and its pointer at the window's edge (frame 6750), on the screen (6000 is off too)
+		main._load_level("level20")
+		const RP := preload("res://tests/replay_play.gd")
+		main.replay = RP.read_touches(rootdir.path_join("build/oracle/level20.mortar.play.jsonl"))
+		main.run.after_update = func() -> void:
+			if not main.sim.hive.is_empty():
+				main.sim.hive.hp = main.sim.hive.maxhp
+		for f in [6000, 6750]:
+			await step(f + 1 - main.frame)
+			await shot("level20_%d" % f)
+		quit(0)
+		return
 	# the level again from its first frame without the menus' fade-in, as the recording was made (tools/oracle/play.py:
 	# level frame 0 = boot frame 316), so the recorded touches play the same game; the pause and won menus are kept
 	main._load_level("level0")

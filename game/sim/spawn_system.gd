@@ -18,6 +18,10 @@ var due: Array = []
 var waves: Array = []
 var wave_index: int = 0
 var time: float = 0.0
+## SpawnSystem+0x18: the places of the special events' spawns made by GenerateWave (Infinity mode); drawing only:
+## Simulator::UpdateSpawnSystem hands each (last first) to UserInterface::AddPointer("warning_cursor") and empties
+## it. The Visualizer takes them (Visualizer._update_pointers).
+var warnings: Array = []
 ## Diagnostics.
 var errors: PackedStringArray = []
 
@@ -307,6 +311,7 @@ func _generate_wave() -> void:
 						var pos: Vector2 = _deck_draw(inf.pos_decks[ev.name])
 						heap_push(queue, {"res": not _level.is_creep(ev.type), "type": ev.type, "name": "",
 							"x": pos.x, "y": pos.y, "time": 0.0})
+						warnings.append(pos)  # SpawnSystem+0x18: a "warning_cursor" for each (Simulator::UpdateSpawnSystem)
 					tries = 0
 				if tries <= 0:
 					break

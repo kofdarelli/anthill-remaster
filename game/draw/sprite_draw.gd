@@ -137,7 +137,7 @@ static func flatten_live(s: SceneFile, node: SpriteClock, xf: Transform2D, color
 			continue
 		var base: Vector2 = kid.pos if kid.pos != null else Vector2(inst.x, inst.y)
 		var pos := base + Vector2(k.get("x", 0.0), k.get("y", 0.0))
-		var rot: float = inst.rot + k.get("rot", 0.0)
+		var rot: float = (float(kid.rot) if kid.rot != null else float(inst.rot)) + k.get("rot", 0.0)
 		var sc := Vector2(inst.sx * k.get("sx", 1.0), inst.sy * k.get("sy", 1.0))
 		if kid.scale != null:
 			sc = Vector2(kid.scale.x * k.get("sx", 1.0), kid.scale.y * k.get("sy", 1.0))

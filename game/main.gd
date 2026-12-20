@@ -257,6 +257,8 @@ func _physics_process(_dt: float) -> void:
 	pending.clear()
 	# widescreen: the trail drawing's edge scroll starts as far from the window's edge as on the phone's screen
 	sim.trail_sim.edge_margin = Wide.margin(get_viewport().get_visible_rect().size) if Wide.on and is_inside_tree() else Vector2.ZERO
+	# and the pointers at the screen's edge (a boss off the screen) stand at the window's edge
+	vis.edge_margin = sim.trail_sim.edge_margin
 	var list := run.step(replay.get(frame, []))
 	if sim == null:
 		# the level's fade out ended in this frame: the System switches to the menus and they run and draw in the

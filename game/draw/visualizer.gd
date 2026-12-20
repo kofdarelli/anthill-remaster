@@ -77,6 +77,16 @@ const LOST_MENU_UPDATES := 2  # updates after the hive's destruction before the 
 var won_data := {}  # GameWonMenu::MenuData for the won screen (Campaign.won_data unless the game sets it)
 var best_score := 0  # the level's best score before this game (SessionSystem::GetScore; the stars earned before)
 var _ui_dt := 0.0  # UserInterface::Update's time: 0 once a World menu (+0xa4) runs
+## UserInterface's pointers (+0x1c, a vector of Pointer: id, sprite, position, time left): the markers at the screen's
+## edge pointing at a boss creep (CreepDefinition WarningPointer: "boss_cursor") or at an Infinity event's spawn
+## ("warning_cursor"). Each: {id, creep (0 for none), clock (the sprite), pos (+0xc: what UserInterface::Update
+## sees), pend (what Simulator::UpdatePointer stored in this frame's update), spos (the sprite's place, +0x10), time}.
+var _pointers: Array = []
+var _pointer_next := 1  # UserInterface+0x18 (the constructor's 1)
+var _pointer_creeps := {}  # creep id -> true once CreateCreep gave it a pointer (the creep's +0x128)
+## Widescreen (main.gd: Wide.margin, screen units): the visible area reaches this far past the original screen on each
+## side, so the pointers stand at the real window's edge. Zero (the original's rect) under the checks.
+var edge_margin := Vector2.ZERO
 ## Globals::GetNormalizedScreenArea (x, y, w + ScreenTranslationX / ScreenScaleX, h) for the damage flash (oracle,
 ## level 11 frame 2453: from (-1, -1) to (479.99997, 321))
 const FLASH_AREA := Rect2(-1.0, -1.0, 480.9999694824219, 322.0)
@@ -361,6 +371,158 @@ func _update_objects(world: GameWorld) -> void:
 		_handle.update(dt)
 
 
+## UserInterface::Update's pointer part (0x36dc68; World::Update runs it after Camera::Update and before the
+## Simulator's update), then what that update did to the pointers (Simulator::CreateCreep -> AddPointer,
+## CreepSimulator::UpdateCreeps -> UpdatePointer, DestroyEntity -> RemovePointer, UpdateSpawnSystem -> AddPointer for
+## the Infinity events). The rect is the camera's view rect (+0x68) moved in by 20 on every side. A pointer outside it:
+## its sprite stands where the line from the rect's centre to the pointer leaves the rect (fpRect::CollidesEdge: top,
+## left, bottom, right edge, the first hit), its "arrow" child shown and turned to the way from that point to the
+## pointer (MathTools::GetAngle, replacing the instance's rotation); its time runs down by the frame's time. Inside:
+## the sprite at the pointer itself, the arrow hidden, the time running down 15 times as fast. At 0 it goes. Every
+## pointer's sprite clock runs on the frame's time. AddPointer gives 30 seconds, plays the sprite (PlayAll) and
+## updates it once with a zero time, at the given place with its arrow shown at the instance's rotation.
+func _update_pointers(world: GameWorld) -> void:
+	var sim: Simulator = world.sim
+	var dt := _ui_dt
+	var v: Rect2 = world.camera.view
+	var z: float = world.camera.m_zoom
+	if edge_margin != Vector2.ZERO and z > 0.0:
+		v = v.grow_individual(edge_margin.x / z, edge_margin.y / z, edge_margin.x / z, edge_margin.y / z)
+	var rx := F32.add(v.position.x, 20.0)
+	var ry := F32.add(v.position.y, 20.0)
+	var rw := F32.add(v.size.x, -40.0)
+	var rh := F32.add(v.size.y, -40.0)
+	var i := 0
+	while i < _pointers.size():
+		var pt: Dictionary = _pointers[i]
+		var p: Vector2 = pt.pos
+		var clk: SpriteClock = pt.clock
+		var arrow := _pointer_arrow(clk)
+		var dec := dt
+		if p.x < rx or F32.add(rw, rx) <= p.x or p.y < ry or F32.add(rh, ry) <= p.y:
+			var c := Vector2(F32.add(rx, F32.mul(rw, 0.5)), F32.add(ry, F32.mul(rh, 0.5)))
+			var hit: Variant = _rect_edge_hit(rx, ry, rw, rh, c, p)
+			if hit != null:
+				pt.spos = hit
+				if arrow != null:
+					arrow.visible = true
+				var dx := F32.sub(hit.x, p.x)
+				var dy := F32.sub(hit.y, p.y)
+				var l := F32.sqrt32(F32.add(F32.mul(dx, dx), F32.mul(dy, dy)))
+				var ux := 0.0
+				var uy := 0.0
+				if not (l <= 0.0):
+					ux = F32.div(dx, l)
+					uy = F32.div(dy, l)
+				if ux == 0.0 and uy == 0.0:
+					ux = 1.0
+				if arrow != null:
+					arrow.rot = F32.get_angle(ux, uy)
+		else:
+			pt.spos = p
+			if arrow != null:
+				arrow.visible = false
+			dec = F32.mul(dt, 15.0)
+		clk.update(dt)
+		pt.time = F32.sub(pt.time, dec)
+		if pt.time > 0.0:
+			i += 1
+		else:
+			_pointers.remove_at(i)
+	# the Simulator's update of this frame (it ran before this): UpdatePointer stores the creep's place before its
+	# move (where the last frame left it); DestroyEntity takes the pointer away
+	var live := {}
+	for c in sim.creeps:
+		if c.get("alive", true) and not c.get("zombie", false):
+			live[int(c.id)] = c
+	i = 0
+	while i < _pointers.size():
+		var pt: Dictionary = _pointers[i]
+		if int(pt.creep) != 0:
+			if not live.has(int(pt.creep)):
+				_pointers.remove_at(i)
+				continue
+			pt.pos = pt.pend
+			pt.pend = (live[int(pt.creep)].pos as Vector2)
+		i += 1
+	# CreateCreep: a creep whose definition names a WarningPointer gets one, at its place
+	var fresh := []
+	for id in live:
+		if not _pointer_creeps.has(id) and String(live[id].def.get("WarningPointer", "")) != "":
+			fresh.append(id)
+	fresh.sort()
+	for id in fresh:
+		_pointer_creeps[id] = true
+		var pos: Vector2 = live[id].pos
+		_add_pointer(String(live[id].def.WarningPointer), pos, id)
+	# UpdateSpawnSystem: the Infinity events' places, the last first
+	var w: Array = sim.spawns.warnings
+	while not w.is_empty():
+		_add_pointer("warning_cursor", w.pop_back(), 0)
+	for id in _pointer_creeps.keys():
+		if not live.has(id):
+			_pointer_creeps.erase(id)
+
+
+func _add_pointer(spr: String, pos: Vector2, creep: int) -> void:
+	if not ingame.defs.has(spr):
+		return
+	var clk := SpriteClock.make(ingame, spr)
+	clk.play_all()
+	clk.update(0.0)
+	_pointers.append({"id": _pointer_next, "creep": creep, "clock": clk, "pos": pos, "pend": pos, "spos": pos,
+		"time": 30.0})
+	_pointer_next += 1
+
+
+static func _pointer_arrow(clk: SpriteClock) -> SpriteClock:
+	for k in clk.kids:
+		if (k as SpriteClock).name == "arrow":
+			return k
+	return null
+
+
+## fpRect::CollidesEdge(segment c-p): the rect's edges in the order top, left, bottom, right; the first that the
+## segment crosses gives the point (fpLineSegment2::Collides: edge start + u x (edge end - edge start)); null for none.
+static func _rect_edge_hit(x: float, y: float, w: float, h: float, c: Vector2, p: Vector2) -> Variant:
+	var x2 := F32.add(x, w)
+	var y2 := F32.add(h, y)
+	for e in [[Vector2(x, y), Vector2(x2, y)], [Vector2(x, y), Vector2(x, y2)], [Vector2(x2, y2), Vector2(x, y2)],
+			[Vector2(x2, y2), Vector2(x2, y)]]:
+		var hit: Variant = _seg_hit(e[0], e[1], c, p)
+		if hit != null:
+			return hit
+	return null
+
+
+static func _seg_hit(a: Vector2, b: Vector2, c: Vector2, d: Vector2) -> Variant:
+	var f2 := F32.sub(c.x, a.x)
+	var f4 := F32.sub(d.x, c.x)
+	var f1 := F32.sub(a.y, c.y)
+	var f7 := F32.sub(d.y, c.y)
+	var f3 := F32.sub(b.x, a.x)
+	var den := F32.mla(F32.mul(f3, f7), F32.sub(a.y, b.y), f4)
+	if den == 0.0:
+		return null
+	var u := F32.div(F32.mla(F32.mul(f1, f4), f2, f7), den)
+	if not (0.0 <= u and u <= 1.0):
+		return null
+	var g7 := F32.sub(b.y, a.y)
+	var t := F32.div(F32.mla(F32.mul(f3, f1), g7, f2), den)
+	if not (0.0 <= t and t <= 1.0):
+		return null
+	return Vector2(F32.mla(a.x, u, f3), F32.mla(a.y, u, g7))
+
+
+## UserInterface::Draw (0x36c674): Begin(world view), each pointer's sprite (SpriteVisualizer::DrawSprite) in the
+## vector's order, before the toolbar.
+func _draw_pointers(view2: Array) -> void:
+	var q := []
+	for pt in _pointers:
+		SpriteDraw.flatten_live(ingame, pt.clock, Transform2D(0.0, pt.spos), Color.WHITE, q, {"@depth": true})
+	_quads(q, view2)
+
+
 func _obj(ent: Dictionary, spr: String, kind: String, group: int, prio: float, seen: Dictionary) -> Dictionary:
 	if spr == "" or not ingame.defs.has(spr):
 		return {}
@@ -560,6 +722,7 @@ func build(world: GameWorld, level: LevelData, at_frame: int) -> Dictionary:
 		build_statics(level.xml.value("Sprite", "level1"))
 	ops.append(["static", "ground", 1, view])
 	_update_objects(world)
+	_update_pointers(world)
 	if _paused:
 		_frame_time = 0.0
 	_update_floaters(sim)
@@ -691,6 +854,7 @@ func build(world: GameWorld, level: LevelData, at_frame: int) -> Dictionary:
 	# UserInterface::Draw -> Toolbar::Draw: the toolbar menu and its text fields, the top-right menu (ui_top), the
 	# banner (ToolbarBanner: its black band and text) and the simple banner (the last ten seconds' countdown)
 	_begin(view, "UserInterface::Draw")
+	_draw_pointers(view2)
 	_toolbar(sim, screen2, tut.has_flag("HideToolbar"))
 	_begin(IDENTITY, "AbstractMenu::Draw (ui_top)")
 	q = []
