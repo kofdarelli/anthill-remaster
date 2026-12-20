@@ -52,6 +52,9 @@ func on_creep_created(c: Dictionary) -> void:
 		# path, +0x188/+0x18c the waypoint it walks to, +0x80 the resource it carries
 		"trail": 0, "on_path": false, "path_pos": 0.0, "has_wp": false, "wp": Vector2.ZERO, "carrying": 0,
 		"resume_skip": false,  # +0x92
+		# the ant bomber's run (BombRun): +0x20 a value kept between 1 and 13 (Entity+0x20, 0 at first), +0xa8 its
+		# speed, +0xac its turn rate, +0x9c the bombs dropped, +0x84 its bombcursor effect's id
+		"f20": 0.0, "fly_speed": 0.0, "fly_turn": 0.0, "bombs": 0, "cursor": 0,
 		# carrying in groups: a worker_group's ants (+0x104), how many it needs (+0xb8, the resource's
 		# Weight) and has (+0xbc); an ant's group (+0xc0) and whether it is in one (+0xb1)
 		"attached_creeps": [], "weight": 0, "strength": 0, "group": 0, "in_group": false,
@@ -293,6 +296,8 @@ func _run(c: Dictionary, dt: float) -> void:
 			"Suicide": r = _suicide(c)
 			"FaceTarget": r = _face_target(c, dt)
 			"AttackSimultaneous": r = _attack_simultaneous(c, dt)
+			"FlyBomb": r = _fly_bomb(c, dt)
+			"FlyHome": r = _fly_home(c, dt)
 			_:
 				if not sim.missing_instructions.has(s):
 					sim.missing_instructions[s] = true
@@ -836,6 +841,121 @@ func _move_forward_target(c: Dictionary, dt: float) -> int:
 
 
 ## Simulator::ObjectWithinRange: centre distance <= the target's radius + AttackRadius.
+## CreepSimulator::UpdateBomberMovement (0x3df8e8, evidence C): the bomber flies to its waypoint (+0x188 / +0x18c).
+## Its speed (+0xa8) grows by 40 a second while bombing, else falls by 40 a second (both kept between MoveSpeed and
+## 1.25 x MoveSpeed); +0x20 does the same, falling only within 150 of the waypoint, kept between 1 and 13. Within 16
+## of the waypoint (or with none) it returns 1. Otherwise it turns towards the waypoint: closer than 100 at most
+## (1 - 0.009 x distance) a step by dt x 20 x the angle off; further, a turn rate (+0xac) that gathers dt x 20 x the
+## angle off and loses dt x 3 of itself each update, rot + rate x dt; and steps along the new angle.
+func _update_bomber_movement(c: Dictionary, dt: float, bombing: bool) -> int:
+	if not c.has_wp:
+		return 1
+	var vx := F32.sub(c.wp.x, c.pos.x)
+	var vy := F32.sub(c.wp.y, c.pos.y)
+	var l := F32.sqrt32(F32.mla(F32.mul(vx, vx), vy, vy))
+	var f20: float = c.f20
+	var sp: float
+	if bombing:
+		var acc := F32.mul(dt, 40.0)
+		sp = F32.add(acc, c.fly_speed)
+		f20 = F32.add(f20, acc)
+	else:
+		var dec := F32.mul(dt, -40.0)
+		if l < 150.0:
+			f20 = F32.add(f20, dec)
+		sp = F32.add(dec, c.fly_speed)
+	if f20 < 1.0:
+		f20 = 1.0
+	if f20 > 13.0:
+		f20 = 13.0
+	c.f20 = f20
+	var ms := _move_speed(c)
+	var v := ms
+	if v < sp:
+		v = sp
+	var cap := F32.mul(ms, 1.25)
+	if v > cap:
+		v = cap
+	c.fly_speed = v
+	if not (l > 16.0):
+		return 1
+	var delta := F32.smallest_angle_delta(c.rot, F32.get_angle(vx, vy))
+	var ang: float
+	if l < 100.0:
+		var lim := F32.mla(1.0, l, -0.008999999612569809)
+		var t := F32.mul(F32.mul(dt, 20.0), delta)
+		t = maxf(t, -lim)
+		if t <= lim:
+			lim = t
+		ang = F32.add(lim, c.rot)
+	else:
+		var turn := F32.mla(c.fly_turn, F32.mul(dt, 20.0), delta)
+		var keep := F32.mls(1.0, dt, 3.0)
+		if keep < 0.0:
+			keep = 0.0
+		turn = F32.mul(turn, minf(keep, 1.0))
+		c.fly_turn = turn
+		ang = F32.mla(c.rot, turn, dt)
+	var dx := F32.cosf(ang)
+	var dy := F32.sinf(ang)
+	_update_position_and_rotation(c, dt, F32.mla(c.pos.x, dx, 1000.0), F32.mla(c.pos.y, dy, 1000.0), F32.mul(v, dt), 0.0)
+	return 0
+
+
+## CreepSimulator::FlyBomb (0x3dfc14, evidence C): one bomb (three with Carpet, bomber_upgrade1) dropped 50 ahead of
+## the bomber when it is within 50 + 25 x (bombs still to drop after this one) of the target; the last bomb is
+## bomber_bomb (AttackDamage, DamageSplashRadius), the others bomber_bomb_small (x 0.65, x 0.8). When the last is
+## dropped, or the bomber reached the waypoint: it flies 0.5 s (+0x98) towards a point 500 ahead, its bombcursor
+## goes, "doneBombing".
+func _fly_bomb(c: Dictionary, dt: float) -> int:
+	var n := 3 if "bomber_upgrade1" in sim.game.upgrades else 1
+	var done := false
+	var dropped := false
+	if c.bombs < n:
+		var dist := 0.0
+		if c.has_wp:
+			dist = F32.sqrt32(F32.mla(F32.mul(F32.sub(c.wp.x, c.pos.x), F32.sub(c.wp.x, c.pos.x)),
+				F32.sub(c.wp.y, c.pos.y), F32.sub(c.wp.y, c.pos.y)))
+		if dist < F32.mla(50.0, float(n - 1 - c.bombs), 25.0):
+			dropped = true
+			var last: bool = c.bombs == n - 1
+			var aim := Vector2(F32.mla(c.pos.x, F32.cosf(c.rot), 50.0), F32.mla(c.pos.y, F32.sinf(c.rot), 50.0))
+			var dmg := c.attack_damage as float
+			var spl := c.splash as float
+			if not last:
+				dmg = F32.mul(dmg, 0.6499999761581421)
+				spl = F32.mul(spl, 0.800000011920929)
+			sim.create_projectile("bomber_bomb" if last else "bomber_bomb_small",
+				{"def": c.def, "attacker": c.id, "target": 0, "aim": aim},
+				{"damage": dmg, "splash": spl, "falloff": 1, "mask": c.damage_mask, "floater": last}, c.pos, c.rot)
+			c.bombs += 1
+			done = c.bombs >= n
+	if not done:
+		if _update_bomber_movement(c, dt, true) == 0:
+			return 0
+	c.statebeat = 0.5
+	c.has_wp = true
+	c.wp = Vector2(F32.mla(c.pos.x, F32.cosf(c.rot), 500.0), F32.mla(c.pos.y, F32.sinf(c.rot), 500.0))
+	for e in sim.effects:
+		if e.id == c.cursor and e.alive:
+			c.cursor = 0
+			e.alive = false
+	_input(c, "doneBombing")
+	return 1
+
+
+## CreepSimulator::FlyHome (0x3dfb88): once its statebeat has run out the waypoint is its home (the hive; its own
+## place when that is gone); back there it is returned to the hive (ReturnAnt).
+func _fly_home(c: Dictionary, dt: float) -> int:
+	if c.statebeat <= 0.0:
+		var h := _entity(c.get("home", 0))
+		c.has_wp = true
+		c.wp = Vector2(h.pos) if not h.is_empty() else Vector2(c.pos)
+	if _update_bomber_movement(c, dt, false) != 0:
+		sim.return_ant(c)
+	return 0
+
+
 func _object_within_range(c: Dictionary, t: Dictionary) -> bool:
 	var dx := F32.sub(t.pos.x, c.pos.x)
 	var dy := F32.sub(t.pos.y, c.pos.y)

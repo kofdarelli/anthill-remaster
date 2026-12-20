@@ -38,7 +38,8 @@ func _init() -> void:
 		sim.make_interfaces = true
 		world.enable_ui()
 	sim.update()  # the load-frame update; play.py's frame 0 is the state after it
-	var out_dir := root.path_join("build/port")
+	# ANTHILL_PORT_DIR (relative to the project root): write elsewhere than build/port (parallel checks in worktrees)
+	var out_dir := root.path_join(OS.get_environment("ANTHILL_PORT_DIR") if OS.has_environment("ANTHILL_PORT_DIR") else "build/port")
 	DirAccess.make_dir_recursive_absolute(out_dir)
 	var f := FileAccess.open(out_dir.path_join(level_name + ".play.jsonl"), FileAccess.WRITE)
 	# widescreen (ANTHILL_WIDE=1, window ANTHILL_WIDE_WINDOW, default 2560x1080): each recorded touch goes where a
