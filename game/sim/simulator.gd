@@ -34,6 +34,7 @@ var creeps: Array = []  # Simulator+0x58
 ## Drawing-side entities the simulation makes but never reads (their ids and random draws are the simulation's):
 ## effect objects (Simulator+0x7c: fight clouds, death drops, splat marks) and floaters (score numbers).
 var effects: Array = []
+var tutorial_effects: Dictionary = {}  # Simulator+0xc4: the tutorial's ShowEffect effects, name -> id
 var floaters: Array = []
 ## Projectiles (Simulator+0x88); the ones made during an update wait in +0x94 and join after the update's
 ## projectile pass, so they first move in the next update.
@@ -143,14 +144,30 @@ func update() -> void:
 	# (oracle, level 0: every creep stands still from row 10477 on). The won screen follows from it.
 	# World::Update runs the tutorial first, with the frame's time (0 while the start overlay holds the game)
 	tutorial.update(0.0 if update_count < HOLD_UPDATES else DT)
-	# Trigger flags are used up in the same frame: CenterCamera by World::Update (the camera), EnableUnitType
-	# by Simulator::Update
-	var cc := tutorial.take_flag("CenterCamera")
-	if not cc.is_empty():
+	# Trigger flags are used up in the same frame, each taken in a loop until none is left: CenterCamera by
+	# World::Update (the camera; the last one wins), SetHiveHealth, EnableUnitType and DisableUnitType by
+	# Simulator::Update (0x394a60: the living hives' health +0x4c = Value; Toolbar::SetButtonEnabled(Type, 1 / 0))
+	while true:
+		var cc := tutorial.take_flag("CenterCamera")
+		if cc.is_empty():
+			break
 		center_camera_request = cc.data
-	var eu := tutorial.take_flag("EnableUnitType")
-	if not eu.is_empty():
-		enabled_types[String(eu.data.get("Type", ""))] = true
+	while true:
+		var hh := tutorial.take_flag("SetHiveHealth")
+		if hh.is_empty():
+			break
+		if not hive.is_empty() and hive.get("alive", true):
+			hive.hp = F32.r(float(hh.data.get("Value", "0")))
+	while true:
+		var eu := tutorial.take_flag("EnableUnitType")
+		if eu.is_empty():
+			break
+		set_button_enabled(String(eu.data.get("Type", "")), true)
+	while true:
+		var du := tutorial.take_flag("DisableUnitType")
+		if du.is_empty():
+			break
+		set_button_enabled(String(du.data.get("Type", "")), false)
 	var frame_dt := dt
 	frame_time = dt
 	var waves_done := all_waves_done()
@@ -176,6 +193,7 @@ func update() -> void:
 		_update_projectile(p, dt)
 	projectiles.append_array(new_projectiles)
 	new_projectiles.clear()
+	_update_tutorial_effects()
 	destroy_zombies()
 	# Simulator::DestroyEntity(hive) -> TrailSimulator::OnHiveRemoved: the build trail waiting at the hive is
 	# cancelled (oracle, level 11: its handle is drawn up to frame 4536 and not from 4537, the update the hive dies in)
@@ -211,6 +229,40 @@ func _update_effects(dt: float) -> void:
 			f.left = l
 		else:
 			floaters.erase(f)
+
+
+## Simulator::Update after the projectile pass (0x394a60, PeekFlag "ShowEffect"): while the tutorial shows the flag
+## and no effect of it is up, a looping effect (CreateLoopingEffectObject: an entity, it takes an id) of its Effect at
+## its Position, kept in Simulator+0xc4 by name; once the flag is gone every such effect goes (zombie list).
+## Level 1's do_bombing: tutorial_tap at 800;680 (oracle: entity made in the update of frame 213, before StartTrail).
+func _update_tutorial_effects() -> void:
+	var fl: Dictionary = {}
+	for w in tutorial.flags:
+		if w.name == "ShowEffect":
+			fl = w
+			break
+	if fl.is_empty():
+		for id in tutorial_effects.values():
+			for e in effects:
+				if e.id == id:
+					e.alive = false
+					effects.erase(e)
+					break
+		tutorial_effects.clear()
+	elif tutorial_effects.is_empty():
+		var name := String(fl.data.get("Effect", ""))
+		var e := create_effect(name, flag_position(level, String(fl.data.get("Position", ""))), 0.0, 2, 1, -1.0)
+		tutorial_effects[name] = e.id
+
+
+## A tutorial flag's position (Variant::AsFpVector2): a marker of the level, else "x;y".
+static func flag_position(lv: LevelData, where: String) -> Vector2:
+	if lv.markers.has(where):
+		return lv.markers[where]
+	var p := where.replace(";", " ").split(" ", false)
+	if p.size() < 2:
+		return Vector2.ZERO
+	return Vector2(F32.r(float(p[0])), F32.r(float(p[1])))
 
 
 ## Simulator::CreateEffectObject (behaviour 0: plays once, time -1) / CreateTempEffectObject (behaviour 1: lasts
@@ -732,7 +784,10 @@ func cell_objects(at: Vector2, R: float, mask: int) -> Array:
 ## Simulator::DamageSplash (0x383f00, evidence C): everything in the circle on the mask but the attacker is hit
 ## (HitTarget) with GetFalloffFactor(damage, 1 - max(0, distance - 0.2 x its radius) / radius): falloff 0 = the full
 ## damage, 1 = scaled by the share clamped to [0, 1].
-func damage_splash(profile: Dictionary, at: Vector2, R: float, damage: float, mask: int, falloff: int) -> void:
+## Direct hits (0x394058..0x394110, the profile's bool, set on the ant bomber's last bomb): a creep within 6.5 of the
+## centre that has never had one (Creep+0xb0) takes 3 x the damage and gets the "game_bullseye" floater (an entity)
+## before the hit (oracle, level 1 frame 1803: the ladybug at 223.9 of 300 dies to one 100 bomb).
+func damage_splash(profile: Dictionary, at: Vector2, R: float, damage: float, mask: int, falloff: int, direct := false) -> void:
 	var attacker := get_creep(int(profile.attacker))
 	for o in cell_objects(at, R, mask):
 		if o.id == int(profile.attacker):
@@ -749,6 +804,10 @@ func damage_splash(profile: Dictionary, at: Vector2, R: float, damage: float, ma
 			f = damage
 		elif falloff == 1:
 			f = F32.mul(damage, minf(maxf(share, 0.0), 1.0))
+		if direct and dist <= 6.5 and o.has("cd") and not o.get("bullseye", false):
+			o.bullseye = true
+			f = F32.mul(f, 3.0)
+			create_floater("game_bullseye", o.pos)
 		hit_target(attacker, o, f, profile.def)
 
 
@@ -762,7 +821,7 @@ func create_projectile(pname: String, profile: Dictionary, data: Dictionary, pos
 	var p := {"id": new_id(), "pd": game.projectile_defs[pname], "pos": pos, "rot": angle,
 		"profile": profile, "target": int(profile.target), "aim": profile.aim, "at": Vector2.ZERO,
 		"damage": data.damage, "splash": data.splash, "falloff": data.falloff, "mask": data.mask,
-		"timer": 0.0, "t50": 0.0, "t54": 0, "zombie": false}
+		"timer": 0.0, "t50": 0.0, "t54": 0, "zombie": false, "direct": bool(data.get("floater", false))}
 	new_projectiles.append(p)
 	return p
 
@@ -832,7 +891,7 @@ func _update_projectile(p: Dictionary, dt: float) -> void:
 			var fired: bool = p.t50 <= 0.0
 			if fired:
 				p.t50 = 0.4000000059604645
-				damage_splash(p.profile, p.at, float(p.splash), float(p.damage), int(p.mask), int(p.falloff))
+				damage_splash(p.profile, p.at, float(p.splash), float(p.damage), int(p.mask), int(p.falloff), p.direct)
 			if p.timer <= 0.0:
 				p.zombie = true
 			else:
@@ -850,13 +909,21 @@ func _update_projectile(p: Dictionary, dt: float) -> void:
 		p.rot = F32.get_angle(dx, dy)
 		return
 	if float(p.splash) > 0.0:
-		damage_splash(p.profile, p.at, float(p.splash), float(p.damage), int(p.mask), int(p.falloff))
+		damage_splash(p.profile, p.at, float(p.splash), float(p.damage), int(p.mask), int(p.falloff), p.direct)
 	elif not tgt.is_empty():
 		hit_target(get_creep(int(p.profile.attacker)), tgt, float(p.damage), p.profile.def)
 	if float(pd.shake) > 0.0 and camera_shake < float(pd.shake):
 		camera_shake = float(pd.shake)
 	if String(pd.cue) != "":
 		projectile_cues.append(String(pd.cue))
+	# the definition's follow-up (0x394954: bomber_bomb / bomber_bomb_small have their burners with the Burn upgrade,
+	# Upgrades.apply): a projectile of it at the arrival point, angle 0, with the same profile: damage 4, the splash
+	# radius and mask of this one, no falloff, no direct hits; it burns for 2.5 s (+0x4c)
+	if String(pd.get("follow_up", "")) != "":
+		var fu := create_projectile(String(pd.follow_up), p.profile,
+			{"damage": 4.0, "splash": p.splash, "falloff": 0, "mask": p.mask, "floater": false}, p.at, 0.0)
+		if not fu.is_empty():
+			fu.timer = 2.5
 	p.zombie = true
 	if String(pd.hit_effect) != "":
 		create_effect(String(pd.hit_effect), p.at, rng.next_fp_scale(6.2831854820251465), 1, 0, -1.0, float(pd.effect_scale))
@@ -967,7 +1034,17 @@ func get_interface(id: int) -> Dictionary:
 ## Toolbar::IsDisabled(kind), inverted: the worker from the start, the other kinds once the tutorial's
 ## EnableUnitType trigger named them (level 0).
 func unit_enabled(kind: String) -> bool:
-	return not disabled_types.has(kind) or enabled_types.has(kind)
+	return not disabled_types.has(kind)
+
+
+## Toolbar::SetButtonEnabled(kind, on).
+func set_button_enabled(kind: String, on: bool) -> void:
+	if on:
+		disabled_types.erase(kind)
+		enabled_types[kind] = true
+	else:
+		disabled_types[kind] = true
+		enabled_types.erase(kind)
 
 
 ## Simulator::DestroyInterface.

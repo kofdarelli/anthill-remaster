@@ -71,6 +71,8 @@ func before_update() -> void:
 	for c in sim.creeps:
 		_creeps[c.id] = c
 		_cool[c.id] = float(c.get("cool68", 0.0))
+		# a creep the input made (the ant bomber of an airstrike, TryOrderAirstrike): Audiolizer::EntityAdded then
+		_start_loop(c)
 
 
 ## After World::Update (`updated`: it ran).
@@ -86,8 +88,8 @@ func after_update(updated: bool) -> void:
 	for c in sim.creeps:
 		now[c.id] = true
 		var d: Dictionary = c.def
-		if not _creeps.has(c.id) and String(d.get("LoopCue", "")) != "":
-			_loops[c.id] = Sound.cue(d.LoopCue, true)
+		if not _creeps.has(c.id):
+			_start_loop(c)
 		if float(c.get("cool68", 0.0)) > float(_cool.get(c.id, 0.0)) + 0.000001:
 			Sound.cue(String(d.get("AttackCue", "")))
 	# projectiles that arrived (their definition's cue: mortar_impact, bomb), after the creeps' attacks in the update
@@ -120,6 +122,12 @@ func after_update(updated: bool) -> void:
 		_end("victory")
 	elif sim.hive_destroyed_update >= 0 and sim.update_count >= sim.hive_destroyed_update + Visualizer.LOST_MENU_UPDATES:
 		_end("loss")
+
+
+## Audiolizer::EntityAdded: a creep's LoopCue loops from when it is made (once per creep).
+func _start_loop(c: Dictionary) -> void:
+	if not _loops.has(c.id) and String(c.def.get("LoopCue", "")) != "":
+		_loops[c.id] = Sound.cue(c.def.LoopCue, true)
 
 
 func _end(cue: String) -> void:

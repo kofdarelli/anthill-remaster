@@ -24,13 +24,17 @@ func _init() -> void:
 	var rec_name: String = args[3] if args.size() > 3 else level_name
 	var immortal := OS.get_environment("ANTHILL_IMMORTAL_HIVE") == "1"
 	var game := GameData.load_all()
+	# ANTHILL_UPGRADES=a,b: the upgrades the recording's profile owned (e.g. scripts/level1_burn.py: bomber_upgrade2)
+	if OS.get_environment("ANTHILL_UPGRADES") != "":
+		Upgrades.apply(game, Array(OS.get_environment("ANTHILL_UPGRADES").split(",")))
 	var level := LevelData.load_level(level_name, game)
 	if level == null:
 		quit(2)
 		return
 	var root := ProjectSettings.globalize_path("res://").path_join("..").simplify_path()
 	var feed := _read_commands(root.path_join("build/oracle/%s.replay.jsonl" % rec_name), mode)
-	frames = mini(frames, int(feed.get("frames", frames)))
+	if mode != "touches" or OS.get_environment("ANTHILL_PAST_REPLAY") != "1":
+		frames = mini(frames, int(feed.get("frames", frames)))  # (ANTHILL_PAST_REPLAY=1: touches beyond the replay log)
 	var touches := read_touches(root.path_join("build/oracle/%s.play.jsonl" % rec_name)) if mode == "touches" else {}
 	var rng := Randomizer.new()
 	var rs: Dictionary = level.geo.rand_level_ctor

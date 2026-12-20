@@ -165,7 +165,8 @@ func update_camera(dt: float) -> void:
 	var cc: Dictionary = sim.center_camera_request
 	if not cc.is_empty():
 		sim.center_camera_request = {}
-		var pos: Vector2 = sim.level.markers.get(String(cc.get("Position", "")), Vector2.ZERO)
+		# Variant::AsFpVector2: a marker name, or "x;y" (level 1's spawn_bug: "1012;484")
+		var pos: Vector2 = Simulator.flag_position(sim.level, String(cc.get("Position", "")))
 		camera.set_focus_target(pos, float(cc.get("Zoom", "-1")))
 	camera.update(dt, sim.camera_shake_offset)
 	sim.camera_shake_offset = null

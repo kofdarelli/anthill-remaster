@@ -13,7 +13,7 @@
 ##                                 DeathExplosionDamageGroup 20 (def+0xcc..0xdc)
 ##   bomber_upgrade0  Evasion     EvasionChance (def+0xb8) = Effect (0.25)
 ##   bomber_upgrade1  Carpet      read by CreepSimulator::FlyBomb (more bombs per run)
-##   bomber_upgrade2  Burn        the bomb projectiles become their burner kinds (ProjectileDefinitionTable)
+##   bomber_upgrade2  Burn        the bombs leave burners where they land (ProjectileDefinitionTable's follow-ups)
 ##   spitter_upgrade0 Rapid Fire  AttackDelayTime (def+0x98) x Effect (0.5), also for spitter_bunker
 ##   spitter_upgrade1 Goo         SlowEffect (def+0xbc) = Effect (0.17), also for spitter_bunker
 ##   spitter_upgrade2 Splash      DamageSplashRadius (def+0xf8) = Effect (32), also for spitter_bunker
@@ -59,6 +59,7 @@ static func get_def(name: String) -> Dictionary:
 ## owned: the names of the upgrades bought. Values stay float32 as the original's fields are.
 static func apply(game: GameData, owned: Array) -> void:
 	game.upgrades = owned.duplicate()
+	apply_projectiles(game, owned)
 	var has := func(n: String) -> bool: return n in owned
 	var eff := func(n: String) -> float: return F32.r(float(String(get_def(n).get("effect", "0"))))
 	for type in game.creeps.keys():
@@ -90,6 +91,18 @@ static func apply(game: GameData, owned: Array) -> void:
 					d["SlowEffect"] = eff.call("spitter_upgrade1")
 				if has.call("spitter_upgrade2"):
 					d["DamageSplashRadius"] = eff.call("spitter_upgrade2")
+
+
+## ProjectileDefinitionTable::UpdateOverrides (0x378ef0): the table is rebuilt; with Burn (bomber_upgrade2) the
+## follow-up (+0x28) of bomber_bomb is "bomber_burner" and of bomber_bomb_small "bomber_burner_small"
+## (Simulator::UpdateProjectile makes it where the bomb lands), else none.
+static func apply_projectiles(game: GameData, owned: Array) -> void:
+	var burn := "bomber_upgrade2" in owned
+	for k in [["bomber_bomb", "bomber_burner"], ["bomber_bomb_small", "bomber_burner_small"]]:
+		if game.projectile_defs.has(k[0]):
+			var d: Dictionary = game.projectile_defs[k[0]].duplicate()
+			d["follow_up"] = k[1] if burn else ""
+			game.projectile_defs[k[0]] = d
 
 
 ## CreepDefinition+0x70 (Strength, an int; 1 when the XML has none: Simulator::GetWorkerStrength reads it).
