@@ -1,14 +1,15 @@
 #!/bin/bash
 # Visualizer.build's cost at a busy point of a level: the bot (tools/pc/perf_build_bot.gd) plays it, and the busiest
-# 10 s chunk's median build must stay within BUSY_BUILD_MS (default 6). perf_check.sh times level33's first updates;
+# 10 s chunk's median build must stay within BUSY_BUILD_MS (default 2). perf_check.sh times level33's first updates;
 # this times the draw list with tens of creeps, resources and effects on screen (level1 at about 150 s: main's code
-# took 9-11 ms there).
+# took 9-11 ms there; the GDScript draw list about 6; with the native DrawCore / DrawMenu about 0.85-1.0 ms, up to 2 ms
+# while another Godot runs beside it).
 #   tools/perf_busy_build.sh [level1] [seconds=160]
 # Takes build/.check.lock while it runs (other checks running in parallel would make the timing meaningless).
 cd "$(dirname "$0")/.."
 GD=${GODOT:-/c/Users/PC/Downloads/9heroes/project/build/tools/godot/Godot_v4.7.2-stable_win64_console.exe}
 LEVEL=${1:-level1}; SECS=${2:-160}
-LIMIT=${BUSY_BUILD_MS:-6}
+LIMIT=${BUSY_BUILD_MS:-2}
 if [ -z "$CHECK_LOCK_HELD" ]; then
   until mkdir build/.check.lock 2>/dev/null; do sleep 5; done
   trap 'rmdir build/.check.lock' EXIT

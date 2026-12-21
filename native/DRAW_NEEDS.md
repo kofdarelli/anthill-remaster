@@ -1,8 +1,13 @@
 # What the drawing reads of the simulation
 
 The draw list's native part (`native/src/draw_*`, class `DrawCore`) reads the GDScript `Simulator` in one place:
-`native/src/draw_sim.cpp` (`draw_sim.h`: `SimKeys`, `EntityView`, `SimLists`, the `sim_*` readers). Moving to the
-native simulation changes that file only: fill `SimLists` / `EntityView` from the native simulation's own data.
+`native/src/draw_sim.cpp` (`draw_sim.h`: `SimKeys`, `EntityView`, `SimLists`, `ResDef`, `CreepDefView`, `TrailView`,
+the `sim_*` readers). Moving to the native simulation changes that file only: fill those views from the native
+simulation's own data. No other `draw_*` file reads a simulation Dictionary.
+
+Cost today: the reads are `Dictionary.get` calls through the GDExtension interface (about 0.1-0.2 ms per update at
+level 1's busiest point, most of `update_objects`). A native simulation handing plain structs to the adapter removes
+nearly all of it.
 
 "Every update" means once per 60 Hz update (`Visualizer.build`); "when made" means the update an object is first
 drawn (EntityAdded).
@@ -34,6 +39,9 @@ changes.
 
 - an effect whose sprite played out: `finished = true` (`sim_effect_finish`);
 - a creep whose clip played out: `CreepSim.trigger_animation(creep, "done")` (through `Visualizer._nat_trigger_done`).
+
+The menus (`DrawMenu`, `native/src/draw_menu.cpp`), labels (`DrawCore.label_at`) and `ui_top`
+(`DrawCore.sprite_age`) read no simulation data: GDScript passes them the texts, item states and ages.
 
 ## Still read by GDScript (game/draw/visualizer.gd)
 
