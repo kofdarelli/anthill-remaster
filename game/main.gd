@@ -95,7 +95,7 @@ func _ready() -> void:
 	level_name = args[0]
 	var root := GameRoot.path()
 	if args.size() > 1 and args[1] == "replay":
-		const ReplayPlay := preload("res://tests/replay_play.gd")
+		var ReplayPlay: GDScript = load("res://tests/replay_play.gd")  # a test file, left out of the phone build: loaded only here
 		replay = ReplayPlay.read_touches(root.path_join("build/oracle/%s.play.jsonl" % level_name))
 	if args.size() > 2:
 		for f in args[2].split(","):

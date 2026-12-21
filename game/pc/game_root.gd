@@ -11,6 +11,9 @@ static var _root := ""
 static func path() -> String:
 	if _root != "":
 		return _root
+	if OS.has_feature("android"):  # the folders are inside the app; a relative path would miss them there
+		_root = "res://"
+		return _root
 	var tries := []
 	var g := ProjectSettings.globalize_path("res://")
 	if g != "" and not g.begins_with("res://"):
