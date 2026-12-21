@@ -194,6 +194,27 @@ struct Obj {
 	std::vector<Part> parts;
 };
 
+// A text laid out in its box (BmFont create_multiline + align_entries, from Visualizer._layout): per glyph its sheet
+// rect and place, the layout's bounds, the font's page.
+struct Layout {
+	PackedFloat64Array ents;  // per entry: glyph x, y, w, h, pen x + offset x, pen y + offset y
+	Rect2 bounds;
+	Variant page;
+};
+
+// One of a text's drawings (Visualizer._label_at's cache): what its glyphs' ops were made of, and the ops' parts.
+struct LabelEntry {
+	String font;
+	Rect2 box;
+	int64_t align = 0;
+	std::shared_ptr<Layout> lay;
+	int64_t count = 0, c32 = 0;
+	double tx = 0, ty = 0, s = 0;
+	std::vector<Part> parts;
+	Variant begin_op;
+	int64_t begin_batch = -1;
+};
+
 struct TrailCache {
 	bool valid = false;
 	uintptr_t spline = 0;
@@ -233,6 +254,9 @@ public:
 	// the objects kept (tests)
 	int64_t object_count() const { return (int64_t)objs.size(); }
 	void clear();
+	// Visualizer._label_at: LabelMenuItem::Draw's batch ("begin", "font") and glyph quads; the new batch number
+	int64_t label_at(godot::Array ops, int64_t batch, godot::Array view2, const godot::String &font, const godot::String &text,
+			const godot::Rect2 &box, int64_t align, const godot::Color &color, int64_t count, double s);
 	// a GameMenu of the scene file in C++ (DrawMenu)
 	godot::Ref<DrawMenu> make_menu(const godot::String &def, const godot::String &format);
 
@@ -273,6 +297,8 @@ public:
 private:
 	std::vector<draw::Quad> qbuf;
 	godot::Variant s_quad, s_prect;
+	godot::HashMap<godot::String, std::vector<draw::LabelEntry>> label_cache;
+	godot::Variant identity, s_begin, s_label_who, font_op;
 	int blobshadow = -1;
 
 	draw::Obj *obj_for(const draw::EntityView &e, const godot::String &spr, int kind, int group, double prio);

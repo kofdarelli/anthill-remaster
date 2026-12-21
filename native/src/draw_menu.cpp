@@ -31,6 +31,7 @@ void DrawMenu::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("item_box", "item"), &DrawMenu::item_box);
 	ClassDB::bind_method(D_METHOD("draw_ops", "ops", "batch", "view2", "items", "skip", "has_bar", "bar_rect", "share", "bar_col"), &DrawMenu::draw_ops);
 	ClassDB::bind_method(D_METHOD("label_ops", "ops", "batch", "view2", "item", "font", "text", "align", "count", "s"), &DrawMenu::label_ops);
+	ClassDB::bind_method(D_METHOD("labels", "ops", "batch", "view2", "specs"), &DrawMenu::labels);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -452,62 +453,18 @@ void DrawMenu::draw_ops(Array ops, int64_t batch, Array view2, bool items_flag, 
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Labels (Visualizer._label_at, BmFont.draw)
+// Labels (Visualizer._label_at with the item's box and colour)
 
-std::shared_ptr<DrawMenu::Layout> DrawMenu::layout(LabelCache &c, const String &font, const String &text, const Rect2 &box, int64_t align) {
-	if (c.lay && c.align == align && std::memcmp(&c.box, &box, sizeof(Rect2)) == 0 && c.text == text && c.font == font) return c.lay;
-	Array a = core->helper()->call("_nat_layout", font, text, box, align);
-	auto l = std::make_shared<Layout>();
-	l->ents = a[0];
-	l->bounds = a[1];
-	l->page = a[2];
-	c.lay = l;
-	c.font = font;
-	c.text = text;
-	c.box = box;
-	c.align = align;
-	return l;
-}
-
-void DrawMenu::label_ops(Array ops, int64_t batch, Array view2, const String &item, const String &font, const String &text,
+int64_t DrawMenu::label_ops(Array ops, int64_t batch, Array view2, const String &item, const String &font, const String &text,
 		int64_t align, int64_t count, double s) {
+	if (text.is_empty()) return batch;
 	Rect2 box = item_box(item);
 	Color color = item_color(item);
-	LabelCache *c = labels_c.getptr(item);
-	if (!c) {
-		labels_c.insert(item, LabelCache());
-		c = labels_c.getptr(item);
-	}
-	std::shared_ptr<Layout> lay = layout(*c, font, text, box, align);
-	const Rect2 &lb = lay->bounds;
-	double tx = f32_add(f32_add(f32_sub(f32_mul(lb.size.x, 0.5), lb.position.x), box.position.x), f32_mul(f32_mul(lb.size.x, -0.5), s));
-	double ty = f32_add(f32_add(f32_sub(f32_mul(lb.size.y, 0.5), lb.position.y), box.position.y), f32_mul(f32_mul(lb.size.y, -0.5), s));
-	int64_t ci = c32(color);
-	if (!(c->p_lay == lay && c->p_count == count && c->p_c32 == ci && same_bits(c->p_tx, tx) && same_bits(c->p_ty, ty) && same_bits(c->p_s, s))) {
-		Transform2D xf(Vector2(s, 0), Vector2(0, s), Vector2(tx, ty));
-		int64_t ne = lay->ents.size() / 6;
-		int64_t n = count < 0 ? ne : std::min(count, ne);
-		c->parts.clear();
-		c->parts.resize(n);
-		const double *e = lay->ents.ptr();
-		for (int64_t i = 0; i < n; i++) {
-			const double *g = e + i * 6;
-			Transform2D t = xf;
-			t.columns[2] = xf.xform(Vector2(g[4], g[5]));
-			Part &p = c->parts[i];
-			p.tex = lay->page;
-			p.c32 = ci;
-			p.rect = rect_array((float)g[0], (float)g[1], (float)g[2], (float)g[3]);
-			p.origin = core->lit.zero2;
-			p.m16 = m16(t, 0.0);
-		}
-		c->p_lay = lay;
-		c->p_count = count;
-		c->p_c32 = ci;
-		c->p_tx = tx;
-		c->p_ty = ty;
-		c->p_s = s;
-	}
-	uintptr_t vid = array_id(view2);
-	for (Part &p : c->parts) emit(ops, p, batch, view2, vid);
+	return core->label_at(ops, batch, view2, font, text, box, align, color, count, s);
+}
+
+int64_t DrawMenu::labels(Array ops, int64_t batch, Array view2, Array specs) {
+	for (int64_t i = 0; i + 5 < specs.size(); i += 6)
+		batch = label_ops(ops, batch, view2, vstr(specs[i]), vstr(specs[i + 1]), vstr(specs[i + 2]), vint(specs[i + 3]), vint(specs[i + 4]), vnum(specs[i + 5]));
+	return batch;
 }

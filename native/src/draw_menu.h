@@ -42,8 +42,10 @@ public:
 	void draw_ops(godot::Array ops, int64_t batch, godot::Array view2, bool items, const godot::String &skip,
 			bool has_bar, const godot::Rect2 &bar_rect, double share, const godot::Color &bar_col);
 	// LabelMenuItem::Draw's glyph quads for item (its box and colour), text in font, as _label_at makes them
-	void label_ops(godot::Array ops, int64_t batch, godot::Array view2, const godot::String &item, const godot::String &font,
+	int64_t label_ops(godot::Array ops, int64_t batch, godot::Array view2, const godot::String &item, const godot::String &font,
 			const godot::String &text, int64_t align, int64_t count, double s);
+	// label_ops for each [item, font, text, align, count, scale] of specs (flat), in order; the new batch number
+	int64_t labels(godot::Array ops, int64_t batch, godot::Array view2, godot::Array specs);
 
 private:
 	struct Link {
@@ -66,24 +68,6 @@ private:
 		godot::Vector2 oscale;
 		godot::Color otint;
 	};
-	struct Layout {
-		godot::PackedFloat64Array ents;  // per entry: glyph x, y, w, h, pen x + offset x, pen y + offset y
-		godot::Rect2 bounds;
-		godot::Variant page;
-	};
-	struct LabelCache {
-		godot::String font, text;
-		godot::Rect2 box;
-		int64_t align = -1;
-		std::shared_ptr<Layout> lay;
-		// the parts made last, and what they were made of
-		std::shared_ptr<Layout> p_lay;
-		int64_t p_count = 0;
-		int64_t p_c32 = 0;
-		double p_tx = 0, p_ty = 0, p_s = 0;
-		std::vector<draw::Part> parts;
-	};
-
 	godot::Ref<DrawCore> core;
 	draw::Clock root;
 	draw::Clock *sw = nullptr;
@@ -102,7 +86,6 @@ private:
 	std::vector<KidSnap> dc_kids;
 	std::vector<draw::Quad> dc_quads;
 	std::vector<draw::Part> dc_parts;
-	godot::HashMap<godot::String, LabelCache> labels_c;
 	godot::Variant s_quad;
 
 	void switch_start(int n);
@@ -113,6 +96,5 @@ private:
 	State item_state(const godot::String &item, bool vis);
 	void flatten_live(draw::Clock &node, const godot::Transform2D &xf, const godot::Color &color, bool items, const godot::String &skip,
 			bool under_item, std::vector<draw::Quad> &out);
-	std::shared_ptr<Layout> layout(LabelCache &c, const godot::String &font, const godot::String &text, const godot::Rect2 &box, int64_t align);
 	void emit(godot::Array &ops, draw::Part &p, int64_t batch, const godot::Array &view, uintptr_t vid);
 };

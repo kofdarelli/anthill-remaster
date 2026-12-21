@@ -111,6 +111,16 @@ DrawCore::DrawCore() {
 	z.ptrw()[0] = 0.0;
 	z.ptrw()[1] = 0.0;
 	lit.zero2 = Array(z);
+	PackedFloat64Array id;
+	id.resize(16);
+	for (int i = 0; i < 16; i++) id.ptrw()[i] = (i % 5 == 0) ? 1.0 : 0.0;
+	identity = Array(id);
+	s_begin = String("begin");
+	s_label_who = String("LabelMenuItem::Draw");
+	Array f;
+	f.push_back(String("font"));
+	f.push_back(s_label_who);
+	font_op = f;
 }
 
 DrawCore::~DrawCore() {}
@@ -125,6 +135,7 @@ void DrawCore::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("object_count"), &DrawCore::object_count);
 	ClassDB::bind_method(D_METHOD("clear"), &DrawCore::clear);
 	ClassDB::bind_method(D_METHOD("make_menu", "def", "format"), &DrawCore::make_menu);
+	ClassDB::bind_method(D_METHOD("label_at", "ops", "batch", "view2", "font", "text", "box", "align", "color", "count", "s"), &DrawCore::label_at);
 }
 
 void DrawCore::setup(Object *p_vis, int64_t fps) {
@@ -963,4 +974,103 @@ Variant DrawCore::prect(double x, double y, double w, int64_t col) {
 	op[1] = Array(r);
 	op[2] = col;
 	return op;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Labels (Visualizer._label_at, BmFont.draw): LabelMenuItem::Draw aligns the layout again in (0, 0, box size) and
+// draws it, scale s, through (lb.w / 2 - lb.x + box.x - lb.w / 2 s, lb.h / 2 - lb.y + box.y - lb.h / 2 s).
+
+static Variant rect4(double x, double y, double w, double h) {
+	PackedFloat64Array p;
+	p.resize(4);
+	double *d = p.ptrw();
+	d[0] = x;
+	d[1] = y;
+	d[2] = w;
+	d[3] = h;
+	return Array(p);
+}
+
+int64_t DrawCore::label_at(Array ops, int64_t batch, Array view2, const String &font, const String &text, const Rect2 &box,
+		int64_t align, const Color &color, int64_t count, double s) {
+	if (text.is_empty()) return batch;
+	batch += 1;
+	std::vector<LabelEntry> *hits = label_cache.getptr(text);
+	if (!hits) {
+		if (label_cache.size() > 512) label_cache.clear();
+		label_cache.insert(text, std::vector<LabelEntry>());
+		hits = label_cache.getptr(text);
+	}
+	// the layout: one made for the same font, box and alignment, else Visualizer._layout's
+	std::shared_ptr<Layout> lay;
+	for (LabelEntry &h : *hits)
+		if (h.align == align && std::memcmp(&h.box, &box, sizeof(Rect2)) == 0 && h.font == font) {
+			lay = h.lay;
+			break;
+		}
+	if (!lay) {
+		Array a = vis->call("_nat_layout", font, text, box, align);
+		lay = std::make_shared<Layout>();
+		lay->ents = a[0];
+		lay->bounds = a[1];
+		lay->page = a[2];
+	}
+	const Rect2 &lb = lay->bounds;
+	double tx = f32_add(f32_add(f32_sub(f32_mul(lb.size.x, 0.5), lb.position.x), box.position.x), f32_mul(f32_mul(lb.size.x, -0.5), s));
+	double ty = f32_add(f32_add(f32_sub(f32_mul(lb.size.y, 0.5), lb.position.y), box.position.y), f32_mul(f32_mul(lb.size.y, -0.5), s));
+	int64_t ci = c32(color);
+	LabelEntry *e = nullptr;
+	for (LabelEntry &h : *hits)
+		if (h.lay == lay && h.count == count && h.c32 == ci && same_bits(h.tx, tx) && same_bits(h.ty, ty) && same_bits(h.s, s)) {
+			e = &h;
+			break;
+		}
+	if (!e) {
+		if (hits->size() >= 8) hits->erase(hits->begin());
+		hits->push_back(LabelEntry());
+		e = &hits->back();
+		e->font = font;
+		e->box = box;
+		e->align = align;
+		e->lay = lay;
+		e->count = count;
+		e->c32 = ci;
+		e->tx = tx;
+		e->ty = ty;
+		e->s = s;
+		Transform2D xf(Vector2(s, 0), Vector2(0, s), Vector2(tx, ty));
+		int64_t ne = lay->ents.size() / 6;
+		int64_t n = count < 0 ? ne : std::min(count, ne);
+		e->parts.resize(n);
+		const double *g0 = lay->ents.ptr();
+		for (int64_t i = 0; i < n; i++) {
+			const double *g = g0 + i * 6;
+			Transform2D t = xf;
+			t.columns[2] = xf.xform(Vector2(g[4], g[5]));
+			Part &p = e->parts[i];
+			p.tex = lay->page;
+			p.c32 = ci;
+			p.rect = rect4((float)g[0], (float)g[1], (float)g[2], (float)g[3]);
+			p.origin = lit.zero2;
+			p.m16 = m16(t, 0.0);
+		}
+	}
+	if (e->begin_batch != batch) {
+		Array b;
+		b.resize(5);
+		b[0] = s_begin;
+		b[1] = batch;
+		b[2] = (int64_t)1;
+		b[3] = identity;
+		b[4] = s_label_who;
+		e->begin_op = b;
+		e->begin_batch = batch;
+	}
+	ops.push_back(e->begin_op);
+	ops.push_back(font_op);
+	uintptr_t vid = array_id(view2);
+	Dictionary none;
+	int64_t n = 0;
+	for (Part &p : e->parts) emit(ops, none, n, p, batch, view2, vid, false, 0);
+	return batch;
 }

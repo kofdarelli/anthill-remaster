@@ -877,6 +877,13 @@ func _flag_targets(tut: Tutorial, name: String) -> Array:
 	return out
 
 
+const UNITS := ["worker", "soldier", "spitter", "bomber"]
+const UNIT_COUNT_ITEMS := {"worker": "label_worker_unitcount", "soldier": "label_soldier_unitcount",
+	"spitter": "label_spitter_unitcount", "bomber": "label_bomber_unitcount"}
+const UNIT_COST_ITEMS := {"worker": "label_worker_cost", "soldier": "label_soldier_cost", "spitter": "label_spitter_cost",
+	"bomber": "label_bomber_cost"}
+
+
 ## The toolbar (menu "ui", iphone layout): each unit button idle, or disabled while its kind is locked, the arrow a
 ## BlinkToolbar flag names; then its text fields (LabelMenuItem, in the menu's item order): each button's count of
 ## ants in the hive and food price, the score (shown while no tutorial runs), the food and the wave counters.
@@ -955,19 +962,23 @@ func _toolbar(sim: Simulator, view2: Array, hidden := false) -> void:
 	_ui.draw_ops(ops, _batch, view2, true, "", true, fr[1], share, bar_col)
 	# the text fields (LabelMenuItem::Draw: in the item's world colour, 0 while it or the menu is hidden; before the
 	# intro, oracle frame 300, they are all drawn in colour 0)
+	# (DrawMenu.labels: each [item, font, text, alignment, count, scale] in turn, as _ui_label / _label_at draw them)
 	var small := "white_small"
 	var bold := "white_small_bold"
-	for k in ["worker", "soldier", "spitter", "bomber"]:
-		_ui_label("label_%s_unitcount" % k, small, str(sim.owned.get(k, 0)), 0, view2)
-		_ui_label("label_%s_cost" % k, bold, str(int(GameData.num(sim.game.creeps[k], "Cost", 0.0))), 6, view2)
+	var specs := []
+	for k in UNITS:
+		specs.append_array([UNIT_COUNT_ITEMS[k], small, str(sim.owned.get(k, 0)), 0, -1, 1.0,
+			UNIT_COST_ITEMS[k], bold, str(int(GameData.num(sim.game.creeps[k], "Cost", 0.0))), 6, -1, 1.0])
 	var n_waves: int = waves.size()
 	if not tut_active():  # Toolbar::ShowScore(not TutorialSystem::IsActive)
-		_ui_label("label_score", "white_menu_medium", str(sim.score), 7, view2)
-		_ui_label("label_score_title", small, _text.get("game_ui_score", "Score:"), 3, view2)
-	_menu_label(_ui, "label_resources_text", bold, str(sim.food), 7, view2, -1, _food_scale)
-	_ui_label("label_resources", small, _text.get("game_ui_resources", "Food:"), 3, view2)
-	_ui_label("label_wave", bold, "%d/%d" % [mini(sim.spawns.wave_index + 1, n_waves), n_waves], 7, view2)
-	_ui_label("label_wave_text", small, _text.get("game_ui_wave", "wave"), 3, view2)
+		specs.append_array(["label_score", "white_menu_medium", str(sim.score), 7, -1, 1.0,
+			"label_score_title", small, String(_text.get("game_ui_score", "Score:")), 3, -1, 1.0])
+	specs.append_array(["label_resources_text", bold, str(sim.food), 7, -1, _food_scale,
+		"label_resources", small, String(_text.get("game_ui_resources", "Food:")), 3, -1, 1.0,
+		"label_wave", bold, "%d/%d" % [mini(sim.spawns.wave_index + 1, n_waves), n_waves], 7, -1, 1.0,
+		"label_wave_text", small, String(_text.get("game_ui_wave", "wave")), 3, -1, 1.0])
+	_batch = _ui.labels(ops, _batch, view2, specs)
+	_ks = []
 	if pc_toolbar_extra.is_valid():
 		pc_toolbar_extra.call(self, sim, hidden)
 
@@ -1039,17 +1050,12 @@ func _damage_flash() -> void:
 	ops.append(["shaded", 1, [F32.add(x, sw), F32.add(y, sh), x, F32.add(y, sh), ix1, iy1, ix0, iy1], cols, IDENTITY])
 
 
-func _ui_label(item: String, font: String, text: String, align: int, view2: Array) -> void:
-	_menu_label(_ui, item, font, text, align, view2)
-
-
 ## _label_at for an item of a native menu (DrawMenu.label_ops: its box and colour, the glyphs' ops kept).
 func _menu_label(m: DrawMenu, item: String, font: String, text: String, align: int, view2: Array, count := -1, s := 1.0) -> void:
 	if text == "":
 		return
-	_begin(IDENTITY, "LabelMenuItem::Draw")
-	ops.append(["font", "LabelMenuItem::Draw"])
-	m.label_ops(ops, _batch, view2, item, font, text, align, count, s)
+	_batch = m.label_ops(ops, _batch, view2, item, font, text, align, count, s)
+	_ks = []
 
 
 ## LabelMenuItem: SetText lays the text out in its box (FontLayout::CreateMultiline, line alignment 0); Draw
@@ -1059,42 +1065,10 @@ func _menu_label(m: DrawMenu, item: String, font: String, text: String, align: i
 func _label_at(box: Rect2, font: BmFont, text: String, align: int, color: Color, view2: Array, count := -1, s := 1.0) -> void:
 	if text == "":
 		return
-	var lay := _layout(font, text, box, align)
-	var ents: Array = lay[0]
-	var lb: Rect2 = lay[1]
-	var tx := F32.add(F32.add(F32.sub(F32.mul(lb.size.x, 0.5), lb.position.x), box.position.x), F32.mul(F32.mul(lb.size.x, -0.5), s))
-	var ty := F32.add(F32.add(F32.sub(F32.mul(lb.size.y, 0.5), lb.position.y), box.position.y), F32.mul(F32.mul(lb.size.y, -0.5), s))
-	_begin(IDENTITY, "LabelMenuItem::Draw")
-	ops.append(["font", "LabelMenuItem::Draw"])
-	# the glyphs' ops depend on the layout, the place, the scale, the count and the colour only: the toolbar's texts
-	# are the same from one update to the next, so their parts are kept (_label_parts) and only the ops made again
-	var ci := c32(color)
-	var parts: Array = []
-	var hits: Array = _label_cache.get(text, [])
-	for h in hits:
-		if is_same(h[0], lay) and h[1] == count and h[2] == ci and _same_f(h[3], tx) and _same_f(h[4], ty) and _same_f(h[5], s):
-			parts = h[6]
-			break
-	if parts.is_empty():
-		var q := font.draw(ents, Transform2D(Vector2(s, 0), Vector2(0, s), Vector2(tx, ty)), color, count)
-		for e: Array in q:
-			parts.append(_op_parts(e, 0))
-		if _label_cache.size() > 512:
-			_label_cache.clear()
-			hits = []
-		hits.append([lay, count, ci, tx, ty, s, parts])
-		if hits.size() > 8:
-			hits.pop_front()
-		_label_cache[text] = hits
-	# (what _quads does with them: no keys are pending after _begin)
+	# (DrawCore.label_at: the same batch, font mark and glyph quads; the glyphs' ops depend on the layout, the place,
+	# the scale, the count and the colour only, and are kept per text)
+	_batch = _core.label_at(ops, _batch, view2, font.name, text, box, align, color, count, s)
 	_ks = []
-	var b := _batch
-	for p: Array in parts:
-		ops.append(["quad", b, p[0], p[1], p[2], p[3], p[4], p[5], view2])
-
-
-## text -> [[layout, count, c32, tx, ty, scale, ops' parts]] (_label_at)
-var _label_cache := {}
 
 
 ## a == b, and the same sign when both are zero (-0.0 and 0.0 are written differently in the list)
