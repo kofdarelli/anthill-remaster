@@ -24,6 +24,7 @@ var _pushers: Array[Dictionary] = []
 var _in_update := false
 var _ppos := PackedVector2Array()  # their positions, kept by _set_position
 var _prad := PackedFloat64Array()  # their radii
+var _pmax_rad := 0.0  # the largest of them
 var _fired := false  # an input was taken in this _machine_update
 ## Float32 rounding written out in the hot paths: `_f[0] = a op b` then reading `_f[0]` is F32.op(a, b), operation by
 ## operation, without the cost of a call.
@@ -41,6 +42,8 @@ func _add_pusher(c: Dictionary) -> void:
 		_pushers.append(c)
 		_ppos.append(c.pos)
 		_prad.append(c.radius)
+		_pmax_rad = maxf(_pmax_rad, c.radius)
+
 	else:
 		c._pi = -1
 
@@ -170,6 +173,7 @@ func update(dt: float) -> void:
 	_pushers.clear()
 	_ppos.clear()
 	_prad.clear()
+	_pmax_rad = 0.0
 	for c in sim.creeps:
 		_add_pusher(c)
 	_in_update = true
@@ -209,27 +213,37 @@ func update(dt: float) -> void:
 ## The start of CreepSimulator::UpdateCreeps for one creep.
 func _timers(c: Dictionary, dt: float) -> void:
 	_f[0] = dt + c.beat
-	c.beat = _f[0]
-	if c.beat > 0.25:
+	var beat := _f[0]
+	if beat > 0.25:
 		c.beat = 0.0
 		_input(c, "heartbeat")
-	if c.statebeat > 0.0:
-		_f[0] = c.statebeat - dt
-		c.statebeat = _f[0]
-		if c.statebeat <= 0.0:
+	else:
+		c.beat = beat
+	var sb: float = c.statebeat
+	if sb > 0.0:
+		_f[0] = sb - dt
+		sb = _f[0]
+		if sb <= 0.0:
 			c.statebeat = 0.0
 			_input(c, "statebeat")
-	if c.movebeat > 0.0:
-		_f[0] = c.movebeat - dt
-		c.movebeat = _f[0]
-		if c.movebeat <= 0.0:
+		else:
+			c.statebeat = sb
+	var mb: float = c.movebeat
+	if mb > 0.0:
+		_f[0] = mb - dt
+		mb = _f[0]
+		if mb <= 0.0:
 			c.movebeat = 0.0
 			_input(c, "movebeat")
-	if c.cool68 > 0.0:
-		_f[0] = c.cool68 - dt
+		else:
+			c.movebeat = mb
+	var cool: float = c.cool68
+	if cool > 0.0:
+		_f[0] = cool - dt
 		c.cool68 = maxf(_f[0], 0.0)
-	if c.cool70 > 0.0:
-		_f[0] = c.cool70 - dt
+	cool = c.cool70
+	if cool > 0.0:
+		_f[0] = cool - dt
 		c.cool70 = maxf(_f[0], 0.0)
 	# a slowed creep (+0x130 < 1, Goo) recovers by (0.15 / speed + 0.25) x dt each frame (1 x dt at 0 or below);
 	# nothing caps it at 1, so the last step may pass it (UpdateCreeps 0x3ddab0)
@@ -395,11 +409,22 @@ func _find_closest_hive(c: Dictionary) -> int:
 func _find_closest_resource(c: Dictionary) -> int:
 	var best := {}
 	var bd := 3.4028234663852886e+38
+	var cp: Vector2 = c.pos
 	for r in sim.resources:
-		var dx := F32.sub(r.pos.x, c.pos.x)
-		var dy := F32.sub(r.pos.y, c.pos.y)
-		var d := F32.sqrt32(F32.mla(F32.mul(dx, dx), dy, dy))
-		if r.attached == 0 and d < bd and r.cat == 0 and r.alive:
+		if r.attached != 0 or r.cat != 0 or not r.alive:
+			continue
+		var rp: Vector2 = r.pos
+		_f[0] = rp.x - cp.x
+		var dx := _f[0]
+		_f[0] = rp.y - cp.y
+		var dy := _f[0]
+		_f[0] = dx * dx
+		var dxx := _f[0]
+		_f[0] = dy * dy
+		_f[0] = dxx + _f[0]
+		_f[0] = sqrt(_f[0])
+		var d := _f[0]
+		if d < bd:
 			best = r
 			bd = d
 	if best.is_empty():
@@ -431,9 +456,19 @@ func _find_resource(c: Dictionary, ant := false) -> int:
 			continue
 		if r.cat == 2 and not ant and GameData.num(sim.game.resources[r.kind], "Value", 0.0) < 1.0:
 			continue  # bugs skip artifacts (the bool argument: definition type != 1)
-		var dx := F32.sub(r.pos.x, c.pos.x)
-		var dy := F32.sub(r.pos.y, c.pos.y)
-		if not (F32.mla(F32.mul(dx, dx), dy, dy) < F32.mul(reach, reach)):
+		var rp: Vector2 = r.pos
+		var cp: Vector2 = c.pos
+		_f[0] = rp.x - cp.x
+		var dx := _f[0]
+		_f[0] = rp.y - cp.y
+		var dy := _f[0]
+		_f[0] = dx * dx
+		var dxx := _f[0]
+		_f[0] = dy * dy
+		_f[0] = dxx + _f[0]
+		var d2 := _f[0]
+		_f[0] = reach * reach
+		if not (d2 < _f[0]):
 			continue
 		var g := _entity(r.get("group", 0))
 		if not g.is_empty() and int(GameData.num(sim.game.resources[r.kind], "Weight", 0.0)) <= g.strength:
@@ -484,15 +519,26 @@ func _find_enemy_to_flee_from(c: Dictionary) -> int:
 	# (the first in the cell order = the smallest cell_key; the keys are all different)
 	var first := {}
 	var first_key := -1
+	var cp: Vector2 = c.pos
 	for o in sim.creeps:
-		if is_same(o, c) or o.fresh or not o.get("alive", true) or o.get("zombie", false) or (int(o.cd.group) & mask) == 0:
+		if (int(o.cd.group) & mask) == 0 or is_same(o, c) or o.fresh or not o.get("alive", true) or o.get("zombie", false):
 			continue
 		if not any and String(o.def.get("Scary", "false")) != "true":
 			continue
-		var dx := F32.sub(o.pos.x, c.pos.x)
-		var dy := F32.sub(o.pos.y, c.pos.y)
-		var rr := F32.add(R, o.radius)
-		if F32.add(F32.mul(dx, dx), F32.mul(dy, dy)) < F32.mul(rr, rr):
+		var op: Vector2 = o.pos
+		_f[0] = op.x - cp.x
+		var dx := _f[0]
+		_f[0] = op.y - cp.y
+		var dy := _f[0]
+		_f[0] = R + o.radius
+		var rr := _f[0]
+		_f[0] = dx * dx
+		var dxx := _f[0]
+		_f[0] = dy * dy
+		_f[0] = dxx + _f[0]
+		var d2 := _f[0]
+		_f[0] = rr * rr
+		if d2 < _f[0]:
 			var key := cell_key(o)
 			if first_key < 0 or key < first_key:
 				first = o
@@ -604,9 +650,18 @@ func _follow_path(c: Dictionary, dt: float) -> int:
 			_skip_path(c, t)
 		var need := true
 		if c.has_wp:
-			var dx := F32.sub(c.pos.x, c.wp.x)
-			var dy := F32.sub(c.pos.y, c.wp.y)
-			if F32.sqrt32(F32.mla(F32.mul(dx, dx), dy, dy)) >= 4.0:
+			var cp: Vector2 = c.pos
+			var wp: Vector2 = c.wp
+			_f[0] = cp.x - wp.x
+			var dx := _f[0]
+			_f[0] = cp.y - wp.y
+			var dy := _f[0]
+			_f[0] = dx * dx
+			var dxx := _f[0]
+			_f[0] = dy * dy
+			_f[0] = dxx + _f[0]
+			_f[0] = sqrt(_f[0])
+			if _f[0] >= 4.0:
 				need = false
 			else:
 				var side: Spline2D = t.side
@@ -1174,10 +1229,25 @@ func _random_director(c: Dictionary) -> int:
 
 
 func _turn(c: Dictionary, dt: float, sign: float) -> int:
-	var a: float = F32.add(c.rot, F32.mul(dt, c.turn_speed)) if sign > 0.0 else F32.sub(c.rot, F32.mul(dt, c.turn_speed))
-	var tx := F32.mla(c.pos.x, F32.cosf(a), FAR)
-	var ty := F32.mla(c.pos.y, F32.sinf(a), FAR)
-	_update_position_and_rotation(c, dt, tx, ty, F32.mul(_move_speed(c), dt), 0.0)
+	_f[0] = dt * c.turn_speed
+	var d := _f[0]
+	var rot: float = c.rot
+	if sign > 0.0:
+		_f[0] = rot + d
+	else:
+		_f[0] = rot - d
+	var a := _f[0]
+	var cp: Vector2 = c.pos
+	_f[0] = cos(a)
+	_f[0] = _f[0] * FAR
+	_f[0] = cp.x + _f[0]
+	var tx := _f[0]
+	_f[0] = sin(a)
+	_f[0] = _f[0] * FAR
+	_f[0] = cp.y + _f[0]
+	var ty := _f[0]
+	_f[0] = _move_speed(c) * dt
+	_update_position_and_rotation(c, dt, tx, ty, _f[0], 0.0)
 	return 0
 
 
@@ -1202,20 +1272,29 @@ func _move_target(c: Dictionary, dt: float) -> int:
 	var delta := F32.smallest_angle_delta(c.rot, goal)
 	var dx: float
 	var dy: float
-	if max_turn > absf(delta):
-		dx = F32.cosf(goal)
-		dy = F32.sinf(goal)
-	else:
+	var a := goal
+	if not (max_turn > absf(delta)):
 		var s := max_turn if delta > 0.0 else (-max_turn if delta < 0.0 else 0.0)
-		var a := F32.add(s, c.rot)
-		dx = F32.cosf(a)
-		dy = F32.sinf(a)
+		_f[0] = s + c.rot
+		a = _f[0]
+	_f[0] = cos(a)
+	dx = _f[0]
+	_f[0] = sin(a)
+	dy = _f[0]
 	if _can_attack_object(c, t):
 		_input(c, "atTarget")
 		return 0
 	if _move_away_from_obstacle(c, dt) != 0 or _move_inside_world(c, dt) != 0:
 		return 0
-	_update_position_and_rotation(c, dt, F32.mla(c.pos.x, dx, FAR), F32.mla(c.pos.y, dy, FAR), F32.mul(_move_speed(c), dt), 0.0)
+	var cp: Vector2 = c.pos
+	_f[0] = dx * FAR
+	_f[0] = cp.x + _f[0]
+	var tx := _f[0]
+	_f[0] = dy * FAR
+	_f[0] = cp.y + _f[0]
+	var ty := _f[0]
+	_f[0] = _move_speed(c) * dt
+	_update_position_and_rotation(c, dt, tx, ty, _f[0], 0.0)
 	return 0
 
 
@@ -1342,7 +1421,7 @@ func _attack_target(c: Dictionary, t: Dictionary, dt: float) -> bool:
 
 func _move_speed(c: Dictionary) -> float:
 	var k := 1.0
-	if c.get("carrying", 0) != 0:
+	if c.carrying != 0:
 		var r := _entity(c.carrying)
 		if not r.is_empty():
 			k = GameData.num(sim.game.resources[r.kind], "CarrySpeedMultiplier", 1.0)  # ResourceDefinition+0x14
@@ -1453,7 +1532,8 @@ func _update_position_and_rotation(c: Dictionary, dt: float, tx: float, ty: floa
 	if not (ms <= 0.0 or step_in <= 0.0 or (turning == 0 and arrived != 0)):
 		label = "walk"
 		aspeed = F32.div(step_in, F32.mul(ms, dt))
-	trigger_animation(c, label)
+	if c.anim != label:
+		trigger_animation(c, label)
 	c.anim_speed = aspeed
 	for a in subs:
 		var sc := _entity(a)
@@ -1495,7 +1575,26 @@ func _update_target_rotation(c: Dictionary, dt: float) -> int:
 	if r < 0.0:
 		_f[0] = r + TWO_PI
 		r = _f[0]
-	var delta := F32.smallest_angle_delta(r, c.heading)
+	# F32.smallest_angle_delta(r, heading), written out
+	var heading: float = c.heading
+	_f[0] = fmod(r, TWO_PI)
+	var fa := _f[0]
+	if fa < 0.0:
+		_f[0] = fa + TWO_PI
+		fa = _f[0]
+	_f[0] = fmod(heading, TWO_PI)
+	var fb := _f[0]
+	if fb < 0.0:
+		_f[0] = fb + TWO_PI
+		fb = _f[0]
+	_f[0] = fb - fa
+	var dd := _f[0]
+	if dd > 0.0:
+		_f[0] = dd - TWO_PI
+	else:
+		_f[0] = dd + TWO_PI
+	var alt := _f[0]
+	var delta := alt if absf(dd) > absf(alt) else dd
 	var ad := absf(delta)
 	if ad > 0.7853981852531433:
 		_f[0] = dt * c.rot_speed_fast
@@ -1504,7 +1603,7 @@ func _update_target_rotation(c: Dictionary, dt: float) -> int:
 	var turn := _f[0]
 	_f[0] = turn * 1.0099999904632568
 	if _f[0] >= ad:
-		c.rot = c.heading
+		c.rot = heading
 		return 0
 	var s := turn if delta > 0.0 else (-turn if delta < 0.0 else 0.0)
 	_f[0] = s + r
@@ -1537,14 +1636,19 @@ func _find_creep_pushing_creep(me: Dictionary) -> Vector2:
 	# (_pushers: the creeps of the groups 0x15, in the creep list's order. A creep further away than the reach plus one
 	# on either axis fails the float32 test below for certain, so the test is skipped for it; the rest are tested as
 	# the original does.)
+	# (with the largest radius for all: a box that holds every creep the test below could let through)
+	var lim := mr + _pmax_rad + 1.0
+	var xlo := mx - lim
+	var xhi := mx + lim
+	var ylo := my - lim
+	var yhi := my + lim
 	for i in _pushers.size():
 		var op := _ppos[i]
+		if op.x <= xlo or op.x >= xhi or op.y <= ylo or op.y >= yhi:
+			continue
 		var ox: float = op.x
 		var oy: float = op.y
 		var orad := _prad[i]
-		var lim := mr + orad + 1.0
-		if absf(ox - mx) >= lim or absf(oy - my) >= lim:
-			continue
 		var o: Dictionary = _pushers[i]
 		# not by an ant in a group, nor between two creeps both out on a trail (+0x90)
 		# CellSystem::GetCellObjects(circle, 0x15): ants, bugs and termites only (not air, not bunkers); living
@@ -1661,8 +1765,9 @@ func _find_creep_pushing_creep(me: Dictionary) -> Vector2:
 func _entity(id: int) -> Dictionary:
 	if id == 0:
 		return {}  # (no entity has id 0)
-	if not sim.hive.is_empty() and sim.hive.id == id and sim.hive.get("alive", true):
-		return sim.hive
+	var hive: Dictionary = sim.hive
+	if not hive.is_empty() and hive.id == id and hive.get("alive", true):
+		return hive
 	var r: Variant = sim.res_by_id.get(id)
 	if r != null:
 		return r
@@ -1705,6 +1810,29 @@ func _can_attack_object(c: Dictionary, t: Dictionary) -> bool:
 	var seg := _f[0]
 	if seg >= PI_F:
 		return true
-	var delta := F32.smallest_angle_delta(c.rot, F32.get_angle(dx, dy))
+	# F32.smallest_angle_delta(c.rot, F32.get_angle(dx, dy)), written out
+	_f[0] = atan2(dy, dx)
+	var ang := _f[0]
+	if ang < 0.0:
+		_f[0] = ang + TWO_PI
+		ang = _f[0]
+	_f[0] = fmod(c.rot, TWO_PI)
+	var fa := _f[0]
+	if fa < 0.0:
+		_f[0] = fa + TWO_PI
+		fa = _f[0]
+	_f[0] = fmod(ang, TWO_PI)
+	var fb := _f[0]
+	if fb < 0.0:
+		_f[0] = fb + TWO_PI
+		fb = _f[0]
+	_f[0] = fb - fa
+	var dd := _f[0]
+	if dd > 0.0:
+		_f[0] = dd - TWO_PI
+	else:
+		_f[0] = dd + TWO_PI
+	var alt := _f[0]
+	var delta := alt if absf(dd) > absf(alt) else dd
 	_f[0] = seg + 9.999999747378752e-06
 	return _f[0] >= absf(delta)
