@@ -14,8 +14,8 @@ if [ -z "$CHECK_LOCK_HELD" ]; then
   until mkdir build/.check.lock 2>/dev/null; do sleep 5; done
   trap 'rmdir build/.check.lock' EXIT
 fi
-"$GD" --headless --audio-driver Dummy --path game --import >/dev/null 2>&1 || true
-out=$(PROBE="$LEVEL $N" "$GD" --headless --audio-driver Dummy --path game -s ../tools/pc/perf_split.gd 2>&1)
+"$GD" --log-file build/logs/godot_perf_check_$$_$RANDOM.log --headless --audio-driver Dummy --path game --import >/dev/null 2>&1 || true
+out=$(PROBE="$LEVEL $N" "$GD" --log-file build/logs/godot_perf_check_$$_$RANDOM.log --headless --audio-driver Dummy --path game -s ../tools/pc/perf_split.gd 2>&1)
 echo "$out" | grep "per update"
 whole=$(echo "$out" | grep "whole _physics_process" | awk '{print $3}')
 build=$(echo "$out" | grep "vis.build" | awk '{print $2}')

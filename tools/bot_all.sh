@@ -7,7 +7,7 @@ GD=${GODOT:-/c/Users/PC/Downloads/9heroes/project/build/tools/godot/Godot_v4.7.2
 LEVELS="$*"
 [ -z "$LEVELS" ] && LEVELS=$(ls data/levels | grep -E '^level[0-9]+\.json$' | sed 's/\.json//' | sort -V)
 mkdir -p build/logs
-run() { "$GD" --headless --audio-driver Dummy --path game -s res://tests/bot.gd -- "$1" > build/logs/bot_$1.txt 2>&1; }
+run() { "$GD" --log-file build/logs/godot_bot_all_$$_$RANDOM.log --headless --audio-driver Dummy --path game -s res://tests/bot.gd -- "$1" > build/logs/bot_$1.txt 2>&1; }
 N=0
 for l in $LEVELS; do run $l & N=$((N+1)); [ $((N % 6)) -eq 0 ] && wait; done; wait
 for l in $LEVELS; do

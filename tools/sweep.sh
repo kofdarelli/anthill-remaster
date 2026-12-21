@@ -14,9 +14,9 @@ if [ -z "$CHECK_LOCK_HELD" ]; then
 fi
 JOBS=${JOBS:-$(nproc)}
 mkdir -p build/logs
-"$GD" --headless --audio-driver Dummy --path game --import >/dev/null 2>&1 || true
+"$GD" --log-file build/logs/godot_sweep_$$_$RANDOM.log --headless --audio-driver Dummy --path game --import >/dev/null 2>&1 || true
 run() {
-  "$GD" --headless --audio-driver Dummy --path game -s res://tests/replay.gd -- "$1" "$SECS" 6 2>&1 \
+  "$GD" --log-file build/logs/godot_sweep_$$_$RANDOM.log --headless --audio-driver Dummy --path game -s res://tests/replay.gd -- "$1" "$SECS" 6 2>&1 \
     | grep -v "^\s*$\|ObjectDB instances were leaked\|resources still in use\|at: cleanup\|at: clear" > build/logs/sweep_$1.txt
   python -I tools/diff_oracle.py build/oracle/$1.jsonl build/port/$1.jsonl >> build/logs/sweep_$1.txt 2>&1
 }
