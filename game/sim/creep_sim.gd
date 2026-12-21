@@ -10,13 +10,39 @@ class_name CreepSim
 extends RefCounted
 
 const FAR := 1000.0  # how far ahead the steering functions place their target point
+const TWO_PI := F32.TWO_PI
+const PI_F := F32.PI_F
+## Read-only stand-ins for "none" in lookups (a `{}` or `[]` default would be made anew on every call).
+const _NO_DICT := {}
+const _NO_ARR := []
 
 var sim: Simulator
 var pf: PathFinder
+## The creeps that may push others (group & 0x15), in the creep list's order, gathered at the start of update() and
+## joined by the creeps made during it (on_creep_created), as sim.creeps would be walked.
+var _pushers: Array[Dictionary] = []
+var _in_update := false
+var _ppos := PackedVector2Array()  # their positions, kept by _set_position
+var _prad := PackedFloat64Array()  # their radii
+var _fired := false  # an input was taken in this _machine_update
+## Float32 rounding written out in the hot paths: `_f[0] = a op b` then reading `_f[0]` is F32.op(a, b), operation by
+## operation, without the cost of a call.
+var _f := PackedFloat32Array([0.0])
+static var _sf := PackedFloat32Array([0.0])
 
 
 func _init(simulator: Simulator) -> void:
 	sim = simulator
+
+
+func _add_pusher(c: Dictionary) -> void:
+	if (int(c.cd.group) & 0x15) != 0:
+		c._pi = _pushers.size()
+		_pushers.append(c)
+		_ppos.append(c.pos)
+		_prad.append(c.radius)
+	else:
+		c._pi = -1
 
 
 ## Creep fields named after the original's offsets (Creep, +0x..).
@@ -64,8 +90,12 @@ func on_creep_created(c: Dictionary) -> void:
 		"cd": sim.game.creep_defs.get(c.type, {"owner": 0, "group": 0, "target_mask": 0, "preferred": [], "search_radius": 0.0}),
 	})
 	# the behaviour machine: pending inputs and each (sub-)machine's current state by path (see _machine_update)
+	if _in_update:
+		_add_pusher(c)
 	c.pending = {}
 	c.mstate = {}
+	c.settled = false  # see _run
+	c.vstate = ""
 	c.state = ""
 	c.score_mul = 1.0  # Creep+0x12c: ScoreOnKill is multiplied by it (0 for a termite hive's creeps)
 	# fights, from the loaded definition (data/creep_defs.json "raw"; the XML value where an upgrade can change it)
@@ -137,6 +167,12 @@ func update(dt: float) -> void:
 	# The spawn pass runs first; a creep made in it is skipped by the AI this update (oracle: creep 10 is
 	# made in the update that recording row 384 follows, still stands on its spawn point there, and already
 	# pushes creep 9 in that same update).
+	_pushers.clear()
+	_ppos.clear()
+	_prad.clear()
+	for c in sim.creeps:
+		_add_pusher(c)
+	_in_update = true
 	for c in sim.creeps:
 		# UpdateCreeps skips the dead (+0xc cleared by AddToZombieList): one killed earlier in this pass does nothing
 		# more (oracle level 17: foodbug 24 killed by termite_guard 12 at frame 3147)
@@ -147,7 +183,7 @@ func update(dt: float) -> void:
 		if c.mass != 0.0 and not c.in_group:
 			var push := _find_creep_pushing_creep(c)
 			if push.x != 0.0 or push.y != 0.0:
-				c.pos = Vector2(F32.mla(c.pos.x, dt, push.x), F32.mla(c.pos.y, dt, push.y))
+				_set_position(c, Vector2(F32.mla(c.pos.x, dt, push.x), F32.mla(c.pos.y, dt, push.y)))
 		sim.update_cell(c)
 		for a in c.attached_creeps:
 			var sc := _entity(a)
@@ -163,32 +199,38 @@ func update(dt: float) -> void:
 			if c.carrying != 0 and c.def.has("IsGroup") and c.get("alive", true):
 				var r := _entity(c.carrying)
 				if not r.is_empty():
-					r.pos = c.pos
+					_set_position(r, c.pos)
 					sim.update_cell(r)
 	for c in sim.creeps:
 		c.fresh = false
+	_in_update = false
 
 
 ## The start of CreepSimulator::UpdateCreeps for one creep.
 func _timers(c: Dictionary, dt: float) -> void:
-	c.beat = F32.add(dt, c.beat)
+	_f[0] = dt + c.beat
+	c.beat = _f[0]
 	if c.beat > 0.25:
 		c.beat = 0.0
 		_input(c, "heartbeat")
 	if c.statebeat > 0.0:
-		c.statebeat = F32.sub(c.statebeat, dt)
+		_f[0] = c.statebeat - dt
+		c.statebeat = _f[0]
 		if c.statebeat <= 0.0:
 			c.statebeat = 0.0
 			_input(c, "statebeat")
 	if c.movebeat > 0.0:
-		c.movebeat = F32.sub(c.movebeat, dt)
+		_f[0] = c.movebeat - dt
+		c.movebeat = _f[0]
 		if c.movebeat <= 0.0:
 			c.movebeat = 0.0
 			_input(c, "movebeat")
 	if c.cool68 > 0.0:
-		c.cool68 = maxf(F32.sub(c.cool68, dt), 0.0)
+		_f[0] = c.cool68 - dt
+		c.cool68 = maxf(_f[0], 0.0)
 	if c.cool70 > 0.0:
-		c.cool70 = maxf(F32.sub(c.cool70, dt), 0.0)
+		_f[0] = c.cool70 - dt
+		c.cool70 = maxf(_f[0], 0.0)
 	# a slowed creep (+0x130 < 1, Goo) recovers by (0.15 / speed + 0.25) x dt each frame (1 x dt at 0 or below);
 	# nothing caps it at 1, so the last step may pass it (UpdateCreeps 0x3ddab0)
 	if c.speedmul < 1.0:
@@ -218,13 +260,14 @@ func _timers(c: Dictionary, dt: float) -> void:
 #   runs; an instruction returning 1 repeats both, at most 9 instructions per creep and update.
 
 func _machine_def(name: String) -> Dictionary:
-	return sim.game.machines.get(name, {})
+	return sim.game.machines.get(name, _NO_DICT)
 
 
 func _input(c: Dictionary, ev: String) -> void:
 	if sim.rng.trace != null:
 		sim.rng.trace.append([c.id, "in", ev])
 	c.pending[ev] = true
+	c.settled = false
 
 
 ## BehaviorMachine::Update for the machine at `path` (the creep's machine name, then the sub-machine states down to it).
@@ -232,14 +275,15 @@ func _machine_update(c: Dictionary, path: String, m: Dictionary) -> void:
 	var cur: Dictionary = c.mstate
 	while not (c.pending as Dictionary).is_empty():
 		var st: String = cur.get(path, m.start)
-		var sd: Dictionary = m.states.get(st, {})
-		var ways: Array = sd.get("order", [])
+		var sd: Dictionary = m.states.get(st, _NO_DICT)
+		var ways: Array = sd.get("order", _NO_ARR)
 		var fired := false
 		for w in ways:
 			if c.pending.has(w[0]):
 				c.pending.erase(w[0])
 				cur[path] = w[1]
 				fired = true
+				_fired = true
 		if not fired:
 			if sd.get("kind", "") == "machine":
 				_machine_update(c, path + "/" + st, _machine_def(st))
@@ -254,7 +298,7 @@ func virtual_state(c: Dictionary) -> String:
 		return ""
 	var st: String = c.mstate.get(path, m.start)
 	while true:
-		var sd: Dictionary = m.states.get(st, {})
+		var sd: Dictionary = m.states.get(st, _NO_DICT)
 		if sd.get("kind", "") != "machine":
 			return st
 		path = path + "/" + st
@@ -268,8 +312,15 @@ func _run(c: Dictionary, dt: float) -> void:
 	if m.is_empty():
 		return
 	for i in 9:
-		_machine_update(c, c.machine, m)
-		var s := virtual_state(c)
+		# (an Update that took no input leaves nothing that another would take, until an input comes: settled; and the
+		# innermost state changes only when an input is taken: vstate keeps it)
+		if not c.settled:
+			_fired = false
+			_machine_update(c, c.machine, m)
+			c.settled = true
+			if _fired or c.vstate == "":
+				c.vstate = virtual_state(c)
+		var s: String = c.vstate
 		c.state = s
 		if sim.rng.trace != null:
 			sim.rng.trace.append([c.id, "fn", s])
@@ -368,10 +419,14 @@ func _find_resource(c: Dictionary, ant := false) -> int:
 	var free: bool = c.carrying == 0 and not c.resume_skip and not c.in_group
 	# Simulator::FindResource walks CellSystem::GetCellObjects(circle, 0x20): resources in cell order
 	# (row, column, arrival in the cell), not creation order (oracle row 7242, worker 699)
-	var pool: Array = sim.resources.duplicate() if free else []
-	pool.sort_custom(func(a, b): return [a.cell.y, a.cell.x, a.cell_seq] < [b.cell.y, b.cell.x, b.cell_seq])
-	for r in pool:
+	# (the first in that order that passes = the one with the smallest cell_key among those that pass: the keys are
+	# all different, so no sort is needed)
+	var best_key := -1
+	for r in (sim.resources if free else _NO_ARR):
 		if not r.alive or r.cat == 1:
+			continue
+		var key := cell_key(r)
+		if best_key >= 0 and key > best_key:
 			continue
 		if r.cat == 2 and not ant and GameData.num(sim.game.resources[r.kind], "Value", 0.0) < 1.0:
 			continue  # bugs skip artifacts (the bool argument: definition type != 1)
@@ -383,7 +438,7 @@ func _find_resource(c: Dictionary, ant := false) -> int:
 		if not g.is_empty() and int(GameData.num(sim.game.resources[r.kind], "Weight", 0.0)) <= g.strength:
 			continue  # already carried by enough ants
 		found = r
-		break
+		best_key = key
 	if found.is_empty():
 		c.seeking = false
 		_input(c, "notFoundResource")
@@ -410,6 +465,13 @@ func _find_resource(c: Dictionary, ant := false) -> int:
 	return 1
 
 
+## The cell system's visiting order as one number: cell row, cell column, then when the object came into the cell
+## (cell_seq: a counter shared by every object, so no two keys are the same).
+static func cell_key(o: Dictionary) -> int:
+	var cell: Vector2i = o.cell
+	return ((cell.y * 8 + cell.x) << 40) | int(o.cell_seq)
+
+
 ## CreepSimulator::FindEnemyToFleeFrom -> Simulator::FindCreepToFleeFrom: a worker turns home from any
 ## living enemy creep within its EnemySearchRadius; with "worker_upgrade2" (Courage) only from Scary ones
 ## (def+0x10). First in the cell system's order.
@@ -418,9 +480,11 @@ func _find_enemy_to_flee_from(c: Dictionary) -> int:
 	var mask := int(c.cd.target_mask)
 	# the flag FindCreepToFleeFrom gets: any enemy, unless a gatherer (def+8 == 1) has the Courage upgrade
 	var any := int(c.cd.owner) != 1 or not "worker_upgrade2" in sim.game.upgrades
-	var cands: Array = []
+	# (the first in the cell order = the smallest cell_key; the keys are all different)
+	var first := {}
+	var first_key := -1
 	for o in sim.creeps:
-		if o == c or o.fresh or not o.get("alive", true) or o.get("zombie", false) or (int(o.cd.group) & mask) == 0:
+		if is_same(o, c) or o.fresh or not o.get("alive", true) or o.get("zombie", false) or (int(o.cd.group) & mask) == 0:
 			continue
 		if not any and String(o.def.get("Scary", "false")) != "true":
 			continue
@@ -428,12 +492,14 @@ func _find_enemy_to_flee_from(c: Dictionary) -> int:
 		var dy := F32.sub(o.pos.y, c.pos.y)
 		var rr := F32.add(R, o.radius)
 		if F32.add(F32.mul(dx, dx), F32.mul(dy, dy)) < F32.mul(rr, rr):
-			cands.append(o)
-	if cands.is_empty():
+			var key := cell_key(o)
+			if first_key < 0 or key < first_key:
+				first = o
+				first_key = key
+	if first.is_empty():
 		_input(c, "notFoundEnemy")
 		return 1
-	cands.sort_custom(func(a, b): return [a.cell.y, a.cell.x, a.cell_seq] < [b.cell.y, b.cell.x, b.cell_seq])
-	c.target = cands[0].id
+	c.target = first.id
 	c.cool6c = 0.0
 	_input(c, "foundEnemy")
 	return 1
@@ -1279,13 +1345,23 @@ func _move_speed(c: Dictionary) -> float:
 		var r := _entity(c.carrying)
 		if not r.is_empty():
 			k = GameData.num(sim.game.resources[r.kind], "CarrySpeedMultiplier", 1.0)  # ResourceDefinition+0x14
-	return F32.mul(F32.mul(c.speedmul, c.move_speed), k)
+	_f[0] = c.speedmul * c.move_speed
+	_f[0] = _f[0] * k
+	return _f[0]
 
 
 static func _safe_normalized(x: float, y: float) -> Vector2:
-	var l := F32.sqrt32(F32.mla(F32.mul(x, x), y, y))
+	_sf[0] = x * x
+	var xx := _sf[0]
+	_sf[0] = y * y
+	_sf[0] = xx + _sf[0]
+	_sf[0] = sqrt(_sf[0])
+	var l := _sf[0]
 	if l > 0.0:
-		return Vector2(F32.div(x, l), F32.div(y, l))
+		_sf[0] = x / l
+		var nx := _sf[0]
+		_sf[0] = y / l
+		return Vector2(nx, _sf[0])
 	return Vector2.ZERO
 
 
@@ -1294,19 +1370,32 @@ static func _safe_normalized(x: float, y: float) -> Vector2:
 ## Returns 1 when it arrived (or is within stop_dist).
 func _update_position_and_rotation(c: Dictionary, dt: float, tx: float, ty: float, step: float, stop_dist: float) -> int:
 	var step_in := step
-	var x: float = c.pos.x
-	var y: float = c.pos.y
-	var vx := F32.sub(tx, x)
-	var vy := F32.sub(ty, y)
-	var l := F32.sqrt32(F32.mla(F32.mul(vx, vx), vy, vy))
+	var cpos: Vector2 = c.pos
+	var x: float = cpos.x
+	var y: float = cpos.y
+	_f[0] = tx - x
+	var vx := _f[0]
+	_f[0] = ty - y
+	var vy := _f[0]
+	_f[0] = vx * vx
+	var vxx := _f[0]
+	_f[0] = vy * vy
+	_f[0] = vxx + _f[0]
+	_f[0] = sqrt(_f[0])
+	var l := _f[0]
 	var dx := 0.0
 	var dy := 0.0
 	if l > 0.0:
-		dx = F32.div(vx, l)
-		dy = F32.div(vy, l)
+		_f[0] = vx / l
+		dx = _f[0]
+		_f[0] = vy / l
+		dy = _f[0]
 	if dx == 0.0 and dy == 0.0:
-		dx = F32.cosf(c.rot)
-		dy = F32.sinf(c.rot)
+		var rot: float = c.rot
+		_f[0] = cos(rot)
+		dx = _f[0]
+		_f[0] = sin(rot)
+		dy = _f[0]
 	var subs: Array = c.attached_creeps
 	if not subs.is_empty():
 		# a group goes at its strength's share of its speed
@@ -1321,7 +1410,12 @@ func _update_position_and_rotation(c: Dictionary, dt: float, tx: float, ty: floa
 	elif l <= stop_dist:
 		arrived = 1
 	else:
-		_set_position(c, Vector2(F32.mla(x, step, dx), F32.mla(y, step, dy)))
+		_f[0] = step * dx
+		_f[0] = x + _f[0]
+		var nx := _f[0]
+		_f[0] = step * dy
+		_f[0] = y + _f[0]
+		_set_position(c, Vector2(nx, _f[0]))
 		if not subs.is_empty():
 			var carried := _entity(c.carrying)
 			if not carried.is_empty():
@@ -1331,7 +1425,7 @@ func _update_position_and_rotation(c: Dictionary, dt: float, tx: float, ty: floa
 				var sc := _entity(subs[i])
 				if sc.is_empty():
 					continue
-				sc.pos = sub_creep_position(c, i)
+				_set_position(sc, sub_creep_position(c, i))
 				sc.heading = c.rot
 				sc.path_pos = c.path_pos
 	var t := _entity(c.target)
@@ -1373,6 +1467,8 @@ const ANIM_WAYS := {"idle": ["walk", "attack", "attack_once"], "walk": ["idle", 
 
 static func trigger_animation(c: Dictionary, name: String) -> void:
 	var cur := String(c.get("anim", "idle"))
+	if cur == name:
+		return  # (no state has a way to itself)
 	if name in ANIM_WAYS.get(cur, []):
 		c.anim = "idle" if name == "done" else name
 
@@ -1380,24 +1476,37 @@ static func trigger_animation(c: Dictionary, name: String) -> void:
 ## Creep::SetPosition: a group carries its piece along.
 func _set_position(c: Dictionary, p: Vector2) -> void:
 	c.pos = p  # GameObject::SetPosition: the carried piece follows later, see update()
+	if _in_update:
+		var i: int = c.get("_pi", -1)
+		if i >= 0:
+			_ppos[i] = p  # (every move of a creep during update() comes through here)
 
 
 ## CreepSimulator::UpdateTargetRotation
 func _update_target_rotation(c: Dictionary, dt: float) -> int:
-	var r := F32.fmodf(c.rot, F32.TWO_PI)
+	_f[0] = fmod(c.rot, TWO_PI)
+	var r := _f[0]
 	if r < 0.0:
-		r = F32.add(r, F32.TWO_PI)
+		_f[0] = r + TWO_PI
+		r = _f[0]
 	var delta := F32.smallest_angle_delta(r, c.heading)
 	var ad := absf(delta)
-	var turn: float = F32.mul(dt, c.rot_speed_fast) if ad > 0.7853981852531433 else F32.mul(dt, c.rot_speed)
-
-	if F32.mul(turn, 1.0099999904632568) >= ad:
+	if ad > 0.7853981852531433:
+		_f[0] = dt * c.rot_speed_fast
+	else:
+		_f[0] = dt * c.rot_speed
+	var turn := _f[0]
+	_f[0] = turn * 1.0099999904632568
+	if _f[0] >= ad:
 		c.rot = c.heading
 		return 0
 	var s := turn if delta > 0.0 else (-turn if delta < 0.0 else 0.0)
-	var nr := F32.fmodf(F32.add(s, r), F32.TWO_PI)
+	_f[0] = s + r
+	_f[0] = fmod(_f[0], TWO_PI)
+	var nr := _f[0]
 	if nr < 0.0:
-		nr = F32.add(nr, F32.TWO_PI)
+		_f[0] = nr + TWO_PI
+		nr = _f[0]
 	c.rot = nr
 	return 1
 
@@ -1408,8 +1517,9 @@ func _update_target_rotation(c: Dictionary, dt: float) -> int:
 ## (The grid's visiting order only matters for exact ties; here it is the creep list's order.)
 func _find_creep_pushing_creep(me: Dictionary) -> Vector2:
 	const K := 0.6499999761581421
-	var mx: float = me.pos.x
-	var my: float = me.pos.y
+	var mpos: Vector2 = me.pos
+	var mx: float = mpos.x
+	var my: float = mpos.y
 	var mr := F32.mul(me.radius, K)
 	var best_d := 3.4028234663852886e+38
 	var best_ratio := 3.4028234663852886e+38
@@ -1417,30 +1527,56 @@ func _find_creep_pushing_creep(me: Dictionary) -> Vector2:
 	var px := 0.0
 	var py := 0.0
 	var pmass := 0.0
-	for o in sim.creeps:
+	var me_on_path: bool = me.on_path
+	# (_pushers: the creeps of the groups 0x15, in the creep list's order. A creep further away than the reach plus one
+	# on either axis fails the float32 test below for certain, so the test is skipped for it; the rest are tested as
+	# the original does.)
+	for i in _pushers.size():
+		var op := _ppos[i]
+		var ox: float = op.x
+		var oy: float = op.y
+		var orad := _prad[i]
+		var lim := mr + orad + 1.0
+		if absf(ox - mx) >= lim or absf(oy - my) >= lim:
+			continue
+		var o: Dictionary = _pushers[i]
 		# not by an ant in a group, nor between two creeps both out on a trail (+0x90)
 		# CellSystem::GetCellObjects(circle, 0x15): ants, bugs and termites only (not air, not bunkers); living
-		if o == me or o.in_group or (o.on_path and me.on_path) or o.get("zombie", false) or not o.get("alive", true):
+		if is_same(o, me) or o.in_group or (o.on_path and me_on_path) or o.get("zombie", false) or not o.get("alive", true):
 			continue
-		if (int(o.cd.group) & 0x15) == 0:
+		_f[0] = ox - mx
+		var qx := _f[0]
+		_f[0] = oy - my
+		var qy := _f[0]
+		_f[0] = mr + orad
+		var reach := _f[0]
+		_f[0] = qx * qx
+		var qxx := _f[0]
+		_f[0] = qy * qy
+		var qyy := _f[0]
+		_f[0] = qxx + qyy
+		var q2 := _f[0]
+		_f[0] = reach * reach
+		if not (q2 < _f[0]):
 			continue
-		var ox: float = o.pos.x
-		var oy: float = o.pos.y
-		var qx := F32.sub(ox, mx)
-		var qy := F32.sub(oy, my)
-		var reach := F32.add(mr, o.radius)
-		if not (F32.add(F32.mul(qx, qx), F32.mul(qy, qy)) < F32.mul(reach, reach)):
-			continue
-		var orr := F32.mul(o.radius, K)
+		_f[0] = orad * K
+		var orr := _f[0]
 		# CalculatePush
-		var d := F32.sqrt32(F32.mla(F32.mul(qx, qx), qy, qy))
+		_f[0] = qxx + qyy
+		_f[0] = sqrt(_f[0])
+		var d := _f[0]
 		# CalculatePush: a mass-less pusher (a worker_group) has ratio 0 and wins, and then pushes with
 		# strength 0, i.e. it cancels the push (oracle row 5439, worker 359 next to group 455)
-		var ratio := F32.div(d, o.mass) if o.mass > 0.0 else 0.0
+		var omass: float = o.mass
+		var ratio := 0.0
+		if omass > 0.0:
+			_f[0] = d / omass
+			ratio = _f[0]
 		if ratio < best_ratio:
 			best_d = d
 			best_ratio = ratio
-			sum_r = F32.add(mr, orr)
+			_f[0] = mr + orr
+			sum_r = _f[0]
 			px = ox
 			py = oy
 			pmass = o.mass
@@ -1448,57 +1584,89 @@ func _find_creep_pushing_creep(me: Dictionary) -> Vector2:
 	# 1 for the firebeetle and the ladybug in the oracle). A hive usually wins the smallest distance / mass
 	# and, being far, cancels the push.
 	if me.get("pushed_by_hives", true) and not sim.hive.is_empty() and sim.hive.alive:
-		var hx: float = sim.hive.pos.x
-		var hy: float = sim.hive.pos.y
-		var qx := F32.sub(hx, mx)
-		var qy := F32.sub(hy, my)
-		var d := F32.sqrt32(F32.mla(F32.mul(qx, qx), qy, qy))
-		var ratio := F32.div(d, 7.0)
+		var hp: Vector2 = sim.hive.pos
+		var hx: float = hp.x
+		var hy: float = hp.y
+		_f[0] = hx - mx
+		var qx := _f[0]
+		_f[0] = hy - my
+		var qy := _f[0]
+		_f[0] = qx * qx
+		var qxx := _f[0]
+		_f[0] = qy * qy
+		_f[0] = qxx + _f[0]
+		_f[0] = sqrt(_f[0])
+		var d := _f[0]
+		_f[0] = d / 7.0
+		var ratio := _f[0]
 		if ratio < best_ratio:
 			best_d = d
 			best_ratio = ratio
-			sum_r = F32.add(mr, 35.0)
+			_f[0] = mr + 35.0
+			sum_r = _f[0]
 			px = hx
 			py = hy
 			pmass = 7.0
-	var dx := F32.sub(mx, px)
-	var dy := F32.sub(my, py)
-	var l := F32.sqrt32(F32.mla(F32.mul(dx, dx), dy, dy))
+	_f[0] = mx - px
+	var dx := _f[0]
+	_f[0] = my - py
+	var dy := _f[0]
+	_f[0] = dx * dx
+	var dxx := _f[0]
+	_f[0] = dy * dy
+	_f[0] = dxx + _f[0]
+	_f[0] = sqrt(_f[0])
+	var l := _f[0]
 	var nx := 0.0
 	var ny := 0.0
 	if l > 0.0:
-		ny = F32.div(dy, l)
-		nx = F32.div(dx, l)
+		_f[0] = dy / l
+		ny = _f[0]
+		_f[0] = dx / l
+		nx = _f[0]
 	if nx == 0.0 and ny == 0.0:
 		nx = 1.0
-	var f := F32.div(best_d, sum_r)
+	_f[0] = best_d / sum_r
+	var f := _f[0]
 	if f < 0.0:
 		f = 0.0
 	if f > 1.0:
 		f = 1.0
 	var m: float = me.mass
-	var k := F32.mul(F32.mls(1.0, f, f), 40.0)
-	var strength := F32.mul(k, F32.div(pmass, F32.mul(F32.add(pmass, m), m)))
+	_f[0] = f * f
+	_f[0] = 1.0 - _f[0]
+	_f[0] = _f[0] * 40.0
+	var k := _f[0]
+	_f[0] = pmass + m
+	_f[0] = _f[0] * m
+	_f[0] = pmass / _f[0]
+	_f[0] = k * _f[0]
+	var strength := _f[0]
 	if strength < 5.0:
 		return Vector2.ZERO
-	return Vector2(F32.mul(nx, strength), F32.mul(ny, strength))
+	_f[0] = nx * strength
+	var sx := _f[0]
+	_f[0] = ny * strength
+	return Vector2(sx, _f[0])
 
 
 # --- targets ------------------------------------------------------------------------------------------------
 
 func _entity(id: int) -> Dictionary:
+	if id == 0:
+		return {}  # (no entity has id 0)
 	if not sim.hive.is_empty() and sim.hive.id == id and sim.hive.get("alive", true):
 		return sim.hive
-	for r in sim.resources:
-		if r.id == id:
-			return r
+	var r: Variant = sim.res_by_id.get(id)
+	if r != null:
+		return r
 	# a creep made this update is not found yet (oracle: worker 48 still walks to the body part in the
 	# update worker 47's group was made, and turns to its place in the group one update later)
-	for c in sim.creeps:
-		if c.id == id:
-			# nor one killed this update (oracle row 4848: a soldier whose target another ant killed earlier
-			# in the update loses it at once)
-			return {} if c.fresh or c.get("zombie", false) else c
+	var c: Variant = sim.creep_by_id.get(id)
+	if c != null:
+		# nor one killed this update (oracle row 4848: a soldier whose target another ant killed earlier
+		# in the update loses it at once)
+		return {} if c.fresh or c.get("zombie", false) else c
 	return {}
 
 
@@ -1510,15 +1678,27 @@ func _can_attack_object(c: Dictionary, t: Dictionary) -> bool:
 		return false
 	if t.has("cd") and (int(t.cd.group) & int(c.cd.target_mask)) == 0:
 		return false
-	var dx := F32.sub(t.pos.x, c.pos.x)
-	var dy := F32.sub(t.pos.y, c.pos.y)
-	var dist := F32.sqrt32(F32.mla(F32.mul(dx, dx), dy, dy))
-	if F32.add(float(t.get("radius", 0.0)), c.attack_radius) < dist:
+	var tp: Vector2 = t.pos
+	var cp: Vector2 = c.pos
+	_f[0] = tp.x - cp.x
+	var dx := _f[0]
+	_f[0] = tp.y - cp.y
+	var dy := _f[0]
+	_f[0] = dx * dx
+	var dxx := _f[0]
+	_f[0] = dy * dy
+	_f[0] = dxx + _f[0]
+	_f[0] = sqrt(_f[0])
+	var dist := _f[0]
+	_f[0] = float(t.get("radius", 0.0)) + c.attack_radius
+	if _f[0] < dist:
 		return false
 	if c.get("indirect", false):
 		return true
-	var seg := F32.div(F32.PI_F, float(c.get("angle_segments", 8.0)))
-	if seg >= F32.PI_F:
+	_f[0] = PI_F / float(c.get("angle_segments", 8.0))
+	var seg := _f[0]
+	if seg >= PI_F:
 		return true
 	var delta := F32.smallest_angle_delta(c.rot, F32.get_angle(dx, dy))
-	return F32.add(seg, 9.999999747378752e-06) >= absf(delta)
+	_f[0] = seg + 9.999999747378752e-06
+	return _f[0] >= absf(delta)

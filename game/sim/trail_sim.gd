@@ -13,6 +13,7 @@ var sim: Simulator
 ## id); 0 = none.
 var build_trail: int = 0
 var creep_trails: Array = []  # Simulator+0xa0
+var _trail_by_id: Dictionary = {}  # the same trails by id (none is ever taken out of creep_trails)
 
 
 var selected_trail := 0  # TrailSimulator+8: while a trail is selected (its menu up), no new build trail
@@ -49,10 +50,8 @@ func _init(simulator: Simulator) -> void:
 
 
 func get_trail(id: int) -> Dictionary:
-	for t in creep_trails:
-		if t.id == id:
-			return t
-	return {}
+	var t: Variant = _trail_by_id.get(id)
+	return {} if t == null else t
 
 
 ## TrailSimulator::ConstructTrail(kind): the build trail's points become a CreepTrail of that kind, registered
@@ -71,6 +70,7 @@ func construct_trail(kind: String, hive_id: int, pts: Array) -> Dictionary:
 	var tn := side.get_tangent(0.0)
 	t.heading = F32.get_angle(tn.x, tn.y)
 	creep_trails.append(t)
+	_trail_by_id[t.id] = t
 	clear_build_trail()
 	var h: Dictionary = sim.hive
 	if not h.trails.has(kind):

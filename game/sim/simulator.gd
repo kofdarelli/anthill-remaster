@@ -31,6 +31,10 @@ var camera_shake := 0.0
 var current_dt := 0.0
 var frame_time := 0.0  # the World's frame time (the drawing's clocks run on it)
 var creeps: Array = []  # Simulator+0x58
+## The creeps and the resources by id (kept with the two lists: an id is never used twice, so a lookup here finds what
+## the walk over the list found, without the walk).
+var creep_by_id: Dictionary = {}
+var res_by_id: Dictionary = {}
 ## Drawing-side entities the simulation makes but never reads (their ids and random draws are the simulation's):
 ## effect objects (Simulator+0x7c: fight clouds, death drops, splat marks) and floaters (score numbers).
 var effects: Array = []
@@ -351,6 +355,11 @@ func _update_hive_spawning(dt: float) -> void:
 ## boost::unordered_map iteration order for string keys: bucket by bucket (hash % buckets), newest first in a
 ## bucket (boost::hash<std::string>: seed ^= c + 0x9e3779b9 + (seed << 6) + (seed >> 2)).
 static func boost_order(keys: Array, buckets: int) -> Array:
+	# (the same keys give the same order: kept, the hive asks for it every update)
+	var memo := str(buckets) + "\u0001" + "\u0001".join(PackedStringArray(keys))
+	var known: Variant = _boost_memo.get(memo)
+	if known != null:
+		return (known as Array).duplicate()
 	var tagged: Array = []
 	for i in keys.size():
 		var seed := 0
@@ -358,7 +367,12 @@ static func boost_order(keys: Array, buckets: int) -> Array:
 			seed = (seed ^ ((c + 0x9e3779b9 + ((seed << 6) & 0xffffffff) + (seed >> 2)) & 0xffffffff)) & 0xffffffff
 		tagged.append([seed % buckets, -i, keys[i]])
 	tagged.sort()
-	return tagged.map(func(t): return t[2])
+	var order := tagged.map(func(t): return t[2])
+	_boost_memo[memo] = order
+	return order.duplicate()
+
+
+static var _boost_memo := {}
 
 
 ## The shake part of Camera::Update, which runs before Simulator::Update in Ingame::Update (oracle: its
@@ -414,6 +428,7 @@ func create_resource(type: String, pos: Vector2, rot: float, rname: String) -> D
 		# by a projectile, has one more behind it at the next pass; oracle level 14, termite 25's body 34)
 		r.body_age = 1 if resources_done and current_dt > 0.0 else 0
 	resources.append(r)
+	res_by_id[r.id] = r
 	update_cell(r)
 	return r
 
@@ -453,6 +468,7 @@ func _update_resources(dt: float) -> void:
 func _remove_resource(r: Dictionary) -> void:
 	r.alive = false
 	resources.erase(r)
+	res_by_id.erase(r.id)
 	if String(r.get("name", "")) != "":
 		signal_tutorial(r.name + "_dead")
 
@@ -564,13 +580,10 @@ func entity(id: int) -> Dictionary:
 		return {}
 	if not hive.is_empty() and hive.id == id:
 		return hive
-	for c in creeps:
-		if c.id == id:
-			return c
-	for r in resources:
-		if r.id == id:
-			return r
-	return {}
+	var e: Variant = creep_by_id.get(id)
+	if e == null:
+		e = res_by_id.get(id)
+	return {} if e == null else e
 
 
 ## Simulator::DestroyEntity for what went into the zombie list this update: a named entity signals
@@ -579,6 +592,7 @@ func destroy_zombies() -> void:
 	for c in creeps.duplicate():
 		if c.get("zombie", false):
 			creeps.erase(c)
+			creep_by_id.erase(c.id)
 			c.alive = false
 			if String(c.get("name", "")) != "":
 				signal_tutorial(c.name + "_dead")
@@ -632,6 +646,7 @@ func create_creep(type: String, pos: Vector2, cname: String) -> Dictionary:
 		c.home = hive.id if not hive.is_empty() else 0
 		out[type] = out.get(type, 0) + 1
 	creeps.append(c)
+	creep_by_id[c.id] = c
 	update_cell(c)
 	creep_sim.on_creep_created(c)
 	# Visualizer::EntityAdded (drawing side) picks a sprite variant from the shared randomizer.
@@ -645,12 +660,10 @@ func create_creep(type: String, pos: Vector2, cname: String) -> Dictionary:
 ## Simulator::GetCreep: a living creep by id, or {}.
 func get_creep(id: int, ex := false) -> Dictionary:
 	# Simulator::GetCreep looks in the creep list (alive, +0xc); GetCreepEx also among the creeps made this update
-	for c in creeps:
-		if c.id == id:
-			if c.get("zombie", false) or not c.get("alive", true) or (c.fresh and not ex):
-				return {}
-			return c
-	return {}
+	var c: Variant = creep_by_id.get(id)
+	if c == null or c.get("zombie", false) or not c.get("alive", true) or (c.fresh and not ex):
+		return {}
+	return c
 
 
 ## Simulator::DisbandGroup(group) (0x38a68c): every living ant of the group (+0x104) is let go (+0xb1, +0xb2 cleared;
