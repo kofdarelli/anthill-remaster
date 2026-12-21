@@ -14,6 +14,9 @@ OUT = ROOT / "build" / "release"
 EXE = OUT / "Anthill.exe"
 
 
+subprocess.run(["bash", str(ROOT / "tools/native/build.sh"), "windows"], check=True)  # the native library first
+
+
 def copy(a, b, keep=lambda p: True):
     """Copies what is new or changed, and removes files that are no longer part of the game."""
     want = {p.relative_to(a) for p in a.rglob("*") if p.is_file() and keep(p)}

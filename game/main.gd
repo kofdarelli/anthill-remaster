@@ -73,6 +73,12 @@ func _enter_tree() -> void:
 			get_window().size = Vector2i(int(sz[0]), int(sz[1])) if sz.size() == 2 else Vector2i(1188, 484)
 
 
+## One line in the log: the native library is loaded and computes float32 like the original (5.0 * 3.1 + 0.7, rounded per step).
+func _native_check() -> void:
+	var p = ClassDB.instantiate("NativeProbe") if ClassDB.class_exists("NativeProbe") else null
+	print("native: %s" % ("MISSING" if p == null else "loaded, f32 %.9f" % p.mul_add_f32(5.0, 3.1, 0.7)))
+
+
 func _ready() -> void:
 	if save != null:
 		return  # already readied (tests/chain.gd calls _ready before the tree's first frame)
@@ -80,6 +86,7 @@ func _ready() -> void:
 	Sound.out()  # the sound's players, in the tree before the first sound
 	var args := OS.get_cmdline_user_args()
 	save = SaveData.load_from("user://progress.json")
+	_native_check()
 	if not (OS.get_cmdline_args().has("-s") or OS.get_cmdline_args().has("--script")):
 		Atlas.warm()  # every picture loads in the background now, not at its first appearance in play
 	add_child(painter)

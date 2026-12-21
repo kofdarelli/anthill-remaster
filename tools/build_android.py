@@ -50,6 +50,9 @@ env = dict(os.environ, ANDROID_ADB_SERVER_PORT="5098",
            GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD="android")
 
 
+subprocess.run(["bash", str(ROOT / "tools/native/build.sh"), "android"], check=True)  # the native library first
+
+
 def godot(*a):
     r = subprocess.run([GODOT, "--headless", "--path", ROOT / "game", *map(str, a)], capture_output=True, text=True,
                        encoding="utf8", errors="replace", env=env)
