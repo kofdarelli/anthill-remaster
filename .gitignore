@@ -18,3 +18,11 @@ __pycache__/
 /game/pc/icon.png
 /game/pc/icon.ico
 /game/pc/icon.png.import
+
+# Native part: godot-cpp is cloned by tools/native/setup.sh, the API dump and the built libraries are made on each machine
+/native/godot-cpp/
+/native/api/
+/native/.sconsign*.dblite
+/native/src/*.obj
+/native/src/*.o
+/game/bin/
