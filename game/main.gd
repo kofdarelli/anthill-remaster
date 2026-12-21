@@ -80,6 +80,8 @@ func _ready() -> void:
 	Sound.out()  # the sound's players, in the tree before the first sound
 	var args := OS.get_cmdline_user_args()
 	save = SaveData.load_from("user://progress.json")
+	if not (OS.get_cmdline_args().has("-s") or OS.get_cmdline_args().has("--script")):
+		Atlas.warm()  # every picture loads in the background now, not at its first appearance in play
 	add_child(painter)
 	Engine.physics_ticks_per_second = 60
 	# a frame that is late catches up with at most 6 updates (as 9 Heroes' STEP * 6): a slow machine plays slower
@@ -248,6 +250,7 @@ func _physics_process(_dt: float) -> void:
 	var t0 := Time.get_ticks_usec()
 	_update()
 	tick_us = Time.get_ticks_usec() - t0
+	_perf.u.append(tick_us)
 
 
 ## One update (simulation, input, draw list), 60 times a second. tick_us: what the last one took (tools/pc/perf_probe.gd).
@@ -345,6 +348,7 @@ func _smooth_wanted() -> bool:
 
 ## Every rendered frame: the painter blends the last two draw lists by how far the next update is.
 func _process(_dt: float) -> void:
+	_perf_frame(_dt)
 	var on := _smooth_wanted()
 	if on != painter.smooth:
 		painter.smooth = on
@@ -372,6 +376,10 @@ func _pc_changed(k: String) -> void:
 
 
 ## The window lost focus: a level pauses (World::DoPause, as the pause button does).
+func _exit_tree() -> void:
+	Atlas.stop()
+
+
 func _notification(what: int) -> void:
 	match what:
 		NOTIFICATION_WM_CLOSE_REQUEST:
@@ -713,3 +721,28 @@ func _notch(a: String, mb: InputEventMouseButton, p: Vector2) -> void:
 
 func main_pause() -> bool:
 	return menus != null and menus.is_pause()
+
+
+# ---- frame-time log ------------------------------------------------------------------------------------------
+## Every 5 s one line in the log (logcat on the phone, the log file on the PC): frames per second, the worst frames,
+## and what an update and a paint took. Measures the real build on the real device.
+var _perf := {"t": 0.0, "f": [], "u": [], "p": []}
+
+
+func _perf_frame(dt: float) -> void:
+	_perf.f.append(dt * 1000.0)
+	_perf.p.append(painter.draw_us)
+	_perf.t += dt
+	if _perf.t < 5.0:
+		return
+	var f: Array = _perf.f.duplicate()
+	f.sort()
+	var u: Array = _perf.u.duplicate()
+	u.sort()
+	var pp: Array = _perf.p.duplicate()
+	pp.sort()
+	var q := func(a: Array, x: float) -> float: return 0.0 if a.is_empty() else float(a[mini(a.size() - 1, int(a.size() * x))])
+	print("PERF fps %.0f  frame ms p50 %.1f p99 %.1f max %.1f  update ms p50 %.2f max %.2f (%d)  paint ms p50 %.2f max %.2f  smooth %s" % [
+		f.size() / _perf.t, q.call(f, 0.5), q.call(f, 0.99), f.back(), q.call(u, 0.5) / 1000.0, (u.back() if not u.is_empty() else 0) / 1000.0,
+		u.size(), q.call(pp, 0.5) / 1000.0, pp.back() / 1000.0, painter.smooth])
+	_perf = {"t": 0.0, "f": [], "u": [], "p": []}

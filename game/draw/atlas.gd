@@ -31,6 +31,12 @@ static func set_hd(on: bool) -> void:
 	if on != hd:
 		hd = on
 		_tex.clear()
+		_gen += 1
+		_mutex.lock()
+		_warm.clear()
+		_mutex.unlock()
+		if _thread != null:
+			warm()
 
 
 static func hd_dir() -> String:
@@ -67,6 +73,67 @@ static func frame(sym: String) -> Array:
 static func texture(path: String) -> Texture2D:
 	if _tex.has(path):
 		return _tex[path]
+	_mutex.lock()
+	var w: Variant = _warm.get(path, false)
+	_warm.erase(path)
+	_mutex.unlock()
+	if not (w is bool):
+		_tex[path] = w
+		return w
+	var t := _make(path)
+	_tex[path] = t
+	return t
+
+
+## Loads every picture on a background thread from the start, so a picture's first appearance in play never waits
+## for its file, its decoding and its HD mipmaps (80-600 ms freezes on the phone before). texture() takes what is
+## ready and makes the rest itself as before; the pictures and what is drawn are the same.
+static var _warm := {}  # picture path -> Texture2D, made on the thread, taken by texture()
+static var _mutex := Mutex.new()
+static var _thread: Thread = null
+static var _gen := 0
+
+
+static func warm() -> void:
+	var paths: Array[String] = []
+	for d in ["Menus", "Backdrops", "Sprites", "Levels", "Textures"]:  # what the player sees first, first
+		_list_png(assets_dir().path_join(d), d, paths)
+	if _thread != null and _thread.is_started():
+		_thread.wait_to_finish()
+	_thread = Thread.new()
+	_thread.start(_warm_all.bind(paths, _gen), Thread.PRIORITY_LOW)
+
+
+## Stops the loading thread (quitting): it ends after the picture it is on.
+static func stop() -> void:
+	_gen += 1
+	if _thread != null and _thread.is_started():
+		_thread.wait_to_finish()
+	_thread = null
+
+
+static func _list_png(dir: String, rel: String, out: Array[String]) -> void:
+	for f in DirAccess.get_files_at(dir):
+		if f.ends_with(".png"):
+			out.append(rel.path_join(f))
+	for sub in DirAccess.get_directories_at(dir):
+		_list_png(dir.path_join(sub), rel.path_join(sub), out)
+
+
+static func _warm_all(paths: Array[String], gen: int) -> void:
+	var t0 := Time.get_ticks_msec()
+	for path in paths:
+		if gen != _gen:
+			return
+		var t := _make(path)
+		_mutex.lock()
+		if gen == _gen and t != null:
+			_warm[path] = t
+		_mutex.unlock()
+	print("pictures loaded: %d in %.1f s" % [paths.size(), (Time.get_ticks_msec() - t0) / 1000.0])
+
+
+static func _make(path: String) -> Texture2D:
 	var p := assets_dir().path_join(path)
 	if not FileAccess.file_exists(p) or FileAccess.get_file_as_bytes(p).size() == 0:
 		p = p.get_basename() + ".webp"
@@ -76,7 +143,6 @@ static func texture(path: String) -> Texture2D:
 		var h := _hd_texture(path, img.get_size())
 		if h != null:
 			t = h
-	_tex[path] = t
 	return t
 
 
