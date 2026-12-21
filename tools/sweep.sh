@@ -2,7 +2,7 @@
 # Replay every recorded level (no player input) in the port, in parallel, and print each level's first difference.
 #   tools/sweep.sh [seconds=240] [levels...]       (default: every build/oracle/levelN.jsonl)
 # Per-run output: build/port/<level>.jsonl, build/logs/sweep_<level>.txt. Takes build/.check.lock while it runs.
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.."; ROOT=$PWD
 GD=${GODOT:-/c/Users/PC/Downloads/9heroes/project/build/tools/godot/Godot_v4.7.2-stable_win64_console.exe}
 SECS=${1:-240}; shift 2>/dev/null
 LEVELS="$*"
@@ -14,9 +14,9 @@ if [ -z "$CHECK_LOCK_HELD" ]; then
 fi
 JOBS=${JOBS:-$(nproc)}
 mkdir -p build/logs
-"$GD" --log-file build/logs/godot_sweep_$$_$RANDOM.log --headless --audio-driver Dummy --path game --import >/dev/null 2>&1 || true
+"$GD" --log-file "$ROOT/build/logs/godot_sweep_$$_$RANDOM.log" --headless --audio-driver Dummy --path game --import >/dev/null 2>&1 || true
 run() {
-  "$GD" --log-file build/logs/godot_sweep_$$_$RANDOM.log --headless --audio-driver Dummy --path game -s res://tests/replay.gd -- "$1" "$SECS" 6 2>&1 \
+  "$GD" --log-file "$ROOT/build/logs/godot_sweep_$$_$RANDOM.log" --headless --audio-driver Dummy --path game -s res://tests/replay.gd -- "$1" "$SECS" 6 2>&1 \
     | grep -v "^\s*$\|ObjectDB instances were leaked\|resources still in use\|at: cleanup\|at: clear" > build/logs/sweep_$1.txt
   python -I tools/diff_oracle.py build/oracle/$1.jsonl build/port/$1.jsonl >> build/logs/sweep_$1.txt 2>&1
 }
