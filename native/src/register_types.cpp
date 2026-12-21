@@ -3,12 +3,14 @@
 #include <godot_cpp/core/defs.hpp>
 #include <godot_cpp/godot.hpp>
 #include "native_probe.h"
+#include "draw_register.h"
 
 using namespace godot;
 
 static void initialize(ModuleInitializationLevel level) {
 	if (level != MODULE_INITIALIZATION_LEVEL_SCENE) return;
 	GDREGISTER_CLASS(NativeProbe);
+	register_draw_types();
 }
 
 static void uninitialize(ModuleInitializationLevel level) {}
