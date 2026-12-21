@@ -104,8 +104,7 @@ struct BodyPart {
 };
 
 struct Outline {
-	std::vector<V2> pts;  // as given (doubles from JSON; F32.r'd where read)
-	std::vector<std::pair<double, double>> raw;
+	std::vector<std::pair<double, double>> raw;  // the points as given (JSON doubles; rounded where read)
 	double length = 0.0;
 	Variant dict;
 };
@@ -209,7 +208,6 @@ struct Creep : Ent {
 	bool has_home = false;
 	int64_t home = 0;
 	int64_t bunker = 0, bunker_of = 0;
-	bool has_bunker_of = false;
 	int64_t attacker = 0;
 	bool killed = false, bullseye = false;
 	const Outline *outline = nullptr;  // the group's carried piece's outline
@@ -281,7 +279,7 @@ struct Trail {
 	int64_t id;
 	String kind;
 	int64_t hive;
-	bool retracting = false, gone = false, has_retract_time = false;
+	bool retracting = false, gone = false;
 	double turn = 0.0, heading = 0.0, main_total = 0.0, retract_time = 0.0, shown = 0.0;
 	Spline side;
 	Dictionary dict;
@@ -383,7 +381,6 @@ private:
 	std::unordered_map<int, sim::MachineDef> machines;  // by interned name
 	std::vector<int> instr_of;  // interned state name -> instruction (INS_*), -1 unknown
 	sim::PathFinder pf;
-	bool has_world = false;
 	double wx = 0, wy = 0, ww = 0, wh = 0;
 	int64_t worker_strength = 1;
 	bool courage = false, carpet = false;
@@ -414,7 +411,6 @@ private:
 	std::vector<sim::Floater *> dead_floaters;
 	std::vector<sim::Projectile *> dead_projectiles;
 	int inp_id[sim::I_COUNT];
-	std::vector<int> pending_tmp;
 	std::unordered_map<int64_t, int> path_cache;
 	// scalars
 	int64_t next_id = 4, food = 0, score = 0, food_generators = 0, hive_destroyed_update = -1, cell_counter = 0;

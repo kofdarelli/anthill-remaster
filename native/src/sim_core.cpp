@@ -926,7 +926,6 @@ void SimCore::spawn_entry(bool res, String type, double x, double y, String name
 			if (b) {
 				c->bunker = b->id;
 				b->bunker_of = c->id;
-				b->has_bunker_of = true;
 			}
 		}
 	}
