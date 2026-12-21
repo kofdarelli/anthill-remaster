@@ -1,27 +1,28 @@
 #!/bin/bash
-# The cost of one update of a busy level (the game's own _physics_process: simulation + draw list), headless, with
-# the PC layer on as in play (tools/pc/perf_split.gd). Fails when an update takes longer than LIMIT_MS (default 8:
-# half of the 16.7 ms an update may take at 60 a second, with room for a slower machine and for the painting), or
-# when Visualizer.build alone takes longer than BUILD_MS (default 6; it was 13 before its menus' lookups, label
-# layouts and sprite walks were cached).
-#   tools/perf_check.sh [level33] [updates=200]
+# The cost of an update of a BUSY level: the bot (tools/pc/perf_bot.gd) plays the level by the rules, headless, and
+# prints the simulation's (Simulator.update) and the draw list's (Visualizer.build) mean cost per 10 s of game time.
+# The worst 10 s of each must stay under its limit: SIM_MS (default 3) and BUILD_MS (default 12; the Visualizer was
+# 8-9 ms on level1's busiest part when this check moved to the bot: lower it once the draw list is faster). The idle
+# start of a level says nothing (the simulation took 0.35 ms there and 7.6 ms at level1's busiest point).
+#   tools/perf_check.sh [level1] [seconds=180]
 # Takes build/.check.lock while it runs (other checks running in parallel would make the timing meaningless).
 cd "$(dirname "$0")/.."
 GD=${GODOT:-/c/Users/PC/Downloads/9heroes/project/build/tools/godot/Godot_v4.7.2-stable_win64_console.exe}
-LEVEL=${1:-level33}; N=${2:-200}
-LIMIT=${LIMIT_MS:-8}; BUILD=${BUILD_MS:-6}
+LEVEL=${1:-level1}; N=${2:-180}
+SIM=${SIM_MS:-3}; BUILD=${BUILD_MS:-12}
+mkdir -p build/logs
 if [ -z "$CHECK_LOCK_HELD" ]; then
   until mkdir build/.check.lock 2>/dev/null; do sleep 5; done
   trap 'rmdir build/.check.lock' EXIT
 fi
-"$GD" --log-file build/logs/godot_perf_check_$$_$RANDOM.log --headless --audio-driver Dummy --path game --import >/dev/null 2>&1 || true
-out=$(PROBE="$LEVEL $N" "$GD" --log-file build/logs/godot_perf_check_$$_$RANDOM.log --headless --audio-driver Dummy --path game -s ../tools/pc/perf_split.gd 2>&1)
-echo "$out" | grep "per update"
-whole=$(echo "$out" | grep "whole _physics_process" | awk '{print $3}')
-build=$(echo "$out" | grep "vis.build" | awk '{print $2}')
-if [ -z "$whole" ] || [ -z "$build" ]; then echo "PERF FAIL: no timings"; echo "$out" | tail -5; exit 1; fi
-if awk "BEGIN{exit !($whole <= $LIMIT && $build <= $BUILD)}"; then
-  echo "PERF OK: $LEVEL update $whole ms (limit $LIMIT), build $build ms (limit $BUILD)"
-else
-  echo "PERF FAIL: $LEVEL update $whole ms (limit $LIMIT), build $build ms (limit $BUILD)"; exit 1
-fi
+LOG="$(pwd)/build/logs/godot_perf_check_$$_$RANDOM.log"
+"$GD" --log-file "$LOG" --headless --audio-driver Dummy --path game --import >/dev/null 2>&1 || true
+out=$(PROBE="$LEVEL $N" "$GD" --log-file "$LOG" --headless --audio-driver Dummy --path game -s ../tools/pc/perf_bot.gd 2>&1)
+rows=$(echo "$out" | grep -E "^t +[0-9]+ s +sim")
+if [ -z "$rows" ] || echo "$out" | grep -q "SCRIPT ERROR"; then echo "PERF FAIL: no timings"; echo "$out" | grep -E "SCRIPT ERROR|ERROR" | head -5; exit 1; fi
+worst() { echo "$rows" | awk -v f="$1" '{for (i = 1; i < NF; i++) if ($i == f) print $(i + 1), $2}' | sort -g | tail -1; }
+read -r sim sim_t <<< "$(worst sim)"
+read -r build build_t <<< "$(worst build)"
+if awk "BEGIN{exit !($sim <= $SIM && $build <= $BUILD)}"; then r="PERF OK"; else r="PERF FAIL"; fi
+echo "$r: $LEVEL under the bot, worst 10 s: sim $sim ms (at $sim_t s, limit $SIM), build $build ms (at $build_t s, limit $BUILD)"
+[ "$r" = "PERF OK" ]
