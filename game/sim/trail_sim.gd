@@ -71,6 +71,7 @@ func construct_trail(kind: String, hive_id: int, pts: Array) -> Dictionary:
 	t.heading = F32.get_angle(tn.x, tn.y)
 	creep_trails.append(t)
 	_trail_by_id[t.id] = t
+	sim.core.add_trail(t)  # the ants walk it in the native simulation (it writes retract_time, shown, gone back)
 	clear_build_trail()
 	var h: Dictionary = sim.hive
 	if not h.trails.has(kind):
@@ -117,46 +118,6 @@ static func _closest_len(s: Spline2D, p: Vector2, lo: float, hi: float, fallback
 			best = d
 			at = i
 	return s.table[at][1] if at >= 0 else fallback
-
-
-## CreepSimulator::GetClosestPointOnPath(trail, pos, a, b): a and b pick the part of the side path to search,
-## 0..0.5 the way out (up to the turn) and 0.5..1 the way back; the result stays 16 short of the end.
-static func closest_point_on_path(t: Dictionary, pos: Vector2, a: float, b: float) -> float:
-	var side: Spline2D = t.side
-	var tot := side.total_length()
-	var cap := F32.sub(tot, 16.0) if not side.table.is_empty() else -16.0
-	var d0: float = t.turn
-	var lo: float
-	var hi: float
-	if a < 0.5:
-		lo = F32.mul(F32.add(d0, d0), a)
-	else:
-		var aa := F32.add(a, -0.5)
-		lo = F32.mla(d0, F32.add(aa, aa), F32.sub(tot, d0))
-	if b < 0.5:
-		hi = F32.mul(F32.add(d0, d0), b)
-	else:
-		var bb := F32.add(b, -0.5)
-		hi = F32.mla(d0, F32.add(bb, bb), F32.sub(tot, d0))
-	var l := _closest_len(side, pos, lo, hi, 0.0)
-	return l if cap > l else cap
-
-
-## TrailSimulator::GetTotalTrailLength(kind, hive): the mean there-and-back length of the hive's trails of
-## that kind.
-func total_trail_length(kind: String) -> float:
-	var sum := 0.0
-	var n := 0
-	for id in sim.hive.trails.get(kind, []):
-		var t := get_trail(id)
-		if t.is_empty():
-			continue
-		n += 1
-		var l: float = (t.main as Spline2D).total_length()
-		sum = F32.add(sum, F32.add(l, l))
-	if n != 0:
-		sum = F32.div(sum, float(n))
-	return sum
 
 
 ## TrailSimulator::PostUpdate (end of Simulator::Update): with no build trail and new trails allowed, each hive
@@ -249,7 +210,7 @@ func cancel_build_trail(drawn = null) -> void:
 ## TrailSimulator::Update, the build trail's part: a retracting one is cleared when RetractTrail is done,
 ## after (0.2 + 0.7 x clamp((length - 100) / 2400, 0, 1)) seconds.
 func update(dt: float) -> void:
-	_retract_creep_trails(dt)
+	# (the creep trails' part, RetractTrail, runs in the native simulation: SimCore.update_a)
 	_update_build_trail(dt)
 	_display_selected_trail_interface()
 
@@ -266,30 +227,6 @@ func _display_selected_trail_interface() -> void:
 		var itf := sim.get_interface(selected_button)
 		if not itf.is_empty():
 			itf.pos = pos
-
-
-## TrailSimulator::Update's creep-trail part (RetractTrail 0x39f4e4): a cancelled trail retracts over
-## (0.2 + 0.7 x clamp((length - 100) / 2400, 0, 1)) seconds (Trail+0x34 the time, +0x38 the part still shown:
-## length x (1 - s)^2 for s = time / duration); once retracted and no creep walks it, it goes into the zombie
-## list (only the drawing reads `gone`: nothing in the simulation looks at a retracting trail).
-func _retract_creep_trails(dt: float) -> void:
-	for t in creep_trails:
-		if not t.retracting or t.get("gone", false):
-			continue
-		var length: float = t.main.total_length()
-		var f := clampf(F32.mul(F32.add(length, -100.0), 0.00041666667675599456), 0.0, 1.0)
-		var dur := F32.mla(0.20000000298023224, f, 0.699999988079071)
-		t.retract_time = F32.add(dt, t.get("retract_time", 0.0))
-		var k := clampf(F32.div(t.retract_time, dur), 0.0, 1.0)
-		t.shown = F32.mul(length, F32.mul(F32.sub(1.0, k), F32.sub(1.0, k)))
-		if dur <= t.retract_time:
-			var walked := false
-			for c in sim.creeps:
-				if c.get("alive", true) and int(c.get("trail", 0)) == int(t.id):
-					walked = true
-					break
-			if not walked:
-				t.gone = true
 
 
 func _update_build_trail(dt: float) -> void:
@@ -321,6 +258,7 @@ func cancel_creep_trail(id: int) -> void:
 		ids.erase(id)
 	sim.signal_tutorial("trail_cancelled")
 	t.retracting = true
+	sim.core.set_trail_retracting(id)
 	clear_selected_trail()
 
 
