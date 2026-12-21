@@ -265,17 +265,20 @@ func space_drag(name: String, a: Vector2, b: Vector2) -> void:
 	await wait_handle()
 	var h := handle()
 	check("%s: the press is far from the handle (%d units)" % [name, a.distance_to(h)], a.distance_to(h) > 48.0 * PcGame.HANDLE_REACH + 20.0)
-	# without the key
+	# without the key: a drag away from the handle (a held finger that comes within the handle's reach starts drawing
+	# there, in the original too)
 	var t0: Vector2 = cam().trans
 	var n0 := ts().bt_points.size()
+	var away := a + (a - h).normalized() * 60.0
+	away = Vector2(clampf(away.x, 20.0, 460.0), clampf(away.y, 95.0, 240.0))
 	_button(a, true)
 	await updates(2)
 	for i in 20:
-		_motion(a.lerp(b, float(i + 1) / 20.0))
+		_motion(a.lerp(away, float(i + 1) / 20.0))
 		await updates(1)
 	var n1 := ts().bt_points.size()
 	var moved: Vector2 = cam().trans - t0
-	_button(b, false)
+	_button(away, false)
 	await updates(10)
 	check("%s: a far press without %s draws nothing (points %d -> %d, drawing %s)" % [name, Pc.key_of("draw_trail"), n0, n1, ts().bt_state == 0], n1 == n0)
 	check("%s: and does not move the view (%s)" % [name, moved], moved.length() < 0.01)

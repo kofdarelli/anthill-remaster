@@ -1032,6 +1032,9 @@ and the PC settings stay). The oracle has no stand-in for the native box, so it 
   a trail selected at clean up, `build_trail 0 selected 43` for the rest of the level (12 failed).
   The tests now pass `--log-file build/logs/...`: run without it, every test run rotated the game's own logs in the
   user folder (`%APPDATA%/AnthillRemaster/logs`).
+  `tests/chain.gd` now starts from a fresh player's progress whatever the user folder holds (upgrades, seen help boxes
+  and cheats reset too): with a real save that had Speed bought it failed the upgrades checks after the win (7 FAIL);
+  the game was right, the test was not isolated.
   *Menus*: the arrow keys move a highlight (the button's own "active" look; dialog choices' labels in gold), Enter taps
   the highlighted button (a finger down on its centre and up two updates later), Esc / Backspace tap the back button
   (Back, Cancel, the pause menu's Continue), Page Up / Down and the wheel turn the best scores' pages and scroll the Keys
