@@ -4,6 +4,7 @@
 #include <godot_cpp/godot.hpp>
 #include "native_probe.h"
 #include "sim_register.h"
+#include "draw_register.h"
 
 using namespace godot;
 
@@ -11,6 +12,7 @@ static void initialize(ModuleInitializationLevel level) {
 	if (level != MODULE_INITIALIZATION_LEVEL_SCENE) return;
 	GDREGISTER_CLASS(NativeProbe);
 	register_sim_types();
+	register_draw_types();
 }
 
 static void uninitialize(ModuleInitializationLevel level) {}
