@@ -14,6 +14,8 @@ var bucket_count := 11
 var buckets: Array = []  # per bucket: keys, the head first
 var size := 0
 var max_load := 0
+var _keys: Array = []  # keys() as last made; made again after a change
+var _stale := true
 
 
 func _init(initial := 11) -> void:
@@ -38,6 +40,7 @@ func _alloc() -> void:
 	for i in bucket_count:
 		buckets[i] = []
 	max_load = bucket_count
+	_stale = true
 
 
 func _rehash(n: int) -> void:
@@ -51,6 +54,7 @@ func _rehash(n: int) -> void:
 		for k in b:
 			buckets[k % n].push_front(k)
 	max_load = n
+	_stale = true
 
 
 func insert(key: int) -> void:
@@ -65,6 +69,7 @@ func insert(key: int) -> void:
 			_rehash(_min_buckets_for_size(s))
 	buckets[key % bucket_count].push_front(key)
 	size += 1
+	_stale = true
 
 
 func erase(key: int) -> void:
@@ -74,10 +79,16 @@ func erase(key: int) -> void:
 	if key in b:
 		b.erase(key)
 		size -= 1
+		_stale = true
 
 
+## The keys in walk order. The array is kept until the next change: callers only read it.
 func keys() -> Array:
+	if not _stale:
+		return _keys
 	var out := []
 	for b in buckets:
 		out.append_array(b)
+	_keys = out
+	_stale = false
 	return out

@@ -63,28 +63,38 @@ static func flatten(s: SceneFile, def_name: String, frame: int, xf: Transform2D,
 ## As flatten, with every node's frame from its clock (SpriteClock, the original's per-node Sprite clocks):
 ## node.frame picks the children shown and their key transforms, each child drawn at its own clock's frame.
 static func flatten_clock(s: SceneFile, node: SpriteClock, xf: Transform2D, color: Color, out: Array, ctl := {}, path := "") -> void:
-	var def_name := node.def_name
-	var d: Dictionary = s.defs.get(def_name, {})
-	if d.is_empty():
+	var info := node.info
+	if info == null or not is_same(info.s, s):
+		info = SpriteClock.info_for(s, node.def_name)
+	if info.def.is_empty():
 		return
-	if is_bitmap(def_name):
-		var fr := s.bitmap(def_name)
-		if not fr.is_empty():
-			out.append([fr[0], fr[1], Vector2(-d.ox / 2, -d.oy / 2), xf, color])
+	if info.bitmap:
+		if not info.fr.is_empty():
+			out.append([info.fr[0], info.fr[1], info.origin, xf, color])
 		return
-	var frame := node.frame
-	for e in s.active_at(def_name, frame, true):
+	var acts := info.active(node.frame, true)
+	if ctl.is_empty():
+		# (no ctl: no paths, no names looked at; the label_ instances are skipped)
+		var kids := node.kids
+		for e in acts:
+			if e[3]:
+				continue
+			flatten_clock(s, kids[e[0]], xf * (e[1] as Transform2D), color * (e[2] as Color), out, ctl, "")
+		return
+	var insts := info.insts
+	for e in acts:
 		var idx: int = e[0]
-		var inst: Dictionary = d.instances[idx]
+		var inst: Dictionary = insts[idx]
 		var ipath := _path(inst, path, ctl)
-		var want: Variant = ctl.get(ipath, ctl.get(inst.name, null)) if not ctl.is_empty() else null
+		var want: Variant = ctl.get(ipath, ctl.get(inst.name, null))
 		if want is bool and not want:
 			continue
 		if want == null and e[3]:
 			continue
 		var c := color * (e[2] as Color)
 		var n0 := out.size()
-		flatten_clock(s, node.kids[idx], xf * (e[1] as Transform2D), c, out, ctl, ipath)
+		var kid: SpriteClock = node.kids[idx]
+		flatten_clock(s, kid, xf * (e[1] as Transform2D), c, out, ctl, ipath)
 		if ctl.has("@depth") and is_bitmap(inst.def) and out.size() > n0:
 			_mark(out[n0], inst, ipath, ctl)
 
@@ -93,28 +103,37 @@ static func flatten_clock(s: SceneFile, node: SpriteClock, xf: Transform2D, colo
 ## the menu items' SpriteSetVisible) is up and its parent's frame is in its range; text fields (label_*) are drawn
 ## like any node (those without bitmaps draw nothing). ctl: a bool for an instance name or path overrides the
 ## visible flag; "@depth" / "@items" as in flatten.
-static func flatten_live(s: SceneFile, node: SpriteClock, xf: Transform2D, color: Color, out: Array, ctl := {}, path := "") -> void:
+## snap (GameMenu.draw_cached): when given, [nodes, kids] get what the walk depends on: each sprite node's frame
+## ([node, frame, ...]) and each child it looks at ([kid, visible, pos, rot, scale, tint, ...]).
+static func flatten_live(s: SceneFile, node: SpriteClock, xf: Transform2D, color: Color, out: Array, ctl := {}, path := "", snap: Variant = null) -> void:
 	var def_name := node.def_name
-	var d: Dictionary = s.defs.get(def_name, {})
-	if d.is_empty():
+	var info := node.info
+	if info == null or not is_same(info.s, s):
+		info = SpriteClock.info_for(s, def_name)
+	if info.def.is_empty():
 		return
-	if is_bitmap(def_name):
-		var fr := s.bitmap(def_name)
-		if not fr.is_empty():
-			out.append([fr[0], fr[1], Vector2(-d.ox / 2, -d.oy / 2), xf, color])
+	if info.bitmap:
+		if not info.fr.is_empty():
+			out.append([info.fr[0], info.fr[1], info.origin, xf, color])
 		return
 	var frame := node.frame
-	for e in s.active_at(def_name, frame, false):
+	var insts := info.insts
+	if snap != null:
+		snap[0].append_array([node, frame])
+	for e in info.active(frame, false):
 		var idx: int = e[0]
-		var inst: Dictionary = d.instances[idx]
+		var inst: Dictionary = insts[idx]
 		var kid: SpriteClock = node.kids[idx]
 		var ipath := _path(inst, path, ctl)
 		var want: Variant = ctl.get(ipath, ctl.get(inst.name, null))
 		if want is bool:
 			if not want:
 				continue
-		elif not kid.visible:
-			continue
+		else:
+			if snap != null:
+				snap[1].append_array([kid, kid.visible, kid.pos, kid.rot, kid.scale, kid.tint])
+			if not kid.visible:
+				continue
 		var local: Transform2D
 		var c: Color
 		if kid.pos == null and kid.rot == null and kid.scale == null and kid.tint == null:
@@ -135,8 +154,10 @@ static func flatten_live(s: SceneFile, node: SpriteClock, xf: Transform2D, color
 			var kc: Array = k.get("rgba", [1.0, 1.0, 1.0, 1.0])
 			c = color * Color(rgba[0] * kc[0], rgba[1] * kc[1], rgba[2] * kc[2], rgba[3] * kc[3])
 			local = Transform2D(rot, sc, 0.0, pos)
+		if snap != null and want is bool:
+			snap[1].append_array([kid, kid.visible, kid.pos, kid.rot, kid.scale, kid.tint])
 		var n0 := out.size()
-		flatten_live(s, kid, xf * local, c, out, ctl, ipath)
+		flatten_live(s, kid, xf * local, c, out, ctl, ipath, snap)
 		if ctl.has("@depth") and is_bitmap(inst.def) and out.size() > n0:
 			_mark(out[n0], inst, ipath, ctl)
 

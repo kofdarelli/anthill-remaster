@@ -177,12 +177,36 @@ func _quads(quads: Array, view2: Array, flags := 0) -> void:
 	while not ks.is_empty() and ks.size() < quads.size():
 		ks.append(-1)
 	var i := 0
-	for q in quads:
-		if not ks.is_empty():
+	var keyed := not ks.is_empty()
+	var b := _batch
+	# the op of each quad as [..., c32(colour), rect, origin, flags, m16(model, z), view2], its parts read once
+	for q: Array in quads:
+		if keyed:
 			_okeys[ops.size()] = ks[i]
 		i += 1
-		ops.append(["quad", _batch, q[0], c32(q[4]), [q[1].position.x, q[1].position.y, q[1].size.x, q[1].size.y],
-			[q[2].x, q[2].y], q[6] if q.size() > 6 else flags, m16(q[3], q[5] if q.size() > 5 else 0.0), view2])
+		var n := q.size()
+		var r: Rect2 = q[1]
+		var rp := r.position
+		var rs := r.size
+		var o: Vector2 = q[2]
+		var t: Transform2D = q[3]
+		var tx := t.x
+		var ty := t.y
+		var to := t.origin
+		var c: Color = q[4]
+		var ci: Variant = _c32s.get(c)
+		if ci == null:
+			ci = c32(c)
+			if _c32s.size() > 4096:
+				_c32s.clear()
+			_c32s[c] = ci
+		ops.append(["quad", b, q[0], ci, [rp.x, rp.y, rs.x, rs.y], [o.x, o.y], q[6] if n > 6 else flags,
+			[tx.x, tx.y, 0.0, 0.0, ty.x, ty.y, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, to.x, to.y, float(q[5]) if n > 5 else 0.0, 1.0],
+			view2])
+
+
+## c32 of the colours drawn (a few dozen: white, the fades' steps): equal colours give the same Color4B
+static var _c32s := {}
 
 
 ## What a quad's key is built from: the owner (an entity id, a floater, a trail) and the quad's place in its sprite.
@@ -342,12 +366,21 @@ func _update_objects(world: GameWorld) -> void:
 		if not c.get("alive", true) or c.get("zombie", false):
 			continue
 		var d: Dictionary = c.def
+		var old: Variant = _objs.get(c.id)
+		if old != null and is_same(old.get("cdef"), d) and old.get("cspr") == c.get("sprite", 0) and not old.fresh:
+			# drawn before with the same definition and sprite variant: the same (existing) sprite, as _obj finds it
+			seen[old.id] = true
+			old.entity = c
+			continue
 		var spr := String(d.get("Sprite", ""))
 		var list: Variant = d.get("Sprites", null)
 		if list is Array and (list as Array).size() > 0:
 			spr = String(list[int(c.get("sprite", 0)) % (list as Array).size()])
 		var co := _obj(c, spr, "creep", int(DRAW_GROUPS.get(String(d.get("DrawGroup", "ground")), 1)),
 			GameData.num(d, "HeightPriority", 0.0), seen)
+		if not co.is_empty():
+			co.cdef = d
+			co.cspr = c.get("sprite", 0)
 		# EntityAdded (0x2d0528, case 0): the root of a "bunker", "shieldbug" or "shieldbug_attack" creep plays once
 		# (+0xe6 = 0, a done clip back to frame 0, +0xe4 = 1, +0xe6 = 1); other creeps wait for their label. The
 		# bunker's sprite has no labels, so it plays its 50 frames (the dirt hole fading in, its 12 dirt dots
@@ -360,7 +393,15 @@ func _update_objects(world: GameWorld) -> void:
 			root.once = true
 	for e in sim.effects:
 		if e.alive:
+			var old: Variant = _objs.get(e.id)
+			if old != null and not old.fresh and old.kind == "fx" and old.get("fxname") == String(e.name):
+				# drawn before with the same sprite (an existing one, as _obj finds it)
+				seen[old.id] = true
+				old.entity = e
+				continue
 			var o := _obj(e, String(e.name), "fx", int(e.group), 0.0, seen)
+			if not o.is_empty():
+				o.fxname = String(e.name)
 			if not o.is_empty() and o.fresh:
 				_fx_order.insert(int(e.id))
 				o.clock.play_all()
@@ -655,7 +696,7 @@ func _mortar_height(o: Dictionary, p: Dictionary) -> void:
 ## Visualizer::UpdateProjectiles (0x2ce9a8): the sprite stays on the projectile's animation label (Projectile+0x90:
 ## "idle", set by its constructor; nothing triggers another) and that frame's first visible child plays, looping.
 func _projectile_animation(root: SpriteClock) -> void:
-	var f := ingame.label_frame(root.def_name, "idle")
+	var f := root.info.label_frame("idle") if root.info != null and is_same(root.info.s, ingame) else ingame.label_frame(root.def_name, "idle")
 	if f < 0:
 		return
 	root.hold(f)
@@ -670,6 +711,7 @@ func _projectile_animation(root: SpriteClock) -> void:
 ## Visualizer::UpdateGameObjects for a creep: a clip that played once and ended triggers "done"; the sprite stays
 ## on its animation label's frame and that frame's clip plays (looping, or once for attack_once), at the creep's
 ## animation speed for "walk" (AnimationInfo: idle 0/0, walk loop/speed, attack loop, attack_once once).
+const _NO_ANIM := [false, false]
 const ANIM_INFO := {"idle": [false, false], "walk": [false, true], "attack": [false, false], "attack_once": [true, false]}
 
 
@@ -678,11 +720,11 @@ func _creep_animation(c: Dictionary, root: SpriteClock) -> void:
 	if ch != null and ch.done:
 		CreepSim.trigger_animation(c, "done")
 	var lab := String(c.get("anim", "idle"))
-	var f := ingame.label_frame(root.def_name, lab)
+	var f := root.info.label_frame(lab) if root.info != null and is_same(root.info.s, ingame) else ingame.label_frame(root.def_name, lab)
 	if f < 0:
 		return
 	root.hold(f)
-	var info: Array = ANIM_INFO.get(lab, [false, false])
+	var info: Array = ANIM_INFO.get(lab, _NO_ANIM)
 	ch = root.first_child_at_frame(ingame)
 	if ch == null:
 		return
@@ -694,50 +736,233 @@ func _creep_animation(c: Dictionary, root: SpriteClock) -> void:
 
 
 ## Visualizer::Draw(group): the group's game objects by Entity+0x28 (creeps: HeightPriority), ties by id; then its effects.
-func _draw_group(group: int, out: Array) -> void:
-	var list := []
-	for id in _objs:
-		if _objs[id].group == group:
-			list.append(_objs[id])
-	# game objects sorted (CompareVisualGameObjects: |difference| < 1e-5 -> by id), then the effect objects in
-	# the walk order of the original's unordered map (HashOrder)
-	var fx := []
-	for id in _fx_order.keys():
-		if _objs.has(id) and _objs[id].group == group:
-			fx.append(_objs[id])
-	# then the projectiles (Visualizer+0x54), in that map's walk order
-	for id in _pj_order.keys():
-		if _objs.has(id) and _objs[id].group == group:
-			fx.append(_objs[id])
-	list = list.filter(func(o): return o.kind != "fx" and o.kind != "proj")
-	list.sort_custom(func(a, b):
-		if absf(a.prio - b.prio) >= 9.999999747378752e-06:
-			return a.prio < b.prio
-		return a.id < b.id)
-	list.append_array(fx)
-	for o in list:
+## Visualizer::Draw(group) into the list: each object's quads as _quads makes ops of them (view: the batch's view,
+## zdef: the model z of a quad that has none, 1 in the air groups' batches), keyed by owner and place.
+## An object's quads are kept (_obj_parts) and made again only when what they come from changed.
+func _draw_group_ops(group: int, view: Array, zdef: float) -> void:
+	var list: Array = _sorted_group(group)
+	var b := _batch
+	for o: Dictionary in list:
 		var e: Dictionary = o.entity
-		var rot: float = 0.0 if (o.kind == "hive" or o.fixed) else float(e.get("rot", 0.0))
+		var kind: String = o.kind
+		var rot: float = 0.0 if (kind == "hive" or o.fixed) else float(e.get("rot", 0.0))
 		var sc := 1.0
 		var col := Color.WHITE
-		if o.kind == "fx":
+		if kind == "fx":
 			sc = float(e.scale)
 			if float(e.time) > 0.0:
 				# Sprite rgba = left / time (premultiplied when drawn: rgb = a x a), with the time left before this
 				# frame's decrement (evidence B: every fading splat mark of frames 5000 and 10400 to the last bit)
 				var a := F32.div(F32.add(float(e.left), _dt), float(e.time))
 				col = Color(a, a, a, a)
-		elif o.kind == "creep":
-			sc = GameData.num(e.def, "SpriteScale", 1.0)
+		elif kind == "creep":
+			# (SpriteScale read once per definition: a creep's definition is not changed while the level runs)
+			if not is_same(o.get("sc_def"), e.def):
+				o.sc_def = e.def
+				o.sc = GameData.num(e.def, "SpriteScale", 1.0)
+			sc = o.sc
 		# an effect's quads stand at its bitmap's depth (oracle: the splat marks' z = 1); a game object's and a
 		# projectile's at its height (Sprite::SetDepth(Entity+0x20) sets every node's depth: 0 on the ground)
+		var h := 0.0 if kind == "fx" else _height(o)
+		var parts := _obj_parts(o, rot, sc, e.pos, col, h, zdef)
+		var owner := (KEY_OBJECT + int(o.id)) * 512
+		for j in parts.size():
+			if keys_on:
+				_okeys[ops.size()] = owner + mini(j, 511)
+			var p: Array = parts[j]
+			ops.append(["quad", b, p[0], p[1], p[2], p[3], p[4], p[5], view])
+	_ks = []
+
+
+## The ops' parts [texture, c32, rect, origin, flags, m16] of an object's quads (what flatten_clock and _quads make
+## of them). Kept with what they came from: the clock tree (each drawn node's frame), the transform's angle, scale and
+## place, the height and the default z; the colour is applied again (each quad's colour factors kept, multiplied
+## in the same order). A fading splat mark or a standing resource costs a few multiplications per update.
+func _obj_parts(o: Dictionary, rot: float, sc: float, pos: Vector2, col: Color, h: float, zdef: float) -> Array:
+	# one cache per frame of the root clock (a walking creep's frames come round again every cycle)
+	var dcs: Variant = o.get("dcs")
+	if dcs == null:
+		dcs = {}
+		o.dcs = dcs
+	var root_frame: int = o.clock.frame
+	var c: Variant = dcs.get(root_frame)
+	if c != null and is_same(c[0], o.clock) and c[1] == zdef and _frames_hold(c[6]):
+		var parts: Array = c[7]
+		var cp: Vector2 = c[4]
+		# (equal, and a zero of the same sign: _same_f, called only for zeros)
+		var geo_same: bool = c[2] == rot and c[3] == sc and cp == pos and c[5] == h \
+			and (rot != 0.0 or _same_f(c[2], rot)) and (sc != 0.0 or _same_f(c[3], sc)) \
+			and (pos.x != 0.0 or _same_f(cp.x, pos.x)) and (pos.y != 0.0 or _same_f(cp.y, pos.y)) \
+			and (h != 0.0 or _same_f(c[5], h))
+		var col_same: bool = col == c[8]
+		if geo_same and col_same:
+			return parts
+		# the same sprite frames moved, turned or faded: each quad's model and colour again from its chain of
+		# local transforms and colour factors, multiplied in the order flatten_clock multiplies them
+		var chains: Array = c[9]
+		var fx: bool = o.kind == "fx"
+		var base := Transform2D(rot, Vector2(sc, sc), 0.0, pos)
+		var out := []
+		for i in parts.size():
+			var p: Array = parts[i]
+			var ch: Array = chains[i]
+			var ci: Variant = p[1]
+			if not col_same:
+				var qc := col
+				for f in ch[0]:
+					qc = qc * (f as Color)
+				ci = _c32s.get(qc)
+				if ci == null:
+					ci = c32(qc)
+					_c32s[qc] = ci
+			var m: Variant = p[5]
+			if not geo_same:
+				var t := base
+				for l in ch[1]:
+					t = t * (l as Transform2D)
+				m = m16(t, ch[2] if fx else h)
+			out.append([p[0], ci, p[2], p[3], p[4], m])
+		c[2] = rot
+		c[3] = sc
+		c[4] = pos
+		c[5] = h
+		c[7] = out
+		c[8] = col
+		return out
+	var fx: bool = o.kind == "fx"
+	var q := []
+	var visited := []
+	var qf := []
+	_flatten_rec(o.clock, Transform2D(rot, Vector2(sc, sc), 0.0, pos), col, q, fx, visited, [], [], qf)
+	var parts := []
+	for i in q.size():
+		var e: Array = q[i]
+		var r: Rect2 = e[1]
+		var og: Vector2 = e[2]
+		var z: float = (float(e[5]) if e.size() > 5 else zdef) if fx else h
+		qf[i].append(z)
+		parts.append([e[0], c32(e[4]), [r.position.x, r.position.y, r.size.x, r.size.y], [og.x, og.y],
+			e[6] if e.size() > 6 else 0, m16(e[3], z)])
+	if (dcs as Dictionary).size() >= 64:
+		(dcs as Dictionary).clear()
+	dcs[root_frame] = [o.clock, zdef, rot, sc, pos, h, visited, parts, col, qf]
+	return parts
+
+
+## Whether every node a cached walk went through still stands on the frame it stood on ([node, frame, ...]).
+static func _frames_hold(visited: Array) -> bool:
+	for i in range(0, visited.size(), 2):
+		if (visited[i] as SpriteClock).frame != visited[i + 1]:
+			return false
+	return true
+
+
+## SpriteDraw.flatten_clock with ctl {} (marks false) or {"@depth": true} (marks true), noting each sprite node it
+## goes through with its frame (visited) and per quad [the colour factors, the local transforms] multiplied into it (qf).
+func _flatten_rec(node: SpriteClock, xf: Transform2D, color: Color, out: Array, marks: bool, visited: Array,
+		facs: Array, locs: Array, qf: Array) -> void:
+	var info := node.info
+	if info == null or not is_same(info.s, ingame):
+		info = SpriteClock.info_for(ingame, node.def_name)
+	if info.def.is_empty():
+		return
+	if info.bitmap:
+		if not info.fr.is_empty():
+			out.append([info.fr[0], info.fr[1], info.origin, xf, color])
+			qf.append([facs.duplicate(), locs.duplicate()])
+		return
+	visited.append(node)
+	visited.append(node.frame)
+	var kids := node.kids
+	var insts := info.insts
+	for e in info.active(node.frame, true):
+		if e[3]:
+			continue
+		var idx: int = e[0]
+		var f: Color = e[2]
 		var n0 := out.size()
-		SpriteDraw.flatten_clock(ingame, o.clock, Transform2D(rot, Vector2(sc, sc), 0.0, e.pos), col, out, _DEPTH if o.kind == "fx" else {})
-		if o.kind != "fx":
-			var h := _height(o)
-			for i in range(n0, out.size()):
-				out[i].append(h)
-		_tag(out, n0, KEY_OBJECT + int(o.id))
+		var l: Transform2D = e[1]
+		facs.append(f)
+		locs.append(l)
+		_flatten_rec(kids[idx], xf * l, color * f, out, marks, visited, facs, locs, qf)
+		facs.pop_back()
+		locs.pop_back()
+		if marks and out.size() > n0 and SpriteDraw.is_bitmap(insts[idx].def):
+			SpriteDraw._mark(out[n0], insts[idx], "", _DEPTH)
+
+
+var _groups := {}  # draw group -> its objects in drawing order, for this update (_group_lists)
+
+
+## Every draw group's objects as Visualizer::Draw(group) takes them, made once per update: the game objects sorted
+## (CompareVisualGameObjects: by Entity+0x28, a difference under 1e-5 -> by id), then the effect objects in the walk
+## order of the original's unordered map (HashOrder), then the projectiles (Visualizer+0x54) in that map's.
+func _group_lists() -> void:
+	_groups = {}
+	var objs := {}
+	for id in _objs:
+		var o: Dictionary = _objs[id]
+		if o.kind != "fx" and o.kind != "proj":
+			if not objs.has(o.group):
+				objs[o.group] = []
+			objs[o.group].append(o)
+	for g in objs:
+		_groups[g] = _sort_objects(objs[g])
+	for order in [_fx_order, _pj_order]:
+		for id in order.keys():
+			var o: Variant = _objs.get(id)
+			if o != null:
+				if not _groups.has(o.group):
+					_groups[o.group] = []
+				_groups[o.group].append(o)
+
+
+func _sorted_group(group: int) -> Array:
+	return _groups.get(group, [])
+
+
+## CompareVisualGameObjects' order. When every two different heights differ by 1e-5 or more (always, in practice:
+## the heights are a few HeightPriority values, +-0.1) it is the order of (height, id), which a sort of numbers gives;
+## otherwise the comparison itself sorts them, as before.
+static func _sort_objects(list: Array) -> Array:
+	if list.size() < 2:
+		return list
+	var ranks := {}
+	var fast := true
+	for o in list:
+		var p: float = o.prio
+		var id: int = o.id
+		if is_nan(p) or id < 0 or id >= (1 << 32):
+			fast = false
+			break
+		ranks[p] = 0
+	if fast:
+		var ps: Array = ranks.keys()
+		ps.sort()
+		for i in range(1, ps.size()):
+			if not (absf(float(ps[i]) - float(ps[i - 1])) >= 9.999999747378752e-06):
+				fast = false
+				break
+		if fast:
+			for i in ps.size():
+				ranks[ps[i]] = i
+			var by := {}
+			var keys := PackedInt64Array()
+			for o in list:
+				var k: int = (int(ranks[o.prio]) << 32) | int(o.id)
+				by[k] = o
+				keys.append(k)
+			keys.sort()
+			var out := []
+			for k in keys:
+				out.append(by[k])
+			return out
+	list = list.duplicate()
+	list.sort_custom(func(a, b):
+		if absf(a.prio - b.prio) >= 9.999999747378752e-06:
+			return a.prio < b.prio
+		return a.id < b.id)
+	return list
 
 
 ## Visualizer::DrawShadows (0x2c76e8): the game objects' shadows in the game object map's walk order, then the
@@ -766,6 +991,59 @@ func _dots(sp: Spline2D, upto: float, tex: String, color: Color, out: Array, own
 		out.append([tex, fr, Vector2.ZERO, Transform2D(0.0, p - Vector2(2, 2)), color])
 		l += DOT_STEP
 	_tag(out, n0, owner)
+
+
+## Creep trail id -> [spline, shown length, kind, the ops' parts of its dots]
+var _trail_cache := {}
+
+
+## The parts [texture, c32, rect, origin, flags, m16] of the ops of a creep trail's dots (what _dots and _quads make
+## of them), made again only when the trail's spline, its shown length or its kind changed. The arrays are shared by
+## the lists of several updates (nothing changes a list once built).
+func _trail_parts(id: int, sp: Spline2D, shown: float, kind: String) -> Array:
+	var c: Variant = _trail_cache.get(id)
+	if c != null and is_same(c[0], sp) and c[1] == shown and c[2] == kind:
+		return c[3]
+	# (_dots' quads, untagged: the caller keys them)
+	var tex := "Textures/path_dot_%s[4444].png" % kind
+	var col := Color(1, 1, 1, 180.0 / 255.0)
+	var fr := Rect2(0, 0, 4, 4)
+	var parts := []
+	var l := 0.0
+	while l + DOT_STEP < shown:
+		var p := sp.get_point(l)
+		parts.append(_op_parts([tex, fr, Vector2.ZERO, Transform2D(0.0, p - Vector2(2, 2)), col], 0))
+		l += DOT_STEP
+	_trail_cache[id] = [sp, shown, kind, parts]
+	return parts
+
+
+## _quads of a menu's kept quads (GameMenu.draw_cached; null: nothing), with their ops' parts kept beside them;
+## `swap`: per quad index a quad drawn in its place (the toolbar's wave bar), or null.
+func _menu_ops(drawn: Variant, view2: Array, swap: Array = []) -> void:
+	_ks = []
+	if drawn == null:
+		return
+	var src: Array = drawn.quads
+	var parts: Array = drawn.parts
+	if parts.size() != src.size():
+		parts.clear()
+		for q: Array in src:
+			parts.append(_op_parts(q, 0))
+	var b := _batch
+	for i in src.size():
+		var p: Array = parts[i]
+		if not swap.is_empty() and swap[i] != null:
+			p = _op_parts(swap[i], 0)
+		ops.append(["quad", b, p[0], p[1], p[2], p[3], p[4], p[5], view2])
+
+
+## A quad's op without its batch and view: [texture, c32, rect, origin, flags, m16], as _quads makes them.
+static func _op_parts(q: Array, flags: int) -> Array:
+	var r: Rect2 = q[1]
+	var o: Vector2 = q[2]
+	return [q[0], c32(q[4]), [r.position.x, r.position.y, r.size.x, r.size.y], [o.x, o.y], q[6] if q.size() > 6 else flags,
+		m16(q[3], q[5] if q.size() > 5 else 0.0)]
 
 
 ## The draw list of one frame of `world` (GameWorld) with its Simulator, camera and tutorial.
@@ -809,24 +1087,34 @@ func build(world: GameWorld, level: LevelData, at_frame: int) -> Dictionary:
 	if _paused:
 		_frame_time = 0.0
 	_update_floaters(sim)
+	_group_lists()
 	# World::Draw (0x2bbe..): Visualizer::Draw(group 0: dirt), the creep trails under the ground creeps,
 	# Draw(1: ground), the parallax layers, DrawShadows, Draw(2: air) through the parallax effect, Draw(3) with an
 	# identity view, the creep trails' second pass, the build trails, DrawBars, DrawInterfaces, DrawFloaters
 	_begin(view, "World::Draw")
 	var q := []
-	_draw_group(0, q)
-	_quads(q, view2)
+	_draw_group_ops(0, view2, 0.0)
 	_begin(view, "Visualizer::DrawCreepTrailsInternal")
-	q = []
+	var trails_seen := {}
+	var b := _batch
 	for tr in sim.trail_sim.creep_trails:
 		if tr.get("main") is Spline2D and not tr.get("gone", false):
 			var shown: float = tr.get("shown", tr.main.total_length()) if tr.retracting else tr.main.total_length()
-			_dots(tr.main, shown, "Textures/path_dot_%s[4444].png" % tr.kind, Color(1, 1, 1, 180.0 / 255.0), q, KEY_DOT + int(tr.id))
-	_quads(q, view2)
+			# a trail's dots stay where they are while its spline and shown length do: their ops' parts are kept
+			var id := int(tr.id)
+			trails_seen[id] = true
+			var parts := _trail_parts(id, tr.main, shown, String(tr.kind))
+			var owner := (KEY_DOT + id) * 512
+			for j in parts.size():
+				if keys_on:
+					_okeys[ops.size()] = owner + mini(j, 511)
+				var p: Array = parts[j]
+				ops.append(["quad", b, p[0], p[1], p[2], p[3], p[4], p[5], view2])
+	for id in _trail_cache.keys():
+		if not trails_seen.has(id):
+			_trail_cache.erase(id)
 	_begin(view, "World::Draw")
-	q = []
-	_draw_group(1, q)
-	_quads(q, view2)
+	_draw_group_ops(1, view2, 0.0)
 	# parallax layers
 	ops.append(["static", "parallax", 1, cv.par])
 	_begin(view, "World::Draw (DrawShadows)")
@@ -839,12 +1127,7 @@ func build(world: GameWorld, level: LevelData, at_frame: int) -> Dictionary:
 	var persp: Array = cv.persp
 	for g in [2, 3]:
 		_begin(IDENTITY, "World::Draw")
-		q = []
-		_draw_group(g, q)
-		for e in q:
-			if e.size() <= 5:
-				e.append(1.0)
-		_quads(q, persp)
+		_draw_group_ops(g, persp, 1.0)
 	_begin(view, "Visualizer::DrawCreepTrailsInternal")
 	# build trail
 	_begin(view, "Visualizer::DrawBuildTrails")
@@ -930,9 +1213,7 @@ func build(world: GameWorld, level: LevelData, at_frame: int) -> Dictionary:
 		ops.append(["prect", [bg.position.x, bg.position.y, bg.size.x, bg.size.y], 0xff000000])
 	_begin(IDENTITY, "AbstractMenu::Draw (TutorialMenu)")
 	if tmenu.switch.visible:
-		q = []
-		tmenu.draw(q, {"label_popup_bg": false})
-		_quads(q, screen2)
+		_menu_ops(tmenu.draw_cached({"label_popup_bg": false}), screen2)
 		_label_at(tmenu.item_box("label_popup_text"), BmFont.get_font("white_small"), String(_tut_last.get("text", "")), 7,
 			tmenu.item_color("label_popup_text"), screen2, _typed_count())
 	# UserInterface::Draw -> Toolbar::Draw: the toolbar menu and its text fields, the top-right menu (ui_top), the
@@ -1127,9 +1408,8 @@ func _toolbar(sim: Simulator, view2: Array, hidden := false) -> void:
 	sim.hive_warnings.clear()
 	if not hidden and _ui.anim == GameMenu.NONE:
 		_ui.start_animation(GameMenu.INTRO)
-	var out := []
 	_begin(IDENTITY, "AbstractMenu::Draw (Toolbar)")
-	_ui.draw(out, {"@items": true})
+	var drawn: Variant = _ui.draw_cached({"@items": true})
 	# the wave bar ($sym_465, 119 wide): cut to the current wave's elapsed share (spawn clock - its start) / its
 	# length (oracle: 56.987 at frame 5000, 116.509 at 10400, 0 while the spawn system is frozen)
 	var waves: Array = sim.spawns.waves
@@ -1152,11 +1432,17 @@ func _toolbar(sim: Simulator, view2: Array, hidden := false) -> void:
 		var v := F32.add(0.5, F32.mul(0.5, F32.r(sin(F32.mul(10.0, _game_time(frame + boot_frames))))))
 		bar_col = Color(v + (1.0 - v) * 0.63, v * 0.25, 0.0, 1.0)
 	var fr := Atlas.frame("$sym_465[4444]")
-	for i in out.size():
-		if out[i][1] == fr[1]:
-			out[i][1] = Rect2(fr[1].position, Vector2(fr[1].size.x * share, fr[1].size.y))
-			out[i][4] = out[i][4] * bar_col  # the item's colour times the bar's (the menu's intro fades it in)
-	_quads(out, view2)
+	var bar := []
+	if drawn != null:
+		var src: Array = drawn.quads
+		bar.resize(src.size())
+		for i in src.size():
+			if src[i][1] == fr[1]:
+				var nq: Array = (src[i] as Array).duplicate()  # (the kept quads stay as drawn)
+				nq[1] = Rect2(fr[1].position, Vector2(fr[1].size.x * share, fr[1].size.y))
+				nq[4] = nq[4] * bar_col  # the item's colour times the bar's (the menu's intro fades it in)
+				bar[i] = nq
+	_menu_ops(drawn, view2, bar)
 	# the text fields (LabelMenuItem::Draw: in the item's world colour, 0 while it or the menu is hidden; before the
 	# intro, oracle frame 300, they are all drawn in colour 0)
 	var small := BmFont.get_font("white_small")
@@ -1261,7 +1547,40 @@ func _label_at(box: Rect2, font: BmFont, text: String, align: int, color: Color,
 	var ty := F32.add(F32.add(F32.sub(F32.mul(lb.size.y, 0.5), lb.position.y), box.position.y), F32.mul(F32.mul(lb.size.y, -0.5), s))
 	_begin(IDENTITY, "LabelMenuItem::Draw")
 	ops.append(["font", "LabelMenuItem::Draw"])
-	_quads(font.draw(ents, Transform2D(Vector2(s, 0), Vector2(0, s), Vector2(tx, ty)), color, count), view2)
+	# the glyphs' ops depend on the layout, the place, the scale, the count and the colour only: the toolbar's texts
+	# are the same from one update to the next, so their parts are kept (_label_parts) and only the ops made again
+	var ci := c32(color)
+	var parts: Array = []
+	var hits: Array = _label_cache.get(text, [])
+	for h in hits:
+		if is_same(h[0], lay) and h[1] == count and h[2] == ci and _same_f(h[3], tx) and _same_f(h[4], ty) and _same_f(h[5], s):
+			parts = h[6]
+			break
+	if parts.is_empty():
+		var q := font.draw(ents, Transform2D(Vector2(s, 0), Vector2(0, s), Vector2(tx, ty)), color, count)
+		for e: Array in q:
+			parts.append(_op_parts(e, 0))
+		if _label_cache.size() > 512:
+			_label_cache.clear()
+			hits = []
+		hits.append([lay, count, ci, tx, ty, s, parts])
+		if hits.size() > 8:
+			hits.pop_front()
+		_label_cache[text] = hits
+	# (what _quads does with them: no keys are pending after _begin)
+	_ks = []
+	var b := _batch
+	for p: Array in parts:
+		ops.append(["quad", b, p[0], p[1], p[2], p[3], p[4], p[5], view2])
+
+
+## text -> [[layout, count, c32, tx, ty, scale, ops' parts]] (_label_at)
+var _label_cache := {}
+
+
+## a == b, and the same sign when both are zero (-0.0 and 0.0 are written differently in the list)
+static func _same_f(a: float, b: float) -> bool:
+	return a == b and (a != 0.0 or (1.0 / a) == (1.0 / b))
 
 
 ## A text laid out in its box (create_multiline, then aligned in (0, 0, box size)) and the layout's bounds, as
@@ -1271,17 +1590,20 @@ static var _layouts := {}
 
 
 static func _layout(font: BmFont, text: String, box: Rect2, align: int) -> Array:
-	var hits: Array = _layouts.get(text, [])
-	for h in hits:
-		if h[0] == font and h[1] == box and h[2] == align:
-			return h[3]
+	# per text, [font, box, alignment] -> layout: a key equal (==) to one already there finds it, as the search
+	# through a list of them did (the boxes of the toolbar's intro, a new one each frame, made that list long)
+	var hits: Dictionary = _layouts.get(text, {})
+	var key := [font, box, align]
+	var found: Variant = hits.get(key)
+	if found != null:
+		return found
 	var ents := font.create_multiline(text, box, align, 0)
 	font.align_entries(ents, Rect2(Vector2.ZERO, box.size), align, 0)
 	var lay := [ents, font.bounds(ents)]
 	if _layouts.size() > 1024:
 		_layouts.clear()
-		hits = []
-	hits.append([font, box, align, lay])
+		hits = {}
+	hits[key] = lay
 	_layouts[text] = hits
 	return lay
 
@@ -1336,15 +1658,11 @@ func _banners(sim: Simulator, view2: Array) -> void:
 	ops.append(["pbegin", 1, IDENTITY])
 	ops.append(["prect", [bg.position.x, bg.position.y, bg.size.x, bg.size.y], c32(Color(0, 0, 0, _banner.item_color("label_banner_bg").a))])
 	_begin(IDENTITY, "AbstractMenu::Draw (ToolbarBanner)")
-	var q := []
-	_banner.draw(q)
-	_quads(q, view2)
+	_menu_ops(_banner.draw_cached(), view2)
 	if _banner_text != "":
 		_label_at(_banner.item_box("label_banner"), BmFont.get_font("white_menu_big"), _banner_text, 0, _banner.item_color("label_banner"), view2)
 	_begin(IDENTITY, "AbstractMenu::Draw (ToolbarSimpleBanner)")
-	q = []
-	_simple.draw(q)
-	_quads(q, view2)
+	_menu_ops(_simple.draw_cached(), view2)
 	if _simple_text != "":
 		_label_at(_simple.item_box("label_banner"), BmFont.get_font("white_menu_big"), _simple_text, 0, _simple.item_color("label_banner"), view2)
 

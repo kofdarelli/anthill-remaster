@@ -32,6 +32,109 @@ var scale: Variant = null  # SpriteSetScale (a Vector2): replaces the instance's
 var tint: Variant = null  # SpriteSetColor (a Color): replaces the instance's colour
 var rot: Variant = null  # +0x28 set by code (UserInterface::Update: a pointer's arrow): replaces the instance's rotation
 var all_kids := false  # +0x6c: update every visible child, in its frame range or not (an AbstractMenu's switch sprite)
+## What the definition alone decides (shared by every clock of it; the drawing's and update's look-ups, made once)
+var info: DefInfo = null
+
+
+## A definition's facts that never change while the game runs, worked out once per scene file and definition and
+## shared by all its clocks: whether it is a bitmap (its sheet frame and offset), and per frame the children in their
+## frame range (update) and the instances drawn there (SceneFile.active_at), so a busy level's hundreds of sprites
+## do not look them up by name on every update.
+class DefInfo:
+	var s: SceneFile
+	var name := ""
+	var def: Dictionary = {}
+	var bitmap := false
+	var fr: Array = []  # a bitmap's [sheet, Rect2] (SceneFile.bitmap), [] when no sheet lists it
+	var origin := Vector2.ZERO  # a bitmap's quad origin (-OffsetX / 2, -OffsetY / 2)
+	var insts: Array = []
+	var _rng: Array = []  # frame -> PackedInt32Array: the children whose frame range holds it, last first
+	var _act: Array = []  # frame -> active_at(name, frame, true)
+	var _all: Array = []  # frame -> active_at(name, frame, false)
+
+	func _init(scene: SceneFile, def_name: String) -> void:
+		s = scene
+		name = def_name
+		def = s.defs.get(def_name, {})
+		insts = def.get("instances", [])
+		bitmap = def_name.begins_with("$sym_")
+		if bitmap and not def.is_empty():
+			fr = s.bitmap(def_name)
+			origin = Vector2(-def.ox / 2, -def.oy / 2)
+
+	## The children (instance indices) whose frame range holds `frame`, the last first.
+	func in_range(frame: int) -> PackedInt32Array:
+		if frame >= 0 and frame < _rng.size():
+			var r: Variant = _rng[frame]
+			if r != null:
+				return r
+		var out := PackedInt32Array()
+		for i in range(insts.size() - 1, -1, -1):
+			if int(insts[i].start) <= frame and frame <= int(insts[i].end):
+				out.append(i)
+		if frame >= 0 and frame < 100000:
+			if frame >= _rng.size():
+				_rng.resize(frame + 1)
+			_rng[frame] = out
+		return out
+
+	var _labels := {}
+	var _first: PackedInt32Array = PackedInt32Array()  # frame -> first_child_at_frame's child + 1 (0: none), -1 unknown
+
+	## The child first_child_at_frame picks at `frame` (the lowest depth in range, the earliest of equal ones), -1 none.
+	func first_child(frame: int) -> int:
+		if frame >= 0 and frame < _first.size() and _first[frame] >= 0:
+			return _first[frame] - 1
+		var best := -1
+		var bd := INF
+		for i in range(insts.size()):
+			if int(insts[i].start) <= frame and frame <= int(insts[i].end) and float(insts[i].depth) < bd:
+				best = i
+				bd = float(insts[i].depth)
+		if frame >= 0 and frame < 100000:
+			if frame >= _first.size():
+				var n := _first.size()
+				_first.resize(frame + 1)
+				for j in range(n, frame + 1):
+					_first[j] = -1
+			_first[frame] = best + 1
+		return best
+
+	## SceneFile.label_frame(name, label), kept per label.
+	func label_frame(label: String) -> int:
+		var f: Variant = _labels.get(label)
+		if f == null:
+			f = s.label_frame(name, label)
+			_labels[label] = f
+		return f
+
+	## SceneFile.active_at(name, frame, need_visible), kept per frame.
+	func active(frame: int, need_visible: bool) -> Array:
+		var cache: Array = _act if need_visible else _all
+		if frame >= 0 and frame < cache.size():
+			var a: Variant = cache[frame]
+			if a != null:
+				return a
+		var r: Array = s.active_at(name, frame, need_visible)
+		if frame >= 0 and frame < 100000:
+			if frame >= cache.size():
+				cache.resize(frame + 1)
+			cache[frame] = r
+		return r
+
+
+static var _infos := {}  # SceneFile -> {definition name -> DefInfo}
+
+
+static func info_for(s: SceneFile, def_name: String) -> DefInfo:
+	var per: Dictionary = _infos.get(s, {})
+	if per.is_empty():
+		_infos[s] = per
+	var i: DefInfo = per.get(def_name)
+	if i == null:
+		i = DefInfo.new(s, def_name)
+		per[def_name] = i
+	return i
 
 
 ## The tree for a definition of a scene file (the root: frame range 0..0).
@@ -39,6 +142,7 @@ static func make(s: SceneFile, def_name: String, inst: Dictionary = {}) -> Sprit
 	var n := SpriteClock.new()
 	n.def_name = def_name
 	n.dur = F32.div(1.0, float(s.fps if s.fps > 0 else 60))
+	n.info = info_for(s, def_name)
 	if not inst.is_empty():
 		n.name = String(inst.name)
 		n.start = int(inst.start)
@@ -94,15 +198,29 @@ func update(dt: float, force := false) -> void:
 					else:
 						frame = 0
 						time = F32.fmodf(time, F32.mul(float(last + 1), dur))
-	for i in range(kids.size() - 1, -1, -1):
-		var k: SpriteClock = kids[i]
-		if k.visible and (force or all_kids or (k.start <= frame and frame <= k.end)):
-			k.update(dt, force)
+	if kids.is_empty():
+		return
+	if force or all_kids or kids.size() < 3:
+		for i in range(kids.size() - 1, -1, -1):
+			var k: SpriteClock = kids[i]
+			if k.visible and (force or all_kids or (k.start <= frame and frame <= k.end)) \
+					and (k.playing or not k.kids.is_empty()):
+				k.update(dt, force)
+	else:
+		# the children in range, the last first (the same ones, in the same order, as the walk above picks)
+		for i in info.in_range(frame):
+			var k: SpriteClock = kids[i]
+			if k.visible and (k.playing or not k.kids.is_empty()):  # (a still leaf's update does nothing)
+				k.update(dt)
 
 
 ## Sprite::GetFirstVisibleChild: the first child (lowest depth first, the order Sprite::LoadInstances makes them
 ## in) whose frame range holds this node's frame.
 func first_child_at_frame(s: SceneFile) -> SpriteClock:
+	if info != null and is_same(info.s, s) and kids.size() == info.insts.size():
+		# (worked out once per definition and frame: the children's ranges and depths never change)
+		var i := info.first_child(frame)
+		return kids[i] if i >= 0 else null
 	var insts: Array = s.defs.get(def_name, {}).get("instances", [])
 	var best: SpriteClock = null
 	var best_depth := INF
@@ -141,7 +259,7 @@ func first_child_in_order() -> SpriteClock:
 
 ## DoGotoAndStop: to a label's frame (min with the last frame), stopped; nothing when the label is missing.
 func goto_and_stop(s: SceneFile, label: String) -> void:
-	var f := s.label_frame(def_name, label)
+	var f := info.label_frame(label) if info != null and is_same(info.s, s) else s.label_frame(def_name, label)
 	if f < 0:
 		return
 	hold(f)

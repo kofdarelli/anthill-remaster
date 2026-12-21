@@ -113,15 +113,104 @@ static func modulate(c: int) -> Color:
 
 
 func _quad(t: Transform2D, tex: String, rect: Array, origin: Array, col: int) -> void:
-	var texture := Atlas.texture(tex)
-	if texture == null or rect[2] <= 0.0 or rect[3] <= 0.0:
+	if rect[2] <= 0.0 or rect[3] <= 0.0:
 		return
-	var m := modulate(col)
+	var mv: Variant = _mods.get(col)
+	if mv == null:
+		mv = modulate(col)
+		if _mods.size() > 4096:
+			_mods.clear()
+		_mods[col] = mv
+	var m: Color = mv
 	if m.a <= 0.0:
+		return
+	var texture := Atlas.texture(tex)
+	if texture == null:
 		return
 	draw_set_transform_matrix(t)
 	draw_texture_rect_region(texture, Rect2(-origin[0], -origin[1], rect[2], rect[3]),
 		Rect2(rect[0] * 2, rect[1] * 2, rect[2] * 2, rect[3] * 2), m)
+
+
+## Per op of the list painted: for a quad that draws something [model Transform2D, texture path, dest Rect2,
+## source Rect2, modulate colour], else null; made once per list (a list is painted two or three times at 120-144 Hz).
+var _prep_list: Dictionary = {}
+var _prep: Array = []
+
+
+func _prep_quads() -> Array:
+	if is_same(_prep_list, list):
+		return _prep
+	var ops: Array = list.ops
+	var out := []
+	out.resize(ops.size())
+	for i in ops.size():
+		var o: Array = ops[i]
+		if o[0] != "quad":
+			continue
+		var rect: Array = o[4]
+		if rect[2] <= 0.0 or rect[3] <= 0.0:
+			continue
+		var col := int(o[3])
+		var mv: Variant = _mods.get(col)
+		if mv == null:
+			mv = modulate(col)
+			if _mods.size() > 4096:
+				_mods.clear()
+			_mods[col] = mv
+		if (mv as Color).a <= 0.0:
+			continue
+		var origin: Array = o[5]
+		out[i] = [xf(o[7]), o[2], Rect2(-origin[0], -origin[1], rect[2], rect[3]),
+			Rect2(rect[0] * 2, rect[1] * 2, rect[2] * 2, rect[3] * 2), mv]
+	_prep_list = list
+	_prep = out
+	return out
+
+
+## _quad with its parts made ready (_prep_quads).
+func _quad_prep(t: Transform2D, pr: Array) -> void:
+	var texture := Atlas.texture(pr[1])
+	if texture == null:
+		return
+	draw_set_transform_matrix(t)
+	draw_texture_rect_region(texture, pr[2], pr[3], pr[4])
+
+
+static var cull := true  # off: every static entry is drawn (tools/pc/perf_paint.gd compares the two)
+static var _mods := {}  # colour int -> modulate(colour), the colours drawn (a few dozen)
+
+
+## A level's static entries made ready for painting once (they never change while the level runs): per entry
+## [depth, model Transform2D, texture path, dest Rect2, source Rect2, modulate colour, the box it covers in the layer];
+## entries that draw nothing left out.
+var _st_src: Array = []
+var _st_prep: Array = []
+var _st_src2: Array = []
+var _st_prep2: Array = []
+
+
+func _static_prep(ents: Array) -> Array:
+	if is_same(ents, _st_src):
+		return _st_prep
+	if is_same(ents, _st_src2):
+		return _st_prep2
+	var out := []
+	for e in ents:
+		var rect: Array = e[3]
+		var origin: Array = e[5]
+		var m := modulate(int(e[4]))
+		if rect[2] <= 0.0 or rect[3] <= 0.0 or m.a <= 0.0:
+			continue
+		var dst := Rect2(-origin[0], -origin[1], rect[2], rect[3])
+		var model := xf(e[2])
+		out.append([float(e[7]), model, e[1], dst, Rect2(rect[0] * 2, rect[1] * 2, rect[2] * 2, rect[3] * 2), m,
+			model * dst])
+	_st_src2 = _st_src
+	_st_prep2 = _st_prep
+	_st_src = ents
+	_st_prep = out
+	return out
 
 
 func _draw() -> void:
@@ -157,6 +246,9 @@ func _paint() -> void:
 		painted_cam = list.cam[1]
 	paints += 1
 	var ops: Array = list.ops
+	var prep := _prep_quads()
+	var last_v: Array = []
+	var last_pre := Transform2D.IDENTITY
 	for oi in ops.size():
 		var o: Array = ops[oi]
 		var bi: Variant = null
@@ -178,8 +270,9 @@ func _paint() -> void:
 			to_px = _wide_xf(o, base, hud, vp)
 		match o[0]:
 			"quad":
+				var pr: Variant = prep[oi]
 				var v: Array = o[8]
-				var model: Transform2D = xf(o[7]) if bi == null else Smoother.blend_xf(bi, f)
+				var model: Transform2D = (pr[0] if pr != null else xf(o[7])) if bi == null else Smoother.blend_xf(bi, f)
 				if probe_key >= 0 and int(list.get("keys", {}).get(oi, -2)) == probe_key:
 					probe_pos = model.origin
 				if kind != 0 and not camv.is_empty():
@@ -191,10 +284,17 @@ func _paint() -> void:
 					var w: float = float(v[15]) - zm
 					var k := 320.0 / w
 					var pix := Transform2D(Vector2(k, 0), Vector2(0, k), Vector2((float(v[12]) - 480.0 * zm) / w, (float(v[13]) - 320.0 * zm) / w))
-					_quad(to_px * Transform2D(Vector2(0.5, 0), Vector2(0, 0.5), Vector2.ZERO) * pix * model, o[2], o[4], o[5], int(o[3]))
+					if pr != null:
+						_quad_prep(to_px * Transform2D(Vector2(0.5, 0), Vector2(0, 0.5), Vector2.ZERO) * pix * model, pr)
 				else:
-					_quad(to_px * Transform2D(Vector2(0.5, 0), Vector2(0, 0.5), Vector2.ZERO) * xf(v) * model,
-						o[2], o[4], o[5], int(o[3]))
+					# (to_px x half x the view: made once per view array while to_px stands, as before per quad)
+					if wide or not is_same(v, last_v):
+						last_v = v
+						last_pre = to_px * Transform2D(Vector2(0.5, 0), Vector2(0, 0.5), Vector2.ZERO) * xf(v)
+						if wide:
+							last_v = []
+					if pr != null:
+						_quad_prep(last_pre * model, pr)
 			"pbegin":
 				pview = xf(camv[kind] if kind != 0 and not camv.is_empty() else o[2])
 			"prect":
@@ -225,8 +325,24 @@ func _paint() -> void:
 				draw_polygon(PackedVector2Array([v[1], v[2], v[3]]), PackedColorArray([c[1], c[2], c[3]]))
 			"static":
 				var sv: Array = camv[kind] if kind != 0 and not camv.is_empty() else o[3]
-				for e in list.statics.get(str(o[1]), []):
-					_quad(to_px * layer_view(sv, float(e[7])) * xf(e[2]), e[1], e[3], e[5], int(e[4]))
+				# (to_px x the layer's view, once per depth; then each entry's own model, as before)
+				# an entry wholly outside the window is not handed to the renderer (a level's ground is several
+				# screens wide: most of its hundreds of pieces are off screen)
+				var lvs := {}
+				var seen := (get_global_transform_with_canvas().affine_inverse() * get_viewport_rect()).grow(16.0)
+				for e in _static_prep(list.statics.get(str(o[1]), [])):
+					var d: float = e[0]
+					var lv: Variant = lvs.get(d)
+					if lv == null:
+						lv = to_px * layer_view(sv, d)
+						lvs[d] = lv
+					if cull and not ((lv as Transform2D) * (e[6] as Rect2)).intersects(seen):
+						continue
+					var texture := Atlas.texture(e[2])
+					if texture == null:
+						continue
+					draw_set_transform_matrix((lv as Transform2D) * (e[1] as Transform2D))
+					draw_texture_rect_region(texture, e[3], e[4], e[5])
 			"fill":
 				var texture := Atlas.texture(o[1])
 				if texture == null:
