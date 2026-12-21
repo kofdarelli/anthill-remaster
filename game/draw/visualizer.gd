@@ -61,6 +61,7 @@ var _simple_hold := 0.0  # ToolbarSimpleBanner+0x7c
 var _time_left := 0  # Toolbar+0xf0: the last whole second SetTimeLeft showed
 var _last_wave := -1
 var _itf_clocks := {}  # trail menu id -> SpriteClock
+var _ui_top_frame := -1  # ui_top's "iphone" frame (SpriteDraw.label_range)
 var _tut_menu: DrawMenu = null  # TutorialMenu (menu_popup)
 var _tut_last := {}  # the tutorial menu's text (TutorialMenu::SetText)
 var _tut_prev := {}  # the tutorial's state the menu's next Update sees
@@ -751,8 +752,10 @@ func build(world: GameWorld, level: LevelData, at_frame: int) -> Dictionary:
 	# (its clip's place follows the level frame, also under the won screen; it stands still while the System fades out)
 	if not _paused:
 		_ui_top_age = frame
-	_sprite("ui_top", "iphone", Transform2D(0.0, Vector2(240, 160)), _ui_top_age, q, Color.WHITE, {"@depth": true})
-	_quads(q, screen2)
+	# (_sprite("ui_top", "iphone", ..., {"@depth": true}) and _quads in C++: DrawCore.sprite_age)
+	if _ui_top_frame < 0:
+		_ui_top_frame = SpriteDraw.label_range(ingame, "ui_top", "iphone").x
+	_core.sprite_age(ops, _batch, screen2, "ui_top", _ui_top_frame, Transform2D(0.0, Vector2(240, 160)), _ui_top_age)
 	_begin(IDENTITY, "Toolbar::Draw")
 	_draw_larvae(screen2)
 	_banners(sim, screen2)
@@ -882,6 +885,10 @@ const UNIT_COUNT_ITEMS := {"worker": "label_worker_unitcount", "soldier": "label
 	"spitter": "label_spitter_unitcount", "bomber": "label_bomber_unitcount"}
 const UNIT_COST_ITEMS := {"worker": "label_worker_cost", "soldier": "label_soldier_cost", "spitter": "label_spitter_cost",
 	"bomber": "label_bomber_cost"}
+const UNIT_BUTTON_ITEMS := {"worker": "button_worker", "soldier": "button_soldier", "spitter": "button_spitter",
+	"bomber": "button_bomber"}
+const UNIT_ARROW_ITEMS := {"worker": "label_arrow_worker", "soldier": "label_arrow_soldier",
+	"spitter": "label_arrow_spitter", "bomber": "label_arrow_bomber"}
 
 
 ## The toolbar (menu "ui", iphone layout): each unit button idle, or disabled while its kind is locked, the arrow a
@@ -895,17 +902,17 @@ func _toolbar(sim: Simulator, view2: Array, hidden := false) -> void:
 	# flag names shown (its clip from frame 0 when it turns visible: DoGotoAndPlay(0), oracle frame 887); then the
 	# menu's clocks. The intro starts when HideToolbar goes (oracle: level frame 827, idle at 857).
 	var targets := _flag_targets(sim.tutorial, "BlinkToolbar")
-	for k in ["worker", "soldier", "spitter", "bomber"]:
+	for k in UNITS:
 		var on := sim.unit_enabled(k)
 		var pressed := false
 		for b in _world.toolbar:
 			if b.kind == k:
 				pressed = b.pressed
-		_ui.goto_and_stop("button_" + k, "disabled" if not on else ("active" if pressed else "idle"))
-		_ui.set_visible("label_%s_unitcount" % k, on)
-		_ui.set_visible("label_%s_cost" % k, on)
-		var show: bool = ("label_arrow_" + k) in targets
-		_ui.arrow_show("label_arrow_" + k, show)
+		_ui.goto_and_stop(UNIT_BUTTON_ITEMS[k], "disabled" if not on else ("active" if pressed else "idle"))
+		_ui.set_visible(UNIT_COUNT_ITEMS[k], on)
+		_ui.set_visible(UNIT_COST_ITEMS[k], on)
+		var arrow: String = UNIT_ARROW_ITEMS[k]
+		_ui.arrow_show(arrow, arrow in targets)
 	_ui.update(_ui_dt)
 	_update_larvae(sim)
 	# Toolbar::Update scales the food's label by GetTextScale(+0xf8) (1 + 0.35 x (5 t)^2 while t > 0, else 1) and

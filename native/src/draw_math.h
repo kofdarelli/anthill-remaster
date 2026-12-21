@@ -48,28 +48,24 @@ inline int64_t c32(const Color &c) {
 	return r | (g << 8) | (b << 16) | (ia << 24);
 }
 
-// Visualizer.m16(t, z) as an Array of 16 floats
-inline Variant m16(const Transform2D &t, double z) {
-	PackedFloat64Array p;
-	p.resize(16);
-	double *w = p.ptrw();
+// Visualizer.m16(t, z) as an Array of 16 floats (buf: a scratch array of 16, so each matrix costs one Array)
+inline Variant m16(const Transform2D &t, double z, PackedFloat64Array &buf) {
+	if (buf.size() != 16) {
+		buf.resize(16);
+		double *w = buf.ptrw();
+		for (int i = 0; i < 16; i++) w[i] = 0.0;
+		w[10] = 1.0;
+		w[15] = 1.0;
+	}
+	double *w = buf.ptrw();
 	w[0] = t.columns[0].x;
 	w[1] = t.columns[0].y;
-	w[2] = 0.0;
-	w[3] = 0.0;
 	w[4] = t.columns[1].x;
 	w[5] = t.columns[1].y;
-	w[6] = 0.0;
-	w[7] = 0.0;
-	w[8] = 0.0;
-	w[9] = 0.0;
-	w[10] = 1.0;
-	w[11] = 0.0;
 	w[12] = t.columns[2].x;
 	w[13] = t.columns[2].y;
 	w[14] = z;
-	w[15] = 1.0;
-	return Array(p);
+	return Array(buf);
 }
 
 } // namespace draw

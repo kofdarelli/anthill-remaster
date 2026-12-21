@@ -135,6 +135,7 @@ void DrawCore::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("object_count"), &DrawCore::object_count);
 	ClassDB::bind_method(D_METHOD("clear"), &DrawCore::clear);
 	ClassDB::bind_method(D_METHOD("make_menu", "def", "format"), &DrawCore::make_menu);
+	ClassDB::bind_method(D_METHOD("sprite_age", "ops", "batch", "view2", "def", "frame", "xf", "age"), &DrawCore::sprite_age);
 	ClassDB::bind_method(D_METHOD("label_at", "ops", "batch", "view2", "font", "text", "box", "align", "color", "count", "s"), &DrawCore::label_at);
 }
 
@@ -519,17 +520,20 @@ void DrawCore::update_objects(Object *sim, double dt, double p_cur_dt) {
 	for (int64_t i = 0, n = L.resources.size(); i < n; i++) {
 		Dictionary r = L.resources[i];
 		if (!sim_alive(r, keys)) continue;
-		Dictionary rd = L.res_defs.get(r.get(keys.kind, Variant()), Dictionary());
 		EntityView e;
 		sim_read_common(r, keys, e);
-		Obj *o = obj_for(e, vstr(rd.get(keys.Sprite, "")), K_RES, 1, -0.10000000149011612);
+		Obj **of = by_id.getptr(e.id);
+		ResDef rd;
+		sim_res_def(L, r, keys, rd, !of);
+		Obj *o = obj_for(e, rd.sprite, K_RES, 1, -0.10000000149011612);
 		if (o) {
 			Dictionary *cd = carrier.getptr(e.id);
-			if (cd) o->prio = f32_add(sim_num(Dictionary((*cd).get(keys.def, Dictionary())), keys.HeightPriority, 0.0), 0.10000000149011612);
+			if (cd) o->prio = f32_add(sim_carrier_prio(*cd, keys), 0.10000000149011612);
 			if (o->fresh) {
+				if (of) sim_res_def(L, r, keys, rd, true);
 				play_all(o->clock);
-				o->clock.once = vstr(rd.get(keys.SpritePlayOnce, "false")) == lit.s_true;
-				o->fixed = vstr(rd.get(keys.SpriteFixedRotation, "false")) == lit.s_true;
+				o->clock.once = rd.play_once;
+				o->fixed = rd.fixed_rotation;
 			}
 		}
 	}
@@ -547,22 +551,11 @@ void DrawCore::update_objects(Object *sim, double dt, double p_cur_dt) {
 				continue;
 			}
 		}
-		const Dictionary &d = e.def;
-		String spr = vstr(d.get(keys.Sprite, ""));
-		Variant list = d.get(keys.Sprites, Variant());
-		if (list.get_type() == Variant::ARRAY) {
-			Array la = list;
-			int64_t ls = la.size();
-			if (ls > 0) {
-				int64_t ix = e.sprite % ls;
-				if (ix < 0) ix += ls;  // (GDScript's negative index)
-				spr = vstr(la[ix]);
-			}
-		}
-		String dg = vstr(d.get(keys.DrawGroup, "ground"));
+		CreepDefView cd;
+		sim_creep_def(e.def, e.sprite, keys, cd);
+		const String &dg = cd.draw_group;
 		int group = dg == lit.dirt ? 0 : dg == lit.ground ? 1 : dg == lit.air ? 2 : 1;
-		double prio = sim_num(d, keys.HeightPriority, 0.0);
-		Obj *co = obj_for(e, spr, K_CREEP, group, prio);
+		Obj *co = obj_for(e, cd.sprite, K_CREEP, group, cd.prio);
 		if (co) {
 			co->has_cdef = true;
 			co->cdef = e.def_id;
@@ -614,13 +607,16 @@ void DrawCore::update_objects(Object *sim, double dt, double p_cur_dt) {
 			EntityView e;
 			sim_read_proj(p, keys, e);
 			Dictionary pd = sim_proj_def(p, keys);
-			Obj *o = obj_for(e, vstr(pd.get(keys.sprite, Variant())), K_PROJ, (int)vint(pd.get(keys.i0c, 0)), 0.0);
+			String pspr;
+			int64_t pgroup = 0, pkind = 0;
+			sim_proj_view(pd, keys, pspr, pgroup, pkind);
+			Obj *o = obj_for(e, pspr, K_PROJ, (int)pgroup, 0.0);
 			if (o && o->fresh) {
 				pj_order.insert(e.id);
 				o->clock.playing = true;
 				o->clock.once = false;
 				restart_if_done(o->clock);
-				o->pkind = vint(pd.get(keys.kind, 0));
+				o->pkind = pkind;
 				mortar_height_start(*o);
 			}
 		}
@@ -758,37 +754,49 @@ void DrawCore::group_lists() {
 // Ops
 
 void DrawCore::make_part(Part &p, const Quad &q, double z) {
-	const Def &d = *defs[q.tex_def];
-	p.tex = d.tex;
-	p.rect = d.rect;
-	p.origin = d.origin;
+	if (p.tdef != q.tex_def) {
+		Def &d = *defs[q.tex_def];
+		p.tex = d.tex;
+		p.rect = d.rect;
+		p.origin = d.origin;
+		p.flags = (int64_t)0;
+		if (d.tmpl0.get_type() == Variant::NIL) d.tmpl0 = op_template(p);
+		p.tmpl = d.tmpl0;
+		p.tdef = q.tex_def;
+	}
 	p.c32 = c32(q.c);
-	p.m16 = m16(q.xf, z);
-	p.op = Variant();
+	p.m16 = m16(q.xf, z, m16buf);
 	p.op_batch = -1;
 	p.op_view = 0;
+}
+
+Variant DrawCore::op_template(const Part &p) {
+	Array t;
+	t.resize(9);
+	t.set(0, s_quad);
+	t.set(2, p.tex);
+	t.set(4, p.rect);
+	t.set(5, p.origin);
+	t.set(6, p.flags);
+	return t;
 }
 
 void DrawCore::emit(Array &ops, Dictionary &okeys, int64_t &n, Part &p, int64_t batch, const Array &view, uintptr_t vid,
 		bool keys_on, int64_t key) {
 	if (p.op_batch != batch || p.op_view != vid || p.op.get_type() == Variant::NIL) {
-		Array op;
-		op.resize(9);
-		op[0] = s_quad;
-		op[1] = batch;
-		op[2] = p.tex;
-		op[3] = p.c32;
-		op[4] = p.rect;
-		op[5] = p.origin;
-		op[6] = p.flags;
-		op[7] = p.m16;
-		op[8] = view;
+		if (p.tmpl.get_type() == Variant::NIL) p.tmpl = op_template(p);
+		// (the template's copy with the slots that change: batch, colour, matrix, view)
+		Array op = ((const Array &)p.tmpl).duplicate();
+		op.set(1, batch);
+		op.set(3, p.c32);
+		op.set(7, p.m16);
+		op.set(8, view);
 		p.op = op;
 		p.op_batch = batch;
 		p.op_view = vid;
 		p.view_ref = view;
 	}
-	if (keys_on) okeys[n] = key;
+	if (keys_on) okeys.set(n, key);
 	ops.push_back(p.op);
 	n++;
 }
@@ -846,7 +854,7 @@ void DrawCore::draw_group(Array ops, Dictionary okeys, int64_t group, int64_t ba
 				o.has_sc = true;
 				o.sc_def = o.e.def_id;
 				o.sc_def_ref = o.e.def;
-				o.sc = sim_num(o.e.def, keys.SpriteScale, 1.0);
+				o.sc = sim_creep_scale(o.e.def, keys);
 			}
 			sc = o.sc;
 		}
@@ -863,21 +871,13 @@ void DrawCore::draw_trails(Array ops, Dictionary okeys, Object *trail_sim, int64
 	uintptr_t vid = array_id(view2);
 	int64_t n = ops.size();
 	for (int64_t i = 0, ln = list.size(); i < ln; i++) {
-		Dictionary tr = list[i];
-		Variant main = tr.get(keys.main, Variant());
-		if (main.get_type() != Variant::OBJECT) continue;
-		Object *sp = main;
-		if (!sp) continue;
-		if (vbool(tr.get(keys.gone, false))) continue;
-		Array table = sp->get("table");
-		double total = 0.0;
-		if (!table.is_empty()) {
-			Array last = table[table.size() - 1];
-			total = vnum(last[1]);
-		}
-		double shown = vbool(tr.get(keys.retracting, Variant())) ? vnum(tr.get(keys.shown, total)) : total;
-		int64_t id = vint(tr.get(keys.id, 0));
-		String kind = vstr(tr.get(keys.kind, Variant()));
+		TrailView tv;
+		if (!sim_read_trail(list[i], keys, tv)) continue;
+		Object *sp = tv.spline;
+		const Variant &main = tv.main;
+		double shown = tv.shown;
+		int64_t id = tv.id;
+		const String &kind = tv.kind;
 		TrailCache *c = trails.getptr(id);
 		if (!c) {
 			trails.insert(id, TrailCache());
@@ -943,7 +943,7 @@ void DrawCore::draw_bars(Array ops, Dictionary okeys, bool keys_on) {
 		Obj &o = **f;
 		double mx = o.e.maxhp;
 		if (!(0.0 < mx)) continue;
-		if (o.kind == K_CREEP && vstr(o.e.def.get(keys.Owner, "")) == lit.ants) continue;
+		if (o.kind == K_CREEP && sim_creep_owner(o.e.def, keys) == lit.ants) continue;
 		int kind = o.kind == K_RES ? 2 : 1;
 		double fr = f32_div(o.e.hp, mx);
 		if (!(fr < 1.0)) continue;
@@ -1052,7 +1052,7 @@ int64_t DrawCore::label_at(Array ops, int64_t batch, Array view2, const String &
 			p.c32 = ci;
 			p.rect = rect4((float)g[0], (float)g[1], (float)g[2], (float)g[3]);
 			p.origin = lit.zero2;
-			p.m16 = m16(t, 0.0);
+			p.m16 = m16(t, 0.0, m16buf);
 		}
 	}
 	if (e->begin_batch != batch) {
@@ -1073,4 +1073,69 @@ int64_t DrawCore::label_at(Array ops, int64_t batch, Array view2, const String &
 	int64_t n = 0;
 	for (Part &p : e->parts) emit(ops, none, n, p, batch, view2, vid, false, 0);
 	return batch;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// SpriteDraw.flatten by age (Visualizer._sprite with ctl {"@depth": true}, then _quads)
+
+void DrawCore::flatten_age(int di, int frame, const Transform2D &xf, const Color &color, int64_t age, std::vector<Quad> &out) {
+	Def &info = *defs[di];
+	if (!info.exists) return;
+	if (info.bitmap) {
+		if (info.has_fr) {
+			Quad q;
+			q.tex_def = di;
+			q.xf = xf;
+			q.c = color;
+			out.push_back(q);
+		}
+		return;
+	}
+	const std::vector<Act> &acts = active(info, frame);
+	for (const Act &e : acts) {
+		if (e.label) continue;  // (want null and the instance a label_)
+		const Inst &inst = info.insts[e.idx];
+		Def &child = *defs[inst.def];
+		int cf = 0;
+		if (child.exists && child.frames > 1 && child.no_labels) cf = (int)(age % (int64_t)child.frames);
+		size_t n0 = out.size();
+		flatten_age(inst.def, cf, xf * e.l, color * e.c, age, out);
+		if (inst.bitmap_def && out.size() > n0) {  // (SpriteDraw._mark: depth only, no @items)
+			out[n0].has_z = true;
+			out[n0].z = inst.depth;
+		}
+	}
+}
+
+static bool same_quad(const Quad &a, const Quad &b) {
+	return a.tex_def == b.tex_def && a.has_z == b.has_z && same_bits(a.z, b.z) &&
+			std::memcmp(&a.xf, &b.xf, sizeof(Transform2D)) == 0 && std::memcmp(&a.c, &b.c, sizeof(Color)) == 0;
+}
+
+void DrawCore::sprite_age(Array ops, int64_t batch, Array view2, const String &def, int64_t frame, const Transform2D &xf,
+		int64_t age) {
+	AgeCache *c = age_cache.getptr(def);
+	if (!c) {
+		age_cache.insert(def, AgeCache());
+		c = age_cache.getptr(def);
+	}
+	qbuf.clear();
+	flatten_age(def_index(def), (int)frame, xf, Color(1, 1, 1, 1), age, qbuf);
+	if (c->parts.size() != qbuf.size()) {
+		c->parts.clear();
+		c->parts.resize(qbuf.size());
+		c->quads.assign(qbuf.size(), Quad());
+		for (size_t i = 0; i < qbuf.size(); i++) c->quads[i].tex_def = -1;
+	}
+	for (size_t i = 0; i < qbuf.size(); i++) {
+		const Quad &q = qbuf[i];
+		if (!same_quad(c->quads[i], q)) {
+			make_part(c->parts[i], q, q.has_z ? q.z : 0.0);
+			c->quads[i] = q;
+		}
+	}
+	uintptr_t vid = array_id(view2);
+	Dictionary none;
+	int64_t n = 0;
+	for (Part &p : c->parts) emit(ops, none, n, p, batch, view2, vid, false, 0);
 }

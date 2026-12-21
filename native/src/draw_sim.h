@@ -19,6 +19,9 @@ struct SimKeys {
 	Variant kind, name, group, behavior, scale, time, left, finished, pd, aim, i0c;
 	Variant Sprite, Sprites, DrawGroup, HeightPriority, SpriteScale, Owner, SpritePlayOnce, SpriteFixedRotation;
 	Variant main, gone, retracting, shown, table;
+	// the defaults the reads pass (made once: a Variant made per read costs as much as the read)
+	Variant d_i0, d_f0, d_f1, d_v0, d_true, d_false, d_nil, d_idle, d_dict, d_str, d_ground, d_sfalse;
+	String s_true;
 	void init();
 };
 
@@ -103,5 +106,34 @@ void sim_read_proj(const Dictionary &p, const SimKeys &k, EntityView &e);  // id
 Dictionary sim_proj_def(const Dictionary &p, const SimKeys &k);
 // creep trails: the TrailSim's list
 Array sim_creep_trails(Object *trail_sim);
+
+// A resource's kind's definition (sim.game.resources[kind]) and its sprite fields
+struct ResDef {
+	String sprite;
+	bool play_once = false, fixed_rotation = false;
+};
+void sim_res_def(const SimLists &l, const Dictionary &r, const SimKeys &k, ResDef &out, bool flags);
+// a creep's carrier's def's HeightPriority (GameData.num, 0)
+double sim_carrier_prio(const Dictionary &carrier, const SimKeys &k);
+// a creep definition's sprite fields
+struct CreepDefView {
+	String sprite;  // Sprite, or Sprites[sprite index % size] when Sprites is an array
+	String draw_group;  // DrawGroup ("ground")
+	double prio = 0.0;  // HeightPriority (GameData.num)
+};
+void sim_creep_def(const Dictionary &d, int64_t sprite, const SimKeys &k, CreepDefView &out);
+double sim_creep_scale(const Dictionary &d, const SimKeys &k);  // SpriteScale (GameData.num, 1)
+String sim_creep_owner(const Dictionary &d, const SimKeys &k);  // Owner ("")
+// a projectile definition's sprite, draw group (i0c) and kind
+void sim_proj_view(const Dictionary &pd, const SimKeys &k, String &sprite, int64_t &group, int64_t &kind);
+// a creep trail (TrailSim.creep_trails[i]) as drawn: its spline, shown length, id and kind; false: not drawn
+struct TrailView {
+	Variant main;
+	Object *spline = nullptr;
+	double shown = 0.0;
+	int64_t id = 0;
+	String kind;
+};
+bool sim_read_trail(const Dictionary &tr, const SimKeys &k, TrailView &out);
 
 } // namespace draw

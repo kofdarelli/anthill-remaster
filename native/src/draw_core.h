@@ -61,6 +61,7 @@ struct Def {
 	Variant rect;  // [x, y, w, h] (the op's rect array, shared)
 	Rect2 rect_r;
 	Variant origin;  // [x, y] (the op's origin array, shared)
+	Variant tmpl0;  // its op template with flags 0 (Part.tmpl)
 	std::vector<Inst> insts;
 	std::vector<std::unique_ptr<std::vector<Act>>> act;  // frame -> active_at(name, frame, true)
 	std::vector<int> first;  // frame -> first_child + 1 (0 none), -1 unknown
@@ -149,6 +150,8 @@ struct Part {
 	Variant tex, rect, origin, m16;
 	Variant c32 = (int64_t)0;
 	Variant flags = (int64_t)0;
+	int tdef = -1;  // the bitmap its tex, rect, origin and template came from (make_part; -1: set by hand)
+	Variant tmpl;  // ["quad", -, tex, -, rect, origin, flags, -, -]: the op's fixed slots (shared by the parts of a bitmap)
 	Variant op;
 	int64_t op_batch = -1;
 	uintptr_t op_view = 0;
@@ -257,6 +260,10 @@ public:
 	// Visualizer._label_at: LabelMenuItem::Draw's batch ("begin", "font") and glyph quads; the new batch number
 	int64_t label_at(godot::Array ops, int64_t batch, godot::Array view2, const godot::String &font, const godot::String &text,
 			const godot::Rect2 &box, int64_t align, const godot::Color &color, int64_t count, double s);
+	// Visualizer._sprite + _quads with ctl {"@depth": true}: SpriteDraw.flatten of a definition at a frame, its unlabelled
+	// many-frame children at age % their frames, drawn as quads (no keys)
+	void sprite_age(godot::Array ops, int64_t batch, godot::Array view2, const godot::String &def, int64_t frame,
+			const godot::Transform2D &xf, int64_t age);
 	// a GameMenu of the scene file in C++ (DrawMenu)
 	godot::Ref<DrawMenu> make_menu(const godot::String &def, const godot::String &format);
 
@@ -297,7 +304,20 @@ public:
 private:
 	std::vector<draw::Quad> qbuf;
 	godot::Variant s_quad, s_prect;
+public:
+	godot::PackedFloat64Array m16buf;
+	// a part's op template from its tex, rect, origin and flags
+	godot::Variant op_template(const draw::Part &p);
+	// the op of a part (made when its batch, view or parts changed) appended to ops; its key when keys are on
+private:
 	godot::HashMap<godot::String, std::vector<draw::LabelEntry>> label_cache;
+	struct AgeCache {
+		std::vector<draw::Quad> quads;
+		std::vector<draw::Part> parts;
+	};
+	godot::HashMap<godot::String, AgeCache> age_cache;
+	void flatten_age(int di, int frame, const godot::Transform2D &xf, const godot::Color &color, int64_t age,
+			std::vector<draw::Quad> &out);
 	godot::Variant identity, s_begin, s_label_who, font_op;
 	int blobshadow = -1;
 
@@ -311,6 +331,9 @@ private:
 			const godot::Color &col, double h, double zdef);
 	void make_part(draw::Part &p, const draw::Quad &q, double z);
 	godot::Variant prect(double x, double y, double w, int64_t col);
+
+public:
+	// the op of a part (made when its batch, view or parts changed) appended to ops; its key when keys are on
 	void emit(godot::Array &ops, godot::Dictionary &okeys, int64_t &n, draw::Part &p, int64_t batch, const godot::Array &view,
 			uintptr_t vid, bool keys_on, int64_t key);
 };

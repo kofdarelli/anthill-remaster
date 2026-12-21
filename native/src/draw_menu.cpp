@@ -357,24 +357,9 @@ void DrawMenu::flatten_live(Clock &node, const Transform2D &xf, const Color &col
 }
 
 void DrawMenu::emit(Array &ops, Part &p, int64_t batch, const Array &view, uintptr_t vid) {
-	if (p.op_batch != batch || p.op_view != vid || p.op.get_type() == Variant::NIL) {
-		Array op;
-		op.resize(9);
-		op[0] = s_quad;
-		op[1] = batch;
-		op[2] = p.tex;
-		op[3] = p.c32;
-		op[4] = p.rect;
-		op[5] = p.origin;
-		op[6] = p.flags;
-		op[7] = p.m16;
-		op[8] = view;
-		p.op = op;
-		p.op_batch = batch;
-		p.op_view = vid;
-		p.view_ref = view;
-	}
-	ops.push_back(p.op);
+	Dictionary none;
+	int64_t n = 0;
+	core->emit(ops, none, n, p, batch, view, vid, false, 0);
 }
 
 static bool same_xf(const Transform2D &a, const Transform2D &b) { return std::memcmp(&a, &b, sizeof(Transform2D)) == 0; }
@@ -428,7 +413,7 @@ void DrawMenu::draw_ops(Array ops, int64_t batch, Array view2, bool items_flag, 
 			p.origin = d.origin;
 			p.c32 = c32(q.c);
 			p.flags = q.flags;
-			p.m16 = m16(q.xf, q.has_z ? q.z : 0.0);
+			p.m16 = m16(q.xf, q.has_z ? q.z : 0.0, core->m16buf);
 		}
 		dc_valid = true;
 		dc_items = items_flag;
@@ -444,6 +429,7 @@ void DrawMenu::draw_ops(Array ops, int64_t batch, Array view2, bool items_flag, 
 			Vector2 sz(bar_rect.size.x * share, bar_rect.size.y);
 			p.rect = rect_array(bar_rect.position.x, bar_rect.position.y, sz.x, sz.y);
 			p.c32 = c32(q.c * bar_col);
+			p.tmpl = Variant();
 			p.op = Variant();
 			emit(ops, p, batch, view2, vid);
 			continue;
