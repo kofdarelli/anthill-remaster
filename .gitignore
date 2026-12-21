@@ -25,4 +25,5 @@ __pycache__/
 /native/.sconsign*.dblite
 /native/src/*.obj
 /native/src/*.o
+/native/src/*.os
 /game/bin/

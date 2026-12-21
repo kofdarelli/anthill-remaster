@@ -1,15 +1,15 @@
 #!/bin/bash
 # The cost of an update of a BUSY level: the bot (tools/pc/perf_bot.gd) plays the level by the rules, headless, and
 # prints the simulation's (Simulator.update) and the draw list's (Visualizer.build) mean cost per 10 s of game time.
-# The worst 10 s of each must stay under its limit: SIM_MS (default 3) and BUILD_MS (default 12; the Visualizer was
-# 8-9 ms on level1's busiest part when this check moved to the bot: lower it once the draw list is faster). The idle
-# start of a level says nothing (the simulation took 0.35 ms there and 7.6 ms at level1's busiest point).
+# The worst 10 s of each must stay under its limit: SIM_MS (default 0.5: the native simulation, SimCore, takes 0.1-0.15 ms
+# there, the GDScript one took 2.3 ms) and BUILD_MS (default 12; the Visualizer was 8-9 ms on level1's busiest part when
+# this check moved to the bot: lower it once the draw list is faster). The idle start of a level says nothing.
 #   tools/perf_check.sh [level1] [seconds=180]
 # Takes build/.check.lock while it runs (other checks running in parallel would make the timing meaningless).
 cd "$(dirname "$0")/.."
 GD=${GODOT:-/c/Users/PC/Downloads/9heroes/project/build/tools/godot/Godot_v4.7.2-stable_win64_console.exe}
 LEVEL=${1:-level1}; N=${2:-180}
-SIM=${SIM_MS:-3}; BUILD=${BUILD_MS:-12}
+SIM=${SIM_MS:-0.5}; BUILD=${BUILD_MS:-12}
 mkdir -p build/logs
 if [ -z "$CHECK_LOCK_HELD" ]; then
   until mkdir build/.check.lock 2>/dev/null; do sleep 5; done
