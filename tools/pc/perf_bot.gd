@@ -62,6 +62,10 @@ func _go(level_name: String, secs: int) -> void:
 	var s := 0
 	var b := 0
 	var chunk := 600
+	# a fingerprint of the simulation's state after every update (creeps, resources, projectiles, randomizer, food,
+	# score; bit for bit), printed with each chunk: two builds that print the same fingerprints played the same game
+	var fp := HashingContext.new()
+	fp.start(HashingContext.HASH_MD5)
 	for i in secs * 60:
 		sim.events.clear()
 		_tutorial()
@@ -75,14 +79,33 @@ func _go(level_name: String, secs: int) -> void:
 		var t2 := Time.get_ticks_usec()
 		s += t1 - t0
 		b += t2 - t1
+		fp.update(var_to_bytes(_state()))
 		if (i + 1) % chunk == 0:
-			print("t %4d s  sim %.2f ms  build %.2f ms  creeps %d  resources %d  trails %d" % [(i + 1) / 60, s / 1000.0 / chunk, b / 1000.0 / chunk, sim.creeps.size(), sim.resources.size(), built])
+			var digest := fp.finish().hex_encode().substr(0, 12)
+			fp = HashingContext.new()
+			fp.start(HashingContext.HASH_MD5)
+			fp.update(digest.to_utf8_buffer())  # each fingerprint covers the whole game so far
+			print("t %4d s  sim %.2f ms  build %.2f ms  creeps %d  resources %d  trails %d  state %s" % [(i + 1) / 60, s / 1000.0 / chunk, b / 1000.0 / chunk, sim.creeps.size(), sim.resources.size(), built, digest])
 			s = 0
 			b = 0
 		if sim.won or sim.hive_destroyed_update >= 0:
 			print("ended: won %s" % sim.won)
 			break
 	quit()
+
+
+## What the fingerprint covers.
+func _state() -> Array:
+	var st: Array = [sim.rng.z, sim.rng.w, sim.food, sim.score, sim.update_count, sim.tutorial.step]
+	for c in sim.creeps:
+		st.append([c.id, c.pos, c.rot, c.hp, c.state, c.target, c.heading, c.anim, c.speedmul, c.get("zombie", false)])
+	for r in sim.resources:
+		st.append([r.id, r.pos, r.rot, r.hp])
+	for p in sim.projectiles:
+		st.append([p.id, p.pos, p.rot])
+	if not sim.hive.is_empty():
+		st.append([sim.hive.id, sim.hive.hp])
+	return st
 
 
 func _tutorial() -> void:
