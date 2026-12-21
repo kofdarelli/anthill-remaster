@@ -325,17 +325,22 @@ func _run(c: Dictionary, dt: float) -> void:
 		if sim.rng.trace != null:
 			sim.rng.trace.append([c.id, "fn", s])
 		var r := 0
+		# (the most frequent first: a match tries its patterns in turn; the names are all different)
 		match s:
-			"FindClosestHive": r = _find_closest_hive(c)
-			"FindClosestResource": r = _find_closest_resource(c)
-			"FindResource": r = _find_resource(c, c.home != 0 if c.has("home") else false)
-			"WobblyDirector": r = _wobbly_director(c, dt)
+			"FollowPath": r = _follow_path(c, dt)
 			"MoveTarget": r = _move_target(c, dt)
 			"TurnLeft": r = _turn(c, dt, -1.0)
 			"TurnRight": r = _turn(c, dt, 1.0)
-			"RandomDirector": r = _random_director(c)
 			"Attack": r = _attack(c, dt)
-			"FollowPath": r = _follow_path(c, dt)
+			"SubGatherResource": r = _sub_gather_resource(c)
+			"WobblyDirector": r = _wobbly_director(c, dt)
+			"FlyHome": r = _fly_home(c, dt)
+			"FlyBomb": r = _fly_bomb(c, dt)
+			"GatherResource": r = _gather_resource(c, dt)
+			"FindResource": r = _find_resource(c, c.home != 0 if c.has("home") else false)
+			"FindClosestHive": r = _find_closest_hive(c)
+			"FindClosestResource": r = _find_closest_resource(c)
+			"RandomDirector": r = _random_director(c)
 			"FindAttacker": r = _find_attacker(c)
 			"FindEnemyToFleeFrom": r = _find_enemy_to_flee_from(c)
 			"Flee": r = _flee(c)
@@ -346,8 +351,6 @@ func _run(c: Dictionary, dt: float) -> void:
 			"RandomTerritoryDirector": r = _random_territory_director(c, dt)
 			"HoldTerritory": r = _hold_territory(c, dt)
 			"Idle": r = _idle(c)
-			"GatherResource": r = _gather_resource(c, dt)
-			"SubGatherResource": r = _sub_gather_resource(c)
 			"SpawnCreeps": r = _spawn_creeps(c, dt)
 			"StraightenDirector": r = _straighten_director(c, dt)
 			"MoveForwardTarget": r = _move_forward_target(c, dt)
@@ -357,8 +360,6 @@ func _run(c: Dictionary, dt: float) -> void:
 			"Suicide": r = _suicide(c)
 			"FaceTarget": r = _face_target(c, dt)
 			"AttackSimultaneous": r = _attack_simultaneous(c, dt)
-			"FlyBomb": r = _fly_bomb(c, dt)
-			"FlyHome": r = _fly_home(c, dt)
 			"FlyWobblyDirector": r = _fly_wobbly_director(c)
 			"FlyLeft": r = _fly_turn(c, dt, -1.0)
 			"FlyRight": r = _fly_turn(c, dt, 1.0)
@@ -1433,7 +1434,12 @@ func _update_position_and_rotation(c: Dictionary, dt: float, tx: float, ty: floa
 		var n := _safe_normalized(F32.sub(t.pos.x, x), F32.sub(t.pos.y, y))
 		c.heading = F32.get_angle(n.x, n.y)
 	else:
-		c.heading = F32.get_angle(dx, dy)
+		_f[0] = atan2(dy, dx)  # F32.get_angle(dx, dy)
+		var a := _f[0]
+		if a < 0.0:
+			_f[0] = a + TWO_PI
+			a = _f[0]
+		c.heading = a
 	var turning := _update_target_rotation(c, dt)
 	for a in subs:
 		var sc := _entity(a)

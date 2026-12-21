@@ -9,6 +9,15 @@ extends RefCounted
 
 var nodes: Array = []  # [{c: [x, y], blocked, kids?: [4 indices], dirs?: {goal: [dx, dy]}}]
 var goals: Dictionary = {}  # goal index -> [x, y]
+## The tree's descent in packed arrays (each node's centre and its four kids, -1 for a leaf), and the last point looked
+## up with its leaf (creeps ask for the same point several times in an update). The tree never changes.
+var _cx := PackedFloat64Array()
+var _cy := PackedFloat64Array()
+var _kids := PackedInt32Array()  # 4 per node
+var _last_x := NAN
+var _last_y := NAN
+var _last_node: Dictionary = {}
+var _f := PackedFloat32Array([0.0])
 
 
 func _init(tree: Dictionary) -> void:
@@ -21,18 +30,30 @@ func _init(tree: Dictionary) -> void:
 			for k in n.dirs:
 				d[int(k)] = n.dirs[k]
 			n.dirs = d
+	for n in nodes:
+		_cx.append(float(n.c[0]) if n.has("kids") else 0.0)
+		_cy.append(float(n.c[1]) if n.has("kids") else 0.0)
+		if n.has("kids"):
+			for k in 4:
+				_kids.append(int(n.kids[k]))
+		else:
+			_kids.append_array([-1, -1, -1, -1])
 
 
 ## QuadNode::Lookup: descend by the node centres (x < cx, then y < cy; strict comparisons).
 func lookup(x: float, y: float) -> Dictionary:
-	var n: Dictionary = nodes[0]
-	while n.has("kids"):
-		var k: Array = n.kids
-		if x < n.c[0]:
-			n = nodes[k[0]] if y < n.c[1] else nodes[k[2]]
+	if x == _last_x and y == _last_y:
+		return _last_node
+	var i := 0
+	while _kids[i * 4] >= 0:
+		if x < _cx[i]:
+			i = _kids[i * 4] if y < _cy[i] else _kids[i * 4 + 2]
 		else:
-			n = nodes[k[1]] if y < n.c[1] else nodes[k[3]]
-	return n
+			i = _kids[i * 4 + 1] if y < _cy[i] else _kids[i * 4 + 3]
+	_last_x = x
+	_last_y = y
+	_last_node = nodes[i]
+	return _last_node
 
 
 func is_overlapped(x: float, y: float) -> bool:
@@ -51,13 +72,22 @@ func direction_internal(x: float, y: float, node: Dictionary, goal: int) -> Vect
 		have = dx != 0.0 or dy != 0.0
 	if not have:
 		var g: Array = goals.get(goal, [x, y])
-		dx = F32.sub(g[0], x)
-		dy = F32.sub(g[1], y)
-	var l := F32.sqrt32(F32.mla(F32.mul(dx, dx), dy, dy))
+		_f[0] = g[0] - x
+		dx = _f[0]
+		_f[0] = g[1] - y
+		dy = _f[0]
+	_f[0] = dx * dx
+	var dxx := _f[0]
+	_f[0] = dy * dy
+	_f[0] = dxx + _f[0]
+	_f[0] = sqrt(_f[0])
+	var l := _f[0]
 	if l <= 0.0:
 		return Vector2(1.0, 0.0)
-	var nx := F32.div(dx, l)
-	var ny := F32.div(dy, l)
+	_f[0] = dx / l
+	var nx := _f[0]
+	_f[0] = dy / l
+	var ny := _f[0]
 	if nx == 0.0 and ny == 0.0:
 		return Vector2(1.0, 0.0)
 	return Vector2(nx, ny)
