@@ -1,5 +1,6 @@
 #include "draw_core.h"
 #include "draw_math.h"
+#include "draw_menu.h"
 
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/variant/packed_int64_array.hpp>
@@ -90,6 +91,26 @@ DrawCore::DrawCore() {
 	keys.init();
 	s_quad = String("quad");
 	s_prect = String("prect");
+	lit.anthill = "anthill";
+	lit.s_true = "true";
+	lit.bunker = "bunker";
+	lit.shieldbug = "shieldbug";
+	lit.shieldbug_attack = "shieldbug_attack";
+	lit.dirt = "dirt";
+	lit.ground = "ground";
+	lit.air = "air";
+	lit.idle = "idle";
+	lit.walk = "walk";
+	lit.attack_once = "attack_once";
+	lit.ants = "ants";
+	lit.button_ = "button_";
+	lit.progress_ = "progress_";
+	lit.animation = "animation";
+	PackedFloat64Array z;
+	z.resize(2);
+	z.ptrw()[0] = 0.0;
+	z.ptrw()[1] = 0.0;
+	lit.zero2 = Array(z);
 }
 
 DrawCore::~DrawCore() {}
@@ -103,6 +124,7 @@ void DrawCore::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("draw_bars", "ops", "okeys", "keys_on"), &DrawCore::draw_bars);
 	ClassDB::bind_method(D_METHOD("object_count"), &DrawCore::object_count);
 	ClassDB::bind_method(D_METHOD("clear"), &DrawCore::clear);
+	ClassDB::bind_method(D_METHOD("make_menu", "def", "format"), &DrawCore::make_menu);
 }
 
 void DrawCore::setup(Object *p_vis, int64_t fps) {
@@ -118,6 +140,13 @@ void DrawCore::clear() {
 	pj_order.clear();
 	groups.clear();
 	trails.clear();
+}
+
+Ref<DrawMenu> DrawCore::make_menu(const String &def, const String &format) {
+	Ref<DrawMenu> m;
+	m.instantiate();
+	m->init(this, def, format);
+	return m;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -138,6 +167,7 @@ int DrawCore::def_index(const String &name) {
 	if (d.has_fr) {
 		d.tex = a[3];
 		Rect2 r = a[4];
+		d.rect_r = r;
 		PackedFloat64Array pr;
 		pr.resize(4);
 		double *w = pr.ptrw();
@@ -153,6 +183,8 @@ int DrawCore::def_index(const String &name) {
 		po.ptrw()[1] = o.y;
 		d.origin = Array(po);
 	}
+	d.frames = (int)vint(a[7]);
+	d.no_labels = vbool(a[8]);
 	Array insts = a[6];
 	std::vector<Inst> v;
 	v.reserve(insts.size());
@@ -197,6 +229,62 @@ const std::vector<Act> &DrawCore::active(Def &d, int frame) {
 	return *d.act[frame];
 }
 
+const std::vector<Act> &DrawCore::active_all(Def &d, int frame) {
+	static std::vector<Act> tmp;
+	bool keep = frame >= 0 && frame < 100000;
+	if (keep && frame < (int)d.act_all.size() && d.act_all[frame]) return *d.act_all[frame];
+	Array a = vis->call("_nat_active_all", d.name, frame);
+	auto v = std::make_unique<std::vector<Act>>();
+	v->reserve(a.size());
+	for (int64_t k = 0; k < a.size(); k++) {
+		Array e = a[k];
+		v->push_back(Act{ (int)vint(e[0]), (Transform2D)e[1], (Color)e[2], vbool(e[3]) });
+	}
+	if (!keep) {
+		tmp = std::move(*v);
+		return tmp;
+	}
+	if (frame >= (int)d.act_all.size()) d.act_all.resize(frame + 1);
+	d.act_all[frame] = std::move(v);
+	return *d.act_all[frame];
+}
+
+const InstState &DrawCore::inst_state(Def &d, int frame, int idx) {
+	static std::vector<InstState> tmp;
+	bool keep = frame >= 0 && frame < 100000;
+	if (!(keep && frame < (int)d.states.size() && d.states[frame])) {
+		Array a = vis->call("_nat_inst_states", d.name, frame);
+		auto v = std::make_unique<std::vector<InstState>>();
+		v->resize(a.size());
+		for (int64_t k = 0; k < a.size(); k++) {
+			Array e = a[k];
+			InstState &st = (*v)[k];
+			st.visible = vbool(e[0]);
+			st.l = e[1];
+			st.c = e[2];
+			PackedFloat64Array raw = e[3];
+			for (int j = 0; j < 18; j++) st.raw[j] = raw[j];
+		}
+		if (!keep) {
+			tmp = std::move(*v);
+			return tmp[idx];
+		}
+		if (frame >= (int)d.states.size()) d.states.resize(frame + 1);
+		d.states[frame] = std::move(v);
+	}
+	return (*d.states[frame])[idx];
+}
+
+const std::vector<Vector2> &DrawCore::bounds_points(Def &d) {
+	if (!d.has_bounds) {
+		Array a = vis->call("_nat_bounds", d.name);
+		d.bounds.clear();
+		for (int64_t k = 0; k < a.size(); k++) d.bounds.push_back(a[k]);
+		d.has_bounds = true;
+	}
+	return d.bounds;
+}
+
 int DrawCore::label_frame(int di, const String &label) {
 	Def &d = *defs[di];
 	const int *f = d.labels.getptr(label);
@@ -230,6 +318,7 @@ int DrawCore::first_child(Def &d, int frame) {
 void DrawCore::make_clock(Clock &n, int di, const Inst *inst) {
 	n.def = di;
 	n.dur = dur;
+	n.inst = inst;
 	if (inst) {
 		n.start = inst->start;
 		n.end = inst->end;
@@ -241,29 +330,6 @@ void DrawCore::make_clock(Clock &n, int di, const Inst *inst) {
 		make_clock(n.kids[i], insts[i].def, &defs[di]->insts[i]);
 		n.last = std::max(n.last, n.kids[i].end);
 	}
-}
-
-static void play_all(Clock &n) {
-	n.playing = true;
-	n.once = false;
-	n.frame = 0;
-	n.time = 0.0;
-	for (Clock &k : n.kids) play_all(k);
-}
-
-static void restart_if_done(Clock &n) {
-	if (n.done) {
-		n.done = false;
-		n.frame = 0;
-		n.time = 0.0;
-	}
-}
-
-static void hold(Clock &n, int f) {
-	n.frame = std::min(f, n.last);
-	n.once = false;
-	n.playing = false;
-	n.time = f32_mul((double)n.frame, n.dur);
 }
 
 void DrawCore::update_clock(Clock &n, double dt) {
@@ -297,7 +363,7 @@ void DrawCore::update_clock(Clock &n, double dt) {
 	}
 	for (int i = (int)n.kids.size() - 1; i >= 0; i--) {
 		Clock &k = n.kids[i];
-		if (k.visible && k.start <= n.frame && n.frame <= k.end && (k.playing || !k.kids.empty())) update_clock(k, dt);
+		if (k.visible && (n.all_kids || (k.start <= n.frame && n.frame <= k.end)) && (k.playing || !k.kids.empty())) update_clock(k, dt);
 	}
 }
 
@@ -323,7 +389,7 @@ void DrawCore::flatten(const Clock &node, const Transform2D &xf, const Color &co
 		if (e.label) continue;
 		size_t n0 = out.size();
 		flatten(node.kids[e.idx], xf * e.l, color * e.c, marks, out, visited);
-		if (marks && out.size() > n0 && info.insts[e.idx].bitmap_def) {
+		if (marks && out.size() > n0 && info.insts[e.idx].bitmap_def) {  // (SpriteDraw._mark)
 			out[n0].has_z = true;
 			out[n0].z = info.insts[e.idx].depth;
 		}
@@ -369,8 +435,8 @@ void DrawCore::creep_animation(Obj &o) {
 	if (f < 0) return;
 	hold(root, f);
 	bool once = false, speed = false;
-	if (lab == "walk") speed = true;
-	else if (lab == "attack_once") once = true;
+	if (lab == lit.walk) speed = true;
+	else if (lab == lit.attack_once) once = true;
 	fc = first_child(d, root.frame);
 	if (!first_child_ptr_ok(root, fc)) return;
 	Clock &ch = root.kids[fc];
@@ -382,8 +448,7 @@ void DrawCore::creep_animation(Obj &o) {
 }
 
 void DrawCore::projectile_animation(Clock &root) {
-	static const String idle = "idle";
-	int f = label_frame(root.def, idle);
+	int f = label_frame(root.def, lit.idle);
 	if (f < 0) return;
 	hold(root, f);
 	int fc = first_child(*defs[root.def], root.frame);
@@ -426,11 +491,10 @@ void DrawCore::update_objects(Object *sim, double dt, double p_cur_dt) {
 	SimLists L;
 	sim_lists(sim, L);
 	for (auto &u : objs) u->alive_mark = false;
-	static const String anthill = "anthill";
 	if (sim_hive_drawn(L, keys)) {
 		EntityView e;
 		sim_read_common(L.hive, keys, e);
-		obj_for(e, anthill, K_HIVE, 0, 0.0);
+		obj_for(e, lit.anthill, K_HIVE, 0, 0.0);
 	}
 	// a carried resource is drawn just above its carrier
 	HashMap<int64_t, Dictionary> carrier;
@@ -441,7 +505,6 @@ void DrawCore::update_objects(Object *sim, double dt, double p_cur_dt) {
 			if (r != 0) carrier[r] = c;
 		}
 	}
-	static const String s_true = "true";
 	for (int64_t i = 0, n = L.resources.size(); i < n; i++) {
 		Dictionary r = L.resources[i];
 		if (!sim_alive(r, keys)) continue;
@@ -454,13 +517,11 @@ void DrawCore::update_objects(Object *sim, double dt, double p_cur_dt) {
 			if (cd) o->prio = f32_add(sim_num(Dictionary((*cd).get(keys.def, Dictionary())), keys.HeightPriority, 0.0), 0.10000000149011612);
 			if (o->fresh) {
 				play_all(o->clock);
-				o->clock.once = vstr(rd.get(keys.SpritePlayOnce, "false")) == s_true;
-				o->fixed = vstr(rd.get(keys.SpriteFixedRotation, "false")) == s_true;
+				o->clock.once = vstr(rd.get(keys.SpritePlayOnce, "false")) == lit.s_true;
+				o->fixed = vstr(rd.get(keys.SpriteFixedRotation, "false")) == lit.s_true;
 			}
 		}
 	}
-	static const String s_bunker = "bunker", s_shieldbug = "shieldbug", s_shieldbug_attack = "shieldbug_attack";
-	static const String s_dirt = "dirt", s_ground = "ground", s_air = "air";
 	for (int64_t i = 0, n = L.creeps.size(); i < n; i++) {
 		Dictionary c = L.creeps[i];
 		if (!sim_creep_live(c, keys)) continue;
@@ -488,7 +549,7 @@ void DrawCore::update_objects(Object *sim, double dt, double p_cur_dt) {
 			}
 		}
 		String dg = vstr(d.get(keys.DrawGroup, "ground"));
-		int group = dg == s_dirt ? 0 : dg == s_ground ? 1 : dg == s_air ? 2 : 1;
+		int group = dg == lit.dirt ? 0 : dg == lit.ground ? 1 : dg == lit.air ? 2 : 1;
 		double prio = sim_num(d, keys.HeightPriority, 0.0);
 		Obj *co = obj_for(e, spr, K_CREEP, group, prio);
 		if (co) {
@@ -498,7 +559,7 @@ void DrawCore::update_objects(Object *sim, double dt, double p_cur_dt) {
 			co->cspr = e.sprite;
 			if (co->fresh) {
 				String ty = sim_creep_type(c, keys);
-				if (ty == s_bunker || ty == s_shieldbug || ty == s_shieldbug_attack) {
+				if (ty == lit.bunker || ty == lit.shieldbug || ty == lit.shieldbug_attack) {
 					Clock &root = co->clock;
 					root.once = false;
 					restart_if_done(root);
@@ -864,7 +925,6 @@ void DrawCore::draw_shadows(Array ops, Dictionary okeys, int64_t batch, Array vi
 }
 
 void DrawCore::draw_bars(Array ops, Dictionary okeys, bool keys_on) {
-	static const String ants = "ants";
 	int64_t n = ops.size();
 	for (int64_t id : obj_order.keys()) {
 		Obj **f = by_id.getptr(id);
@@ -872,7 +932,7 @@ void DrawCore::draw_bars(Array ops, Dictionary okeys, bool keys_on) {
 		Obj &o = **f;
 		double mx = o.e.maxhp;
 		if (!(0.0 < mx)) continue;
-		if (o.kind == K_CREEP && vstr(o.e.def.get(keys.Owner, "")) == ants) continue;
+		if (o.kind == K_CREEP && vstr(o.e.def.get(keys.Owner, "")) == lit.ants) continue;
 		int kind = o.kind == K_RES ? 2 : 1;
 		double fr = f32_div(o.e.hp, mx);
 		if (!(fr < 1.0)) continue;

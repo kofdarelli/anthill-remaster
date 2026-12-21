@@ -49,19 +49,19 @@ var _floaters := {}  # floater id -> {layout entries, bounds}
 var _banner_text := ""  # ToolbarBanner's text (Toolbar::Show*Banner)
 var _simple_text := ""  # ToolbarSimpleBanner's text (the countdown)
 var _world: GameWorld = null
-var _ui: GameMenu = null  # Toolbar (ui)
-var _banner: GameMenu = null  # ToolbarBanner (ui_banner)
+var _ui: DrawMenu = null  # Toolbar (ui; GameMenu in C++: DrawCore.make_menu)
+var _banner: DrawMenu = null  # ToolbarBanner (ui_banner)
 var _larvae: Array = []  # Toolbar+0xd8: an "icon_foodlarva" sprite per milk larva brought home
 var _generator_ticks := 0
 var _food_seen := -1  # Toolbar+0xe8, the food last shown
 var _food_pulse := 0.0  # Toolbar+0xf8
 var _food_scale := 1.0  # the food label's text scale (LabelMenuItem+0x48)
-var _simple: GameMenu = null  # ToolbarSimpleBanner (ui_banner2)
+var _simple: DrawMenu = null  # ToolbarSimpleBanner (ui_banner2)
 var _simple_hold := 0.0  # ToolbarSimpleBanner+0x7c
 var _time_left := 0  # Toolbar+0xf0: the last whole second SetTimeLeft showed
 var _last_wave := -1
 var _itf_clocks := {}  # trail menu id -> SpriteClock
-var _tut_menu: GameMenu = null  # TutorialMenu (menu_popup)
+var _tut_menu: DrawMenu = null  # TutorialMenu (menu_popup)
 var _tut_last := {}  # the tutorial menu's text (TutorialMenu::SetText)
 var _tut_prev := {}  # the tutorial's state the menu's next Update sees
 var _tut_count := 0  # the message's characters typed so far, as the menu's last Update set them
@@ -572,26 +572,6 @@ func _nat_trail_parts(sp: Spline2D, shown: float, kind: String) -> Array:
 	return parts
 
 
-## _quads of a menu's kept quads (GameMenu.draw_cached; null: nothing), with their ops' parts kept beside them;
-## `swap`: per quad index a quad drawn in its place (the toolbar's wave bar), or null.
-func _menu_ops(drawn: Variant, view2: Array, swap: Array = []) -> void:
-	_ks = []
-	if drawn == null:
-		return
-	var src: Array = drawn.quads
-	var parts: Array = drawn.parts
-	if parts.size() != src.size():
-		parts.clear()
-		for q: Array in src:
-			parts.append(_op_parts(q, 0))
-	var b := _batch
-	for i in src.size():
-		var p: Array = parts[i]
-		if not swap.is_empty() and swap[i] != null:
-			p = _op_parts(swap[i], 0)
-		ops.append(["quad", b, p[0], p[1], p[2], p[3], p[4], p[5], view2])
-
-
 ## A quad's op without its batch and view: [texture, c32, rect, origin, flags, m16], as _quads makes them.
 static func _op_parts(q: Array, flags: int) -> Array:
 	var r: Rect2 = q[1]
@@ -752,16 +732,15 @@ func build(world: GameWorld, level: LevelData, at_frame: int) -> Dictionary:
 	_tutorial_update(tut)
 	var tmenu := _tut_menu
 	# a hidden TutorialMenu (no tutorial, or between its steps) still begins its batch (oracle, level 11 frame 299)
-	if tmenu.switch.visible:
+	if tmenu.switch_visible():
 		var bg := tmenu.item_box("label_popup_bg")
 		ops.append(["pbegin", 1, [2.000000238418579, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]])
 		ops.append(["pview", IDENTITY])
 		ops.append(["prect", [bg.position.x, bg.position.y, bg.size.x, bg.size.y], 0xff000000])
 	_begin(IDENTITY, "AbstractMenu::Draw (TutorialMenu)")
-	if tmenu.switch.visible:
-		_menu_ops(tmenu.draw_cached({"label_popup_bg": false}), screen2)
-		_label_at(tmenu.item_box("label_popup_text"), BmFont.get_font("white_small"), String(_tut_last.get("text", "")), 7,
-			tmenu.item_color("label_popup_text"), screen2, _typed_count())
+	if tmenu.switch_visible():
+		tmenu.draw_ops(ops, _batch, screen2, false, "label_popup_bg", false, Rect2(), 0.0, Color())
+		_menu_label(tmenu, "label_popup_text", "white_small", String(_tut_last.get("text", "")), 7, screen2, _typed_count())
 	# UserInterface::Draw -> Toolbar::Draw: the toolbar menu and its text fields, the top-right menu (ui_top), the
 	# banner (ToolbarBanner: its black band and text) and the simple banner (the last ten seconds' countdown)
 	_begin(view, "UserInterface::Draw")
@@ -822,10 +801,9 @@ func build(world: GameWorld, level: LevelData, at_frame: int) -> Dictionary:
 ## Disable start its intro / outro after that update (oracle: intro at level frame 115, idle at 135).
 func _tutorial_update(tut: Tutorial) -> void:
 	if _tut_menu == null:
-		_tut_menu = GameMenu.make(ingame, "menu_popup")
+		_tut_menu = _core.make_menu("menu_popup", "iphone")
 		_tut_menu.origin = Vector2(240.0 + 3.0517578125e-05, 160.0)
-		for n in _tut_menu.items("popup_continue"):
-			n.do_play()
+		_tut_menu.items_do_play("popup_continue")
 		_tut_menu.set_pos("button_close", Vector2(481 - 32, 43.0))
 		for n in ["button_yes", "button_no"]:
 			_tut_menu.set_visible(n, false)
@@ -905,7 +883,7 @@ func _flag_targets(tut: Tutorial, name: String) -> Array:
 ## SetText alignments (oracle log, tools/oracle/draw_frames.py): counts 0, titles 3, values 7, prices 6.
 func _toolbar(sim: Simulator, view2: Array, hidden := false) -> void:
 	if _ui == null:
-		_ui = GameMenu.make(ingame, "ui")
+		_ui = _core.make_menu("ui", "iphone")
 	# Toolbar::Update: each button on its state's label, a locked kind's text fields hidden, the arrow a BlinkToolbar
 	# flag names shown (its clip from frame 0 when it turns visible: DoGotoAndPlay(0), oracle frame 887); then the
 	# menu's clocks. The intro starts when HideToolbar goes (oracle: level frame 827, idle at 857).
@@ -920,12 +898,7 @@ func _toolbar(sim: Simulator, view2: Array, hidden := false) -> void:
 		_ui.set_visible("label_%s_unitcount" % k, on)
 		_ui.set_visible("label_%s_cost" % k, on)
 		var show: bool = ("label_arrow_" + k) in targets
-		for n in _ui.items("label_arrow_" + k):
-			if show and not n.visible:
-				n.set_visible_tree(true)
-				n.goto_and_play(0)
-			elif not show:
-				n.set_visible_tree(false)
+		_ui.arrow_show("label_arrow_" + k, show)
 	_ui.update(_ui_dt)
 	_update_larvae(sim)
 	# Toolbar::Update scales the food's label by GetTextScale(+0xf8) (1 + 0.35 x (5 t)^2 while t > 0, else 1) and
@@ -955,7 +928,6 @@ func _toolbar(sim: Simulator, view2: Array, hidden := false) -> void:
 	if not hidden and _ui.anim == GameMenu.NONE:
 		_ui.start_animation(GameMenu.INTRO)
 	_begin(IDENTITY, "AbstractMenu::Draw (Toolbar)")
-	var drawn: Variant = _ui.draw_cached({"@items": true})
 	# the wave bar ($sym_465, 119 wide): cut to the current wave's elapsed share (spawn clock - its start) / its
 	# length (oracle: 56.987 at frame 5000, 116.509 at 10400, 0 while the spawn system is frozen)
 	var waves: Array = sim.spawns.waves
@@ -977,30 +949,22 @@ func _toolbar(sim: Simulator, view2: Array, hidden := false) -> void:
 		# all in float32 (sinf): level 0 frame 10600 and level 11 frames 4530, 4550 need both this and the summed time
 		var v := F32.add(0.5, F32.mul(0.5, F32.r(sin(F32.mul(10.0, _game_time(frame + boot_frames))))))
 		bar_col = Color(v + (1.0 - v) * 0.63, v * 0.25, 0.0, 1.0)
+	# (the quads of the menu's tree as it stands, the bar's cut to the share and coloured: the item's colour times the
+	# bar's, the menu's intro fading it in)
 	var fr := Atlas.frame("$sym_465[4444]")
-	var bar := []
-	if drawn != null:
-		var src: Array = drawn.quads
-		bar.resize(src.size())
-		for i in src.size():
-			if src[i][1] == fr[1]:
-				var nq: Array = (src[i] as Array).duplicate()  # (the kept quads stay as drawn)
-				nq[1] = Rect2(fr[1].position, Vector2(fr[1].size.x * share, fr[1].size.y))
-				nq[4] = nq[4] * bar_col  # the item's colour times the bar's (the menu's intro fades it in)
-				bar[i] = nq
-	_menu_ops(drawn, view2, bar)
+	_ui.draw_ops(ops, _batch, view2, true, "", true, fr[1], share, bar_col)
 	# the text fields (LabelMenuItem::Draw: in the item's world colour, 0 while it or the menu is hidden; before the
 	# intro, oracle frame 300, they are all drawn in colour 0)
-	var small := BmFont.get_font("white_small")
-	var bold := BmFont.get_font("white_small_bold")
+	var small := "white_small"
+	var bold := "white_small_bold"
 	for k in ["worker", "soldier", "spitter", "bomber"]:
 		_ui_label("label_%s_unitcount" % k, small, str(sim.owned.get(k, 0)), 0, view2)
 		_ui_label("label_%s_cost" % k, bold, str(int(GameData.num(sim.game.creeps[k], "Cost", 0.0))), 6, view2)
 	var n_waves: int = waves.size()
 	if not tut_active():  # Toolbar::ShowScore(not TutorialSystem::IsActive)
-		_ui_label("label_score", BmFont.get_font("white_menu_medium"), str(sim.score), 7, view2)
+		_ui_label("label_score", "white_menu_medium", str(sim.score), 7, view2)
 		_ui_label("label_score_title", small, _text.get("game_ui_score", "Score:"), 3, view2)
-	_label_at(_ui.item_box("label_resources_text"), bold, str(sim.food), 7, _ui.item_color("label_resources_text"), view2, -1, _food_scale)
+	_menu_label(_ui, "label_resources_text", bold, str(sim.food), 7, view2, -1, _food_scale)
 	_ui_label("label_resources", small, _text.get("game_ui_resources", "Food:"), 3, view2)
 	_ui_label("label_wave", bold, "%d/%d" % [mini(sim.spawns.wave_index + 1, n_waves), n_waves], 7, view2)
 	_ui_label("label_wave_text", small, _text.get("game_ui_wave", "wave"), 3, view2)
@@ -1075,8 +1039,17 @@ func _damage_flash() -> void:
 	ops.append(["shaded", 1, [F32.add(x, sw), F32.add(y, sh), x, F32.add(y, sh), ix1, iy1, ix0, iy1], cols, IDENTITY])
 
 
-func _ui_label(item: String, font: BmFont, text: String, align: int, view2: Array) -> void:
-	_label_at(_ui.item_box(item), font, text, align, _ui.item_color(item), view2)
+func _ui_label(item: String, font: String, text: String, align: int, view2: Array) -> void:
+	_menu_label(_ui, item, font, text, align, view2)
+
+
+## _label_at for an item of a native menu (DrawMenu.label_ops: its box and colour, the glyphs' ops kept).
+func _menu_label(m: DrawMenu, item: String, font: String, text: String, align: int, view2: Array, count := -1, s := 1.0) -> void:
+	if text == "":
+		return
+	_begin(IDENTITY, "LabelMenuItem::Draw")
+	ops.append(["font", "LabelMenuItem::Draw"])
+	m.label_ops(ops, _batch, view2, item, font, text, align, count, s)
 
 
 ## LabelMenuItem: SetText lays the text out in its box (FontLayout::CreateMultiline, line alignment 0); Draw
@@ -1165,9 +1138,9 @@ static func _layout(font: BmFont, text: String, box: Rect2, align: int) -> Array
 ## alpha), then the menu (ui_banner) and its text; then the simple banner's menu and text.
 func _banners(sim: Simulator, view2: Array) -> void:
 	if _banner == null:
-		_banner = GameMenu.make(ingame, "ui_banner")
+		_banner = _core.make_menu("ui_banner", "iphone")
 		_banner.on_update = _banner_update
-		_simple = GameMenu.make(ingame, "ui_banner2")
+		_simple = _core.make_menu("ui_banner2", "iphone")
 		_simple.on_update = _simple_update
 	for e in sim.events:
 		if e[0] == "MaxCount":
@@ -1204,13 +1177,13 @@ func _banners(sim: Simulator, view2: Array) -> void:
 	ops.append(["pbegin", 1, IDENTITY])
 	ops.append(["prect", [bg.position.x, bg.position.y, bg.size.x, bg.size.y], c32(Color(0, 0, 0, _banner.item_color("label_banner_bg").a))])
 	_begin(IDENTITY, "AbstractMenu::Draw (ToolbarBanner)")
-	_menu_ops(_banner.draw_cached(), view2)
+	_banner.draw_ops(ops, _batch, view2, false, "", false, Rect2(), 0.0, Color())
 	if _banner_text != "":
-		_label_at(_banner.item_box("label_banner"), BmFont.get_font("white_menu_big"), _banner_text, 0, _banner.item_color("label_banner"), view2)
+		_menu_label(_banner, "label_banner", "white_menu_big", _banner_text, 0, view2)
 	_begin(IDENTITY, "AbstractMenu::Draw (ToolbarSimpleBanner)")
-	_menu_ops(_simple.draw_cached(), view2)
+	_simple.draw_ops(ops, _batch, view2, false, "", false, Rect2(), 0.0, Color())
 	if _simple_text != "":
-		_label_at(_simple.item_box("label_banner"), BmFont.get_font("white_menu_big"), _simple_text, 0, _simple.item_color("label_banner"), view2)
+		_menu_label(_simple, "label_banner", "white_menu_big", _simple_text, 0, view2)
 
 
 func _banner_update(dt: float) -> void:
@@ -1277,11 +1250,49 @@ func _nat_def(name: String) -> Array:
 		insts.append([String(i.def), String(i.name), int(i.start), int(i.end), bool(i.visible), float(i.depth)])
 	var fr: Array = info.fr
 	return [not info.def.is_empty(), info.bitmap, not fr.is_empty(), fr[0] if not fr.is_empty() else "",
-		fr[1] if not fr.is_empty() else Rect2(), info.origin, insts]
+		fr[1] if not fr.is_empty() else Rect2(), info.origin, insts, int(info.def.get("frames", 1)),
+		(info.def.get("labels", {}) as Dictionary).is_empty()]
 
 
 func _nat_active(name: String, frame: int) -> Array:
 	return SpriteClock.info_for(ingame, name).active(frame, true)
+
+
+func _nat_active_all(name: String, frame: int) -> Array:
+	return SpriteClock.info_for(ingame, name).active(frame, false)
+
+
+## Per instance of a definition at a frame: SceneFile.inst_state and the values an instance moved, turned, scaled or
+## tinted by code is worked out from ([inst x, y, rot, sx, sy, rgba, key x, y, rot, sx, sy, rgba]).
+func _nat_inst_states(name: String, frame: int) -> Array:
+	var out := []
+	var insts: Array = ingame.defs[name].instances
+	for idx in insts.size():
+		var inst: Dictionary = insts[idx]
+		var k := SceneFile.key_at(inst.keys, frame)
+		var kc: Array = k.get("rgba", [1.0, 1.0, 1.0, 1.0])
+		var r: Array = inst.rgba
+		var st: Array = ingame.inst_state(name, frame, idx)
+		out.append([st[0], st[1], st[2], PackedFloat64Array([inst.x, inst.y, inst.rot, inst.sx, inst.sy, r[0], r[1], r[2],
+			r[3], k.get("x", 0.0), k.get("y", 0.0), k.get("rot", 0.0), k.get("sx", 1.0), k.get("sy", 1.0), kc[0], kc[1],
+			kc[2], kc[3]])])
+	return out
+
+
+func _nat_bounds(name: String) -> Array:
+	return ingame.shape_points(name, "bounds")
+
+
+## A text's layout in its box for DrawMenu.label_ops: per glyph its sheet rect and place (x + offset x, y + offset y),
+## the layout's bounds and the font's page.
+func _nat_layout(font_name: String, text: String, box: Rect2, align: int) -> Array:
+	var font := BmFont.get_font(font_name)
+	var lay := _layout(font, text, box, align)
+	var out := PackedFloat64Array()
+	for e: Array in lay[0]:
+		var g: Array = e[0]
+		out.append_array([g[1], g[2], g[3], g[4], e[1] + e[3], e[2] + e[4]])
+	return [out, lay[1], font.page]
 
 
 func _nat_label(name: String, label: String) -> int:

@@ -5,10 +5,12 @@
 // the creep trails' dots, the shadows and the health bars. Every number as the GDScript has it: float32 where it
 // rounds (F32.*), double where it keeps a double, the same expression order; the Transform2D constructors are the
 // engine's own (its cosf / sinf), so the bits are the GDScript's.
+#include <godot_cpp/classes/ref.hpp>
 #include <godot_cpp/classes/ref_counted.hpp>
 #include <godot_cpp/templates/hash_map.hpp>
 #include <godot_cpp/variant/array.hpp>
 #include <godot_cpp/variant/color.hpp>
+#include <godot_cpp/variant/rect2.hpp>
 #include <godot_cpp/variant/dictionary.hpp>
 #include <godot_cpp/variant/string.hpp>
 #include <godot_cpp/variant/transform2d.hpp>
@@ -39,6 +41,15 @@ struct Inst {
 	String name;
 };
 
+// SceneFile.inst_state(def, frame, idx) and the raw key values flatten_live / item_state work out an overridden
+// instance's transform from: [inst x, y, rot, sx, sy, r, g, b, a, key x, y, rot, sx, sy, r, g, b, a]
+struct InstState {
+	bool visible;
+	Transform2D l;
+	Color c;
+	double raw[18];
+};
+
 // SpriteClock.DefInfo: what a definition alone decides, fetched once from the GDScript SceneFile.
 struct Def {
 	String name;
@@ -48,11 +59,18 @@ struct Def {
 	bool has_fr = false;
 	Variant tex;  // the bitmap's sheet path (String)
 	Variant rect;  // [x, y, w, h] (the op's rect array, shared)
+	Rect2 rect_r;
 	Variant origin;  // [x, y] (the op's origin array, shared)
 	std::vector<Inst> insts;
 	std::vector<std::unique_ptr<std::vector<Act>>> act;  // frame -> active_at(name, frame, true)
 	std::vector<int> first;  // frame -> first_child + 1 (0 none), -1 unknown
 	HashMap<String, int> labels;  // label -> frame (-1 none)
+	int frames = 1;
+	bool no_labels = true;
+	std::vector<std::unique_ptr<std::vector<Act>>> act_all;  // frame -> active_at(name, frame, false)
+	std::vector<std::unique_ptr<std::vector<InstState>>> states;  // frame -> per instance
+	bool has_bounds = false;
+	std::vector<Vector2> bounds;  // shape_points(name, "bounds")
 };
 
 // SpriteClock: one node of a sprite's clock tree (imf::Sprite).
@@ -67,7 +85,18 @@ struct Clock {
 	int last = 0;
 	double dur = 0.01666666753590107;
 	std::vector<Clock> kids;
+	// menus: the instance (its name), the switch sprite's "update every visible child" (+0x6c), what menu items set
+	const Inst *inst = nullptr;
+	bool all_kids = false;
+	uint8_t ov = 0;  // OV_POS | OV_ROT | OV_SCALE | OV_TINT: set by code (pos, rot, scale, tint replace the instance's)
+	Vector2 opos;
+	double orot = 0.0;
+	Vector2 oscale;
+	Color otint;
+	bool named(const String &n) const { return inst && inst->name == n; }
+	bool name_begins(const String &p) const { return inst && inst->name.begins_with(p); }
 };
+enum { OV_POS = 1, OV_ROT = 2, OV_SCALE = 4, OV_TINT = 8 };
 
 // HashOrder: a boost::unordered_map<unsigned, T>'s walk order.
 struct HashOrder {
@@ -90,7 +119,30 @@ struct Quad {
 	Color c;
 	bool has_z = false;
 	double z = 0.0;
+	int64_t flags = 0;
 };
+
+// SpriteClock's small steps
+inline void play_all(Clock &n) {
+	n.playing = true;
+	n.once = false;
+	n.frame = 0;
+	n.time = 0.0;
+	for (Clock &k : n.kids) play_all(k);
+}
+inline void restart_if_done(Clock &n) {
+	if (n.done) {
+		n.done = false;
+		n.frame = 0;
+		n.time = 0.0;
+	}
+}
+inline void hold(Clock &n, int f) {
+	n.frame = f < n.last ? f : n.last;
+	n.once = false;
+	n.playing = false;
+	n.time = (double)(float)((double)n.frame * n.dur);
+}
 
 // The parts of a quad's op ([texture, c32, rect, origin, flags, m16]) and the op made of them last.
 struct Part {
@@ -154,6 +206,8 @@ struct TrailCache {
 
 } // namespace draw
 
+class DrawMenu;
+
 class DrawCore : public godot::RefCounted {
 	GDCLASS(DrawCore, godot::RefCounted)
 
@@ -179,11 +233,17 @@ public:
 	// the objects kept (tests)
 	int64_t object_count() const { return (int64_t)objs.size(); }
 	void clear();
+	// a GameMenu of the scene file in C++ (DrawMenu)
+	godot::Ref<DrawMenu> make_menu(const godot::String &def, const godot::String &format);
 
 	// shared helpers
 	int def_index(const godot::String &name);
 	draw::Def &def_at(int i);
 	const std::vector<draw::Act> &active(draw::Def &d, int frame);
+	const std::vector<draw::Act> &active_all(draw::Def &d, int frame);
+	const draw::InstState &inst_state(draw::Def &d, int frame, int idx);
+	const std::vector<godot::Vector2> &bounds_points(draw::Def &d);
+	godot::Object *helper() const { return vis; }
 	int label_frame(int def, const godot::String &label);
 	int first_child(draw::Def &d, int frame);
 	void make_clock(draw::Clock &n, int def, const draw::Inst *inst);
@@ -203,6 +263,14 @@ private:
 	godot::HashMap<int64_t, draw::TrailCache> trails;
 	double cur_dt = 0.0;
 	draw::SimKeys keys;
+public:
+	// the strings compared with (made with the object: no static godot types, they would outlive the engine)
+	struct Lits {
+		godot::String anthill, s_true, bunker, shieldbug, shieldbug_attack, dirt, ground, air, idle, walk, attack_once, ants,
+				button_, progress_, animation;
+		godot::Variant zero2;
+	} lit;
+private:
 	std::vector<draw::Quad> qbuf;
 	godot::Variant s_quad, s_prect;
 	int blobshadow = -1;
