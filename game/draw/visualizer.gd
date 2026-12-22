@@ -240,13 +240,15 @@ func _bars() -> void:
 
 ## Visualizer::UpdateFloaters (0x2cfbb8): a floater's text laid out once (CreateSimpleLinear in the screen rect,
 ## top-left, the Visualizer's font white_small_bold), drawn scale x big, centred on the floater's position.
+## The simulation gives a text key ("game_bullseye", "game_evasion") or a number; the original looks the key up
+## (LocalizationHandler::GetLocalizationLine, before Simulator::CreateFloater).
 func _update_floaters(sim: Simulator) -> void:
 	var seen := {}
 	for f in sim.floaters:
 		seen[f.id] = true
 		if not _floaters.has(f.id):
 			var font := BmFont.get_font("white_small_bold")
-			var ents := font.create_simple_linear(String(f.text), Rect2(0, 0, 480, 320), 8)
+			var ents := font.create_simple_linear(String(_text.get(f.text, f.text)), Rect2(0, 0, 480, 320), 8)
 			_floaters[f.id] = {"ents": ents, "bounds": font.bounds(ents), "font": font}
 			_fl_order.insert(int(f.id))
 		_floaters[f.id].f = f
