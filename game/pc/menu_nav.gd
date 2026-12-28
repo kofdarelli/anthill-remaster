@@ -9,7 +9,8 @@ extends RefCounted
 ## game over menu's Exit.
 const BACK := ["button_cancel", "button_mainmenu", "button_continue", "button_close"]
 ## The button the highlight starts on, when a screen has it.
-const FIRST := ["button_play", "button_continue", "button_rate", "button_playagain", "button_level0", "button_minimap0"]
+const FIRST := ["button_play", "button_continue", "button_rate", "button_playagain", "button_level0", "button_level7",
+	"button_level14", "button_level21", "button_minimap0"]
 
 
 ## The buttons the keyboard can reach on these menus: [{menu, name, box}] (shown, enabled, on screen).

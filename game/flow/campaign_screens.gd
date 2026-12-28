@@ -5,8 +5,8 @@
 ## Order (oracle boot frame 600): the campaign menu, its submenu, the control menu, each drawn as MenuScreen draws.
 ## CampaignMenu::Update runs its own menu, the control menu and the submenu (oracle: campaign idle at 495, the control
 ## menu at 511, the map at 537).
-## Which territories and levels are open comes from the save (SaveData): a territory is open when one of its levels is;
-## Infinity (map3) is always open, as on a new install. Locked minimaps stand on their "disabled" frames (the closed
+## Which territories and levels are open comes from the save (SaveData.territory_open: UnlockedByLevel); Infinity (map3)
+## has no condition, and its minimap starts its only level at once (OnMapPressed 0x339410, Type "OneLevel"). Locked minimaps stand on their "disabled" frames (the closed
 ## map), map5 and map6 (not in this version's menus) are hidden.
 class_name CampaignScreens
 extends RefCounted
@@ -27,7 +27,6 @@ func _init(f: GameFlow) -> void:
 	var s := f.menus_scene
 	screen = MenuScreen.make(s, "menu_campaign", CAMPAIGN_LABELS)
 	screen.label("label_campaigntitle", "white_menu_big", f.t("menu_campaign_title"), 7)
-	var camp := Campaign.get_campaign()
 	for i in 7:
 		var b := "button_minimap%d" % i
 		if screen.menu.items(b).is_empty():
@@ -37,15 +36,15 @@ func _init(f: GameFlow) -> void:
 			screen.hide(b)
 			continue
 		screen.label("label_minimap%d" % i, "white_small", f.t("menu_campaign_map%d_title" % i), 1)
-		var open := i == 3 or _territory_open(camp, "map%d" % i)
+		var open := f.save.territory_open("map%d" % i)
 		screen.button(b, _open_territory.bind(i), not open)
 	# the New! badges: CampaignMenu's ctor plays each label_<map>_new from frame 0 (SpriteGotoAndPlay(0); the
 	# wobble at label_new_anim frames 35-63: oracle boot frames 523-530, the menu made at 473), then shows it or not:
 	# Infinity's (map3) on a new install; The Expanse's (map4) and map5's hidden (oracle frame 500)
 	for i in 7:
 		screen.menu.goto_and_play("label_map%d_new" % i, 0)
-	screen.hide("label_map4_new")
-	screen.hide("label_map5_new")
+		if not f.save.territory_new("map%d" % i):
+			screen.hide("label_map%d_new" % i)
 	control = MenuScreen.make(s, "menu_campaigncontroller", CONTROL_LABELS)
 	control.label("label_upgrades", "white_menu_medium", f.t("menu_campaign_button_upgrades"), 3)
 	control.label("label_mainmenu", "white_menu_medium", f.t("menu_campaign_button_back"), 7)
@@ -60,15 +59,6 @@ func _init(f: GameFlow) -> void:
 	screen.post_draw = _draw_rest
 	screen.start_intro()
 	control.start_intro()
-
-
-func _territory_open(camp: Campaign, ter: String) -> bool:
-	for t in camp.territories:
-		if t.name == ter:
-			for lv in t.levels:
-				if flow.save.is_unlocked(lv):
-					return true
-	return false
 
 
 func _update(dt: float) -> void:
@@ -90,9 +80,15 @@ func input(gi: Dictionary) -> bool:
 	return control.input(gi) or screen.own_input(gi)
 
 
-## CampaignMenu::OnMapPressed -> OpenTerritory: the territory's MapMenu as the submenu, its intro at once.
+## CampaignMenu::OnMapPressed -> OpenTerritory: the territory's MapMenu as the submenu, its intro at once; a territory
+## of one level (Infinity) has no map: its level starts (OnLevelSelected).
 func _open_territory(i: int) -> void:
 	if sub != null:
+		return
+	var ter: Dictionary = Campaign.get_campaign().territory("map%d" % i)
+	flow.save.territory_visited(ter.name)
+	if ter.one_level:
+		flow.start_game(ter.levels[0])
 		return
 	map = MapScreen.new(flow, i)
 	sub = map.screen

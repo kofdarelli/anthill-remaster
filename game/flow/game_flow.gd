@@ -490,9 +490,10 @@ func return_to_map(level: String, rng_state: Array = [], won := false) -> void:
 	transition_to(_loading_menu(true, "", start_upgrade_menu if won else _start_campaign_menu), 0)
 
 
+## The territory whose map opens after `level`; -1 for none (OnMapPressed clears CurrentTerritory for a one-level one).
 func _territory_of(level: String) -> int:
 	var camp := Campaign.get_campaign()
 	for i in camp.territories.size():
 		if level in camp.territories[i].levels:
-			return i
+			return -1 if camp.territories[i].one_level else i
 	return -1

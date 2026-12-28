@@ -223,3 +223,24 @@ Each entry names: the original behaviour, the evidence, the fix, the test that s
   goes on (evidence B: no StopCue for it in the decompile; the oracle's boot -> level 0 -> menus run starts it twice and
   stops it never). The port stops the previous World's ambience when the next World is made (`Sound.world_made`). The
   call log is the same (`tests/sounds.gd`); level balance does not change.
+
+## Maps, unlocking and the end of a level (2026-12-28, version 1.3.1)
+
+Reported by the owner on the phone: after the first map the next one could not be played. The PC build had it too.
+Evidence C (read in the original's code; the campaign menus were not run in the oracle for this) unless said otherwise.
+
+- **What opens a map.** `CampaignMenu`'s constructor opens a territory when its `UnlockedByLevel` is empty or that level's
+  score is at least 1 (map1 by level6, map2 by level13, map4 by level20). `OpenTerritory` opens its first level. The port
+  had read only the levels' `Connections`, which never cross from one map to the next. It is worked out from the saved
+  scores, so a save that already has level6 won opens map 2 without playing it again.
+- **Level buttons on maps 2 to 5** are named by the level (`button_level7`), not by the place on the map. The port looked
+  for `button_level0` on every map, so all levels outside the first map had no tap area.
+- **Infinity** (`Type="OneLevel"`) has no level map: a tap on it starts its level (`OnMapPressed`), as in the original.
+- **A win is saved when the won screen appears** (`World::Update`), not at Continue: Play Again or closing the app there
+  no longer loses it.
+- **Stars** use the level's own `StarsFromVictory`.
+- **Infinity's end, known gap (default, not asked).** The original has its own `GameWonSurvivalMenu`; it is not ported. The
+  score is saved as the best score and both are written on the normal Game Over menu.
+- **New! on Infinity** goes away at its first play: inferred from the setting's name (`NotPlayedInfinityMode`).
+
+Test: `game/tests/campaign_unlock.gd` (28 checks, real taps: every map opens after its level and its first level starts).

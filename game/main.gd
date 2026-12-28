@@ -139,6 +139,9 @@ func _load_level(name: String) -> void:
 	vis.on_fade_done = _to_map
 	menus.on_restart = func() -> void: _fade_then(_restart)
 	menus.on_exit = func() -> void: _fade_then(_leave)
+	menus.on_lost = func() -> void:
+		if sim.spawns.inf != null:
+			save.level_won(level_name, sim.score)
 
 
 func _start_level(name: String) -> void:
@@ -149,8 +152,7 @@ func _start_level(name: String) -> void:
 	vis.fade_alpha = 1.0
 
 
-## The won screen's Continue: the best score and the levels it opens are saved, then the System's transition to
-## the menus, which open on the level's map.
+## The won screen's Continue (the score was saved as the screen came: _update): the System's transition to the menus, which open on the level's map.
 func _to_map() -> void:
 	var won := sim.won
 	if won:
@@ -296,6 +298,7 @@ func _update() -> void:
 		return
 	if menus != null and sim.won and vis.won != null and not vis.won.on_restart.is_valid():
 		vis.won.on_restart = func() -> void: _fade_then(_restart)
+		save.level_won(level_name, sim.score)  # now, not at Continue: Play Again or closing the app keeps the win
 	_push(list, [run])
 	if shots.has(frame - 1):
 		_save_shot(frame - 1)

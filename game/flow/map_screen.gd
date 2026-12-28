@@ -1,5 +1,6 @@
 ## MapMenu (menu_levelmap<N>, ctor 0x3b3cc4): a territory's levels. The panel (panel_levelmap, nine fills), the
 ## territory's long title, the paths between the levels (PathMenuItem), per level a button (button_level<K>) with its
+## (<K>: the level's own number, as in its name: territory 1 has button_level7 to button_level13)
 ## title (label_title_level<K>_<w|e>: map_medium, aligned to the west 8 or the east 2 of the icon), an icon place
 ## (label_button_level<K>) and a stars place (label_stars_level<K>_<w|e>), both drawn by MapMenu::Draw.
 ## A level's button starts the level (MapMenu::OnLevelPressed -> CampaignMenu::OnLevelSelected -> Menus::StartGame);
@@ -10,7 +11,7 @@ extends RefCounted
 var flow: GameFlow
 var index := 0
 var screen: MenuScreen
-var levels: Array = []  # level names, in the territory's order (button_level<K>)
+var levels: Array = []  # level names, in the territory's order (button_<name>)
 var paths: Array = []  # [PathMenuItem name, level index]: path_<level>_<n> for n = 0, 1.. while the menu has one
 
 
@@ -32,19 +33,19 @@ func _init(f: GameFlow, i: int) -> void:
 			j += 1
 	for k in levels.size():
 		for side in ["w", "e"]:
-			order.append("label_stars_level%d_%s" % [k, side])
-			order.append("label_title_level%d_%s" % [k, side])
-		order.append("label_button_level%d" % k)
+			order.append("label_stars_%s_%s" % [levels[k], side])
+			order.append("label_title_%s_%s" % [levels[k], side])
+		order.append("label_button_%s" % levels[k])
 	screen.panel = "panel_levelmap"
 	screen.panel_grow = 18.0
 	screen.label("label_maptitle", "map_title", f.t(String(ter.long_title)), 7)
 	for k in levels.size():
 		var lv: Dictionary = camp.levels[levels[k]]
 		for side in ["w", "e"]:
-			var item := "label_title_level%d_%s" % [k, side]
+			var item := "label_title_%s_%s" % [levels[k], side]
 			if not screen.menu.items(item).is_empty():
 				screen.label(item, "map_medium", f.t(String(lv.title)), 8 if side == "w" else 2)
-		screen.button("button_level%d" % k, f.start_game.bind(levels[k]), not f.save.is_unlocked(levels[k]))
+		screen.button("button_%s" % levels[k], f.start_game.bind(levels[k]), not f.save.is_unlocked(levels[k]))
 	screen.post_draw = _draw_icons
 	for pth in paths:
 		screen.item_draws[pth[0]] = _draw_path.bind(pth[0], pth[1])
@@ -67,7 +68,7 @@ func _draw_icons(vis: Visualizer) -> void:
 	for k in levels.size():
 		var lv: Dictionary = camp.levels[levels[k]]
 		for side in ["w", "e"]:
-			var item := "label_stars_level%d_%s" % [k, side]
+			var item := "label_stars_%s_%s" % [levels[k], side]
 			if screen.menu.items(item).is_empty() or not screen._shown(item):
 				continue
 			var r := screen.menu.item_box(item)
@@ -85,7 +86,7 @@ func _draw_icons(vis: Visualizer) -> void:
 				var pos := Vector2(r.position.x + 7.5 + off + i * sp, r.position.y + r.size.y * 0.5)
 				SpriteDraw.flatten_live(flow.menus_scene, star, Transform2D(0.0, pos), col, q, {"@depth": true})
 	for k in levels.size():
-		var item := "label_button_level%d" % k
+		var item := "label_button_%s" % levels[k]
 		if screen.menu.items(item).is_empty():
 			continue
 		# the ctor: button_level_states held on the level's state (Location+0x14, boss: Location+8, here the
@@ -100,7 +101,7 @@ func _draw_icons(vis: Visualizer) -> void:
 		var icon := SpriteClock.make(flow.menus_scene, ICON_DEF)
 		icon.hold(flow.menus_scene.label_frame(ICON_DEF, state_label))
 		var kid := icon.first_child_at_frame(flow.menus_scene)
-		var b: Dictionary = screen.buttons.get("button_level%d" % k, {})
+		var b: Dictionary = screen.buttons.get("button_%s" % levels[k], {})
 		if kid != null:
 			kid.hold(flow.menus_scene.label_frame(kid.def_name, "active" if b.get("pressed", false) else "idle"))
 		var at := screen.menu.item_box(item).position

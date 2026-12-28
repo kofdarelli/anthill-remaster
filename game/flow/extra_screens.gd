@@ -135,7 +135,7 @@ static func best_scores(flow: GameFlow, back: Callable) -> MenuScreen:
 			vis._label_at(Rect2(tb.position.x, y, 220.0, 22.0), font, flow.t("menu_campaign_%s_name" % lv), 7, col, MenuScreen.SCREEN2)
 			vis._label_at(Rect2(tb.position.x + 300.0, y, 90.0, 22.0), font, str(rows[i][1]), 3, col, MenuScreen.SCREEN2)
 			var have := flow.save.stars(lv)
-			var most: int = 1 + camp.levels.get(lv, {}).get("tiers", []).size()
+			var most: int = int(camp.levels.get(lv, {}).get("win_stars", 1)) + camp.levels.get(lv, {}).get("tiers", []).size()
 			for k in most:
 				var c := col if k < have else Color(col.r * 0.5, col.g * 0.5, col.b * 0.5, col.a * 0.75)
 				SpriteDraw.flatten_live(flow.menus_scene, star, Transform2D(0.0, Vector2(0.6, 0.6), 0.0,

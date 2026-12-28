@@ -3,8 +3,10 @@
 ## and the map's stars read; the online leaderboard it also fed is gone), and the cheat options that stand in for what
 ## the original sold (owner's decision, docs/DECISIONS.md): off unless switched on.
 ##
-## A level is open when it is the first one (level0) or a won level names it in its Connections
-## (GameData/territories.xml, SessionSystem's unlocking). Stars are the star tiers a best score reaches.
+## A territory is open when it has no UnlockedByLevel or that level is won (CampaignMenu's ctor 0x339520); in an open
+## territory the first level is open, and each level a won one names in its Connections (CampaignMenu::OpenTerritory
+## 0x3379ac; GameData/territories.xml). The first level is worked out from the scores, as the original does, so a save
+## written before this rule was ported opens its next territory too. Stars are the star tiers a best score reaches.
 class_name SaveData
 extends RefCounted
 
@@ -53,7 +55,31 @@ func save() -> void:
 
 
 func is_unlocked(level: String) -> bool:
-	return unlocked.has(level)
+	if unlocked.has(level) or best.has(level):
+		return true
+	var camp := Campaign.get_campaign()
+	var ter := camp.territory(String(camp.levels.get(level, {}).get("territory", "")))
+	return not ter.is_empty() and ter.levels[0] == level and territory_open(ter.name)
+
+
+## Whether a territory can be entered: no UnlockedByLevel, or that level won. The free version's own is never open.
+func territory_open(ter: String) -> bool:
+	var t := Campaign.get_campaign().territory(ter)
+	if t.is_empty() or t.version != "":
+		return false
+	return t.unlocked_by == "" or best.has(t.unlocked_by)
+
+
+## A territory's New! badge: open, and its NewSignal setting not cleared yet (it is when the player first goes there).
+func territory_new(ter: String) -> bool:
+	var t := Campaign.get_campaign().territory(ter)
+	return territory_open(ter) and t.new_signal != "" and bool(seen.get(t.new_signal, true))
+
+
+func territory_visited(ter: String) -> void:
+	if territory_new(ter):
+		seen[Campaign.get_campaign().territory(ter).new_signal] = false
+		save()
 
 
 ## The level's state as MapMenu reads it (Location+0x14): 0 locked, 1 open, 2 cleared (won at least once).
@@ -67,13 +93,13 @@ func best_score(level: String) -> int:
 	return int(best.get(level, 0))
 
 
-## The stars a level shows: the tiers its best score reaches (the first tier, 0, needs a win: best > 0).
+## The stars a level shows: the tiers its best score reaches and the win's own (StarsFromVictory: 1, Infinity 0).
 func stars(level: String) -> int:
 	var lv: Dictionary = Campaign.get_campaign().levels.get(level, {})
 	var b := best_score(level)
 	if b <= 0:
 		return 0
-	var n := 1
+	var n := int(lv.get("win_stars", 1))
 	for th in lv.get("tiers", []):
 		if float(th) <= float(b):
 			n += 1
@@ -95,7 +121,8 @@ func reset_progress() -> void:
 	save()
 
 
-## A won level: its best score and the levels it opens (SessionSystem after GameWonMenu's Continue).
+## A won level: its best score and the levels it opens. World::Update saves it as it makes the won screen, before any
+## button is pressed. Infinity's score is kept the same way when its hive falls.
 func level_won(level: String, score: int) -> void:
 	if score > best_score(level) or not best.has(level):
 		best[level] = maxi(score, best_score(level))

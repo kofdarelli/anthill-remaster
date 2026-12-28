@@ -1,12 +1,13 @@
 ## The campaign's territories and levels: GameData/territories.xml (TerritoryDefinitionTable), converted to
 ## data/xml/GameData/territories.json. Per territory: Name (map0..), Title, LongTitle; per level: Name, Title (a text
 ## key), IntroducedUnitTypes, StarTiers (score thresholds, LevelDefinition+0x20) and Connections (the levels it
-## unlocks).
+## unlocks). A territory also has UnlockedByLevel (the level whose win opens it), Type ("OneLevel": Infinity, whose
+## minimap starts its level at once) and NewSignal (the setting behind its New! badge).
 class_name Campaign
 extends RefCounted
 
-var territories: Array = []  # [{name, title, long_title, levels: [level names]}]
-var levels := {}  # level name -> {name, title, territory, tiers: [float], connections: [names], units: [types]}
+var territories: Array = []  # [{name, title, long_title, levels: [level names], unlocked_by, one_level, new_signal, version}]
+var levels := {}  # level name -> {name, title, territory, tiers: [float], connections: [names], units: [types], win_stars}
 
 static var _cache: Campaign = null
 
@@ -33,15 +34,18 @@ func _load() -> void:
 	for t in x.children:
 		if t.tag != "Territory":
 			continue
-		var ter := {"name": t.attr("Name"), "title": t.attr("Title"), "long_title": t.attr("LongTitle"), "levels": []}
+		var ter := {"name": t.attr("Name"), "title": t.attr("Title"), "long_title": t.attr("LongTitle"), "levels": [],
+			"unlocked_by": t.attr("UnlockedByLevel"), "one_level": t.attr("Type") == "OneLevel",
+			"new_signal": t.attr("NewSignal"), "version": t.attr("AvailableInVersion")}
 		for l in t.children:
 			if l.tag != "Level":
 				continue
-			var lv := {"name": "", "title": "", "territory": ter.name, "tiers": [], "connections": [], "units": []}
+			var lv := {"name": "", "title": "", "territory": ter.name, "tiers": [], "connections": [], "units": [], "win_stars": 1}
 			for c in l.children:
 				match c.tag:
 					"Name": lv.name = c.text.strip_edges()
 					"Title": lv.title = c.text.strip_edges()
+					"StarsFromVictory": lv.win_stars = int(c.text)
 					"StarTiers":
 						for k in c.children:
 							lv.tiers.append(float(k.text))
@@ -54,6 +58,14 @@ func _load() -> void:
 			ter.levels.append(lv.name)
 			levels[lv.name] = lv
 		territories.append(ter)
+
+
+## The territory of this name, {} when there is none.
+func territory(ter: String) -> Dictionary:
+	for t in territories:
+		if t.name == ter:
+			return t
+	return {}
 
 
 ## World::Update's GameWonMenu::MenuData: the level's localised title, the score parts (Simulator+0x104..+0x110: the

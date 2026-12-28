@@ -28,6 +28,7 @@ var world: GameWorld
 var level_name := ""
 var on_restart: Callable
 var on_exit: Callable
+var on_lost: Callable  # the hive is gone, before the menu is made
 var pause_box := Rect2()  # ui_top's button_pause, where it stands when idle
 
 
@@ -91,6 +92,7 @@ func open_pause() -> void:
 
 
 func open_game_over() -> MenuScreen:
+	_call(on_lost)
 	var m := MenuScreen.make(scene, "menu_gameover", OVER_ORDER)
 	m.paused_by_transition = false
 	m.panel = "panel_gameover"
@@ -106,6 +108,11 @@ func open_game_over() -> MenuScreen:
 			n += 1
 		hint = "menu_gameover_hint_universal%d" % world.sim.rng.next_n(n)
 	m.label("label_message", "map_medium", _t(hint), 1)
+	if world.sim.spawns.inf != null:
+		# Infinity always ends here. The original shows the score on a menu of its own (GameWonSurvivalMenu, not
+		# ported); the hint's place shows it instead.
+		m.label("label_messagetitle", "map_title", "Score: %d" % world.sim.score, 0)
+		m.label("label_message", "map_medium", "Best score: %d" % maxi(world.sim.score, vis.best_score), 1)
 	m.button("button_playagain", func() -> void: _call(on_restart))
 	m.button("button_close", func() -> void: _call(on_exit))
 	m.pre_draw = _dark(m)
