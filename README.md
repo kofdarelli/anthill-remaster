@@ -12,7 +12,7 @@
 [![Android](https://img.shields.io/badge/Android-arm64-3DDC84?logo=android&logoColor=white)](https://github.com/kofdarelli/anthill-remaster/releases/latest)
 [![Godot](https://img.shields.io/badge/Godot-4.7.2-478CBF?logo=godotengine&logoColor=white)](https://godotengine.org)
 [![Levels](https://img.shields.io/badge/levels-35%20checked-brightgreen)](#how-it-was-checked)
-[![Release](https://img.shields.io/badge/release-v1.0-orange)](https://github.com/kofdarelli/anthill-remaster/releases/tag/v1.0)
+[![Release](https://img.shields.io/badge/release-v1.3.1-orange)](https://github.com/kofdarelli/anthill-remaster/releases/tag/v1.3.1)
 
 [**Download**](#download) &nbsp;·&nbsp; [**Before / after**](#original--remaster) &nbsp;·&nbsp; [**Controls**](#pc-controls) &nbsp;·&nbsp; [**How it was checked**](#how-it-was-checked)
 
@@ -130,7 +130,7 @@ Left click is the finger of the original: draw trails, press buttons. Everything
 ## Download
 
 Get the latest build from the **[Releases page](https://github.com/kofdarelli/anthill-remaster/releases/latest)**
-([v1.0](https://github.com/kofdarelli/anthill-remaster/releases/tag/v1.0)).
+([v1.3.1](https://github.com/kofdarelli/anthill-remaster/releases/tag/v1.3.1)).
 
 | Platform | File | Size |
 |---|---|---|
